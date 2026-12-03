@@ -81,6 +81,16 @@ type Scan = { state: 'idle' } | { state: 'running'; done: number; total: number 
 
 /** u64 little-endian bytes of the level, as they would appear in instruction data or account bytes. */
 const leBytes = (value: number) => { const bytes = new Uint8Array(8); new DataView(bytes.buffer).setBigUint64(0, BigInt(value), true); return bytes }
+/** The public devnet RPC rate-limits per method; back off and retry instead of failing the search. */
+async function retry<T>(call: () => Promise<T>, attempts = 6): Promise<T> {
+  for (let attempt = 0; ; attempt++) {
+    try { return await call() } catch (error) {
+      if (attempt >= attempts - 1 || !/429|Too many/i.test(String(error))) throw error
+      await new Promise((resolve) => setTimeout(resolve, 800 * 2 ** attempt))
+    }
+  }
+}
+const pause = (ms: number) => new Promise((resolve) => setTimeout(resolve, ms))
 const contains = (haystack: Uint8Array, needle: Uint8Array) => {
   outer: for (let i = 0; i + needle.length <= haystack.length; i++) {
     for (let j = 0; j < needle.length; j++) if (haystack[i + j] !== needle[j]) continue outer
@@ -115,7 +125,7 @@ export function ProofDetail({ app, index }: { app: Shroud; index: number }) {
       const signatures = []
       let before: string | undefined
       for (let page = 0; page < 10; page++) {
-        const batch = await connection.getSignaturesForAddress(proof.stop, { before, limit: 200 }, 'confirmed')
+        const batch = await retry(() => connection.getSignaturesForAddress(proof.stop, { before, limit: 200 }, 'confirmed'))
         signatures.push(...batch)
         if (batch.length < 200 || batch.at(-1)!.slot < proof.armedSlot) break
         before = batch.at(-1)!.signature
@@ -128,7 +138,8 @@ export function ProofDetail({ app, index }: { app: Shroud; index: number }) {
       const results: { signature: string; slot: number; found: boolean }[] = []
       setScan({ state: 'running', done: 0, total: preFire.length })
       for (const item of preFire) {
-        const transaction = await connection.getTransaction(item.signature, { commitment: 'confirmed', maxSupportedTransactionVersion: 0 })
+        await pause(250)
+        const transaction = await retry(() => connection.getTransaction(item.signature, { commitment: 'confirmed', maxSupportedTransactionVersion: 0 }))
         const datas = [
           ...(transaction?.transaction.message.compiledInstructions.map((ix) => ix.data) ?? []),
           ...(transaction?.meta?.innerInstructions?.flatMap((inner) => inner.instructions.map((ix) => Uint8Array.from(atob(ix.data), (c) => c.charCodeAt(0)))) ?? []),
@@ -183,7 +194,12 @@ export function ProofDetail({ app, index }: { app: Shroud; index: number }) {
         {scan.state === 'idle' && <Button onClick={() => void verify()}>Search transactions</Button>}
         {scan.state === 'running' && <Group gap="sm"><Loader size="sm" /><Text>Read {scan.done} of {scan.total} transactions</Text></Group>}
         {scan.state === 'done' && (scan.error
-          ? <Text data-tone="short">Could not finish the search: {scan.error}</Text>
+          ? (
+            <>
+              <Text data-tone="short">The search stopped: devnet is limiting requests. Try again in a few seconds.</Text>
+              <Button variant="default" onClick={() => void verify()}>Try again</Button>
+            </>
+          )
           : (
             <>
               <Text className={styles.verdict} data-tone={leaks ? 'short' : 'long'}>

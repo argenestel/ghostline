@@ -55,8 +55,8 @@
   white-space: nowrap;
 }
 
-[data-tone='long'] { color: var(--long); }
-[data-tone='short'] { color: var(--short); }
+.page [data-tone='long'] { color: var(--long); }
+.page [data-tone='short'] { color: var(--short); }
 
 .timeline {
   list-style: none;
