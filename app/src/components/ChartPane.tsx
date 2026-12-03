@@ -1,6 +1,7 @@
-import { useMemo } from 'react'
+import { useMemo, useState } from 'react'
 import { Flex, Heading, SegmentedControl } from '@radix-ui/themes'
-import { Chart } from '../Chart'
+import { Chart, type ChartStyle } from '../Chart'
+import { useCandles, type Timeframe } from '../marketApi'
 import { MARKET_SYMBOL } from '../config'
 import type { Shroud } from '../hooks/useShroud'
 import type { Band, Level } from '../types'
@@ -8,7 +9,19 @@ import { Help } from './Controls'
 import { ChartSimulation } from './Header'
 import styles from './ChartPane.module.css'
 
+const TIMEFRAMES: [Timeframe, string][] = [[60, '1m'], [300, '5m'], [900, '15m'], [3600, '1h']]
+const stored = <T,>(key: string, allowed: readonly T[], fallback: T): T => {
+  const value = localStorage.getItem(key)
+  return allowed.find((option) => String(option) === value) ?? fallback
+}
+
 export function ChartPane({ app }: { app: Shroud }) {
+  const [tf, setTfState] = useState<Timeframe>(() => stored('shroud.chart.tf', [60, 300, 900, 3600] as const, 60))
+  const [chartStyle, setStyleState] = useState<ChartStyle>(() => stored('shroud.chart.style', ['candles', 'line'] as const, 'candles'))
+  const setTf = (value: Timeframe) => { localStorage.setItem('shroud.chart.tf', String(value)); setTfState(value) }
+  const setChartStyle = (value: ChartStyle) => { localStorage.setItem('shroud.chart.style', value); setStyleState(value) }
+  const { candles } = useCandles(tf)
+  const hasReference = !!candles?.some((candle) => candle.ref)
   const { pos, me, liq, natives, watcher, live, receipt, attach, trigOk, trig, kind, afterLots, stop, mark } = app
   const entry = pos ? me?.entry : null
   const receiptPrice = receipt?.price
@@ -50,9 +63,20 @@ export function ChartPane({ app }: { app: Shroud }) {
         </SegmentedControl.Root>
         <ChartSimulation app={app} />
       </div>
-      <Chart history={app.history} levels={levels} band={band} mark={mark} observedAt={app.marketObservedAt} loading={app.market === undefined && !app.rpcErr} />
+      <div className={styles.chartBar}>
+        <SegmentedControl.Root size="1" radius="small" aria-label="Candle interval" value={String(tf)} onValueChange={(value) => setTf(Number(value) as Timeframe)}>
+          {TIMEFRAMES.map(([value, label]) => <SegmentedControl.Item key={value} value={String(value)}>{label}</SegmentedControl.Item>)}
+        </SegmentedControl.Root>
+        <SegmentedControl.Root size="1" radius="small" aria-label="Chart type" value={chartStyle} onValueChange={(value) => setChartStyle(value as ChartStyle)}>
+          <SegmentedControl.Item value="candles">Candles</SegmentedControl.Item>
+          <SegmentedControl.Item value="line">Line</SegmentedControl.Item>
+        </SegmentedControl.Root>
+      </div>
+      <Chart candles={candles} tf={tf} style={chartStyle} history={app.history} levels={levels} band={band} mark={mark} observedAt={app.marketObservedAt} loading={app.market === undefined && !app.rpcErr} />
       <div className={styles.legend} aria-label="Chart legend">
         <span>Mark</span>
+        <span className={styles.volumeKey}>Volume (devnet fills)</span>
+        {hasReference && <span className={styles.referenceKey}>Before indexing: Coinbase reference</span>}
         {!!entry && <span className={styles.entryKey}>Entry</span>}
         {!!liq && <span className={styles.liquidationKey}>Liquidation</span>}
         {levels.some((level) => level.kind === 'exposed') && <span className={styles.publicKey}>Public stops</span>}

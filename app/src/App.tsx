@@ -4,7 +4,8 @@ import { useShroud } from './hooks/useShroud'
 import { LeaderboardView, ProofsView } from './pages/Board'
 import { Header, MarketBar, Notices, views, type View } from './components/Header'
 import { ChartPane } from './components/ChartPane'
-import { StopBook } from './components/StopBook'
+import { MarketColumn } from './components/MarketColumn'
+import { StatusBar } from './components/StatusBar'
 import { Ticket } from './components/Ticket'
 import { BottomTabs } from './components/BottomTabs'
 
@@ -35,7 +36,7 @@ export default function App() {
           <Notices app={app} />
           <main id="main" tabIndex={-1} className="terminal">
             <ChartPane app={app} />
-            <div className="desktop-book"><StopBook app={app} /></div>
+            <div className="desktop-book"><MarketColumn app={app} /></div>
             <Ticket app={app} />
             <BottomTabs app={app} />
           </main>
@@ -45,6 +46,7 @@ export default function App() {
           {view === 'Leaderboard' ? <LeaderboardView app={app} onOpenProofs={() => { window.location.hash = '#proofs' }} /> : <ProofsView app={app} />}
         </main>
       )}
+      <StatusBar app={app} />
     </div>
   )
 }

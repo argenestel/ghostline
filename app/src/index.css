@@ -162,3 +162,61 @@ svg { flex-shrink: 0; }
   .app { height: auto; min-height: 100dvh; }
   .terminal { flex: none; grid-template-rows: 420px 240px; }
 }
+
+/* Market header: six stats, a long/short open-interest bar and a price tick flash. */
+.oi { display: inline-grid; gap: 4px; }
+.oi-bar { display: block; width: 100%; min-width: 72px; height: 3px; border-radius: 2px; background: var(--tomato-9); overflow: hidden; }
+.oi-bar > span { display: block; height: 100%; background: var(--jade-9); transition: width 600ms ease; }
+.market-price[data-tick='up'] { animation: tick-up 900ms ease-out; }
+.market-price[data-tick='down'] { animation: tick-down 900ms ease-out; }
+@keyframes tick-up { from { color: var(--jade-11); text-shadow: 0 0 18px var(--jade-a7); } to { color: inherit; text-shadow: none; } }
+@keyframes tick-down { from { color: var(--tomato-11); text-shadow: 0 0 18px var(--tomato-a7); } to { color: inherit; text-shadow: none; } }
+@media (prefers-reduced-motion: reduce) {
+  .market-price[data-tick] { animation: none; }
+  .oi-bar > span { transition: none; }
+}
+
+/* Side column: trades and stop book tabs. */
+.market-column { height: 100%; display: flex; flex-direction: column; }
+.market-column-top { display: flex; align-items: center; justify-content: space-between; padding-right: 12px; border-bottom: 1px solid var(--rule); }
+.market-column-top .rt-TabsList { box-shadow: none; }
+.market-column-top .rt-TabsTrigger { color: var(--muted); }
+.market-column-top .rt-TabsTrigger[data-state='active'] { color: var(--gray-12); }
+.market-column-top .rt-TabsTrigger[data-state='active']::before { background-color: var(--gray-12); }
+.market-column-body { flex: 1; min-height: 0; }
+.market-column-body > .rt-ScrollAreaRoot { height: 100%; }
+
+/* Trade feed. */
+.trades { height: 100%; display: flex; flex-direction: column; font-variant-numeric: tabular-nums; }
+.trades-head, .trade-row a { display: grid; grid-template-columns: 1fr 1fr 0.9fr; gap: 6px; padding: 0 14px; }
+.trades-head { padding-block: 8px 6px; color: var(--muted); font-size: 13px; }
+.trades-head span:nth-child(n+2), .trade-row a > span:nth-child(n+2) { text-align: right; }
+.trades-scroll { flex: 1; min-height: 0; }
+.trades-list { list-style: none; margin: 0; padding: 0 0 8px; }
+.trade-row a { align-items: center; min-height: 24px; color: inherit; text-decoration: none; font-size: 14px; }
+.trade-row a:hover { background: var(--gray-a3); }
+.trade-row a:focus-visible { outline: 2px solid var(--cyan-8); outline-offset: -2px; }
+.trade-row[data-side='buy'] .trade-price { color: var(--jade-11); }
+.trade-row[data-side='sell'] .trade-price { color: var(--tomato-11); }
+.trade-size { display: inline-flex; align-items: center; justify-content: flex-end; gap: 5px; }
+.trade-time { color: var(--muted); font-size: 13px; }
+.trade-row[data-new][data-side='buy'] a { animation: trade-in-buy 1.2s ease-out; }
+.trade-row[data-new][data-side='sell'] a { animation: trade-in-sell 1.2s ease-out; }
+@keyframes trade-in-buy { from { background: var(--jade-a5); transform: translateY(-6px); opacity: 0.4; } 30% { transform: none; opacity: 1; } to { background: transparent; } }
+@keyframes trade-in-sell { from { background: var(--tomato-a5); transform: translateY(-6px); opacity: 0.4; } 30% { transform: none; opacity: 1; } to { background: transparent; } }
+.trades-empty { padding: 16px 14px; }
+
+/* Status bar. */
+.status-bar { flex: none; display: flex; align-items: center; justify-content: space-between; gap: 16px; min-height: 30px; padding: 0 16px; border-top: 1px solid var(--rule); background: var(--panel); font-size: 13px; color: var(--muted); }
+.status-services { display: inline-flex; gap: 16px; }
+.service { display: inline-flex; align-items: center; gap: 6px; }
+.service::before { content: ''; width: 7px; height: 7px; border-radius: 50%; background: var(--gray-8); }
+.service[data-state='live']::before { background: var(--jade-9); box-shadow: 0 0 0 0 var(--jade-a7); animation: live-ping 2.4s ease-out infinite; }
+.service[data-state='down']::before { background: var(--amber-9); }
+@keyframes live-ping { from { box-shadow: 0 0 0 0 var(--jade-a7); } to { box-shadow: 0 0 0 6px transparent; } }
+@media (width < 820px) {
+  .status-bar { flex-wrap: wrap; padding: 6px 12px calc(6px + 100px); }
+}
+@media (prefers-reduced-motion: reduce) {
+  .trade-row[data-new] a, .service[data-state='live']::before { animation: none; }
+}

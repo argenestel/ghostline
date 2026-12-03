@@ -3,14 +3,16 @@
 //  - relayer: posts the real SOL/USD price (median of public exchange tickers) as the venue mark.
 //  - keeper:  runs private-stop checks (Arcium MPC), executes fired stops (writing public proofs),
 //             liquidates unhealthy traders and cranks public stops. All of these are permissionless.
-//  - bots:    labelled trading bots that open and close positions with private and public stops,
-//             so the devnet market has activity. They are listed in app/public/bots.json and the
-//             app marks them "Bot". Their PnL is real on-chain PnL against the venue.
+//  - bots:    labelled trading bots (makers, scalpers, momentum/contrarian, swing, a whale) that trade
+//             against the venue so devnet shows what a live market looks like. They are listed at
+//             /api/bots and marked "Bot" in the app. Their volume and PnL are real on-chain fills.
+//  - api:     indexer + read-only HTTP API for candles, trades and stats (see api.ts).
 //
 // Usage (from onchain/ghostline_mxe):
 //   RPC_URL=<dedicated devnet RPC> yarn ts-node scripts/operator.ts
-// Env: ADMIN_KEYPAIR (funds bots), ORACLE_KEYPAIR, KEEPER_KEYPAIR, BOTS (default 8), CLUSTER_OFFSET (456),
-//      ROLES (comma list of relayer,keeper,bots; default all).
+// Env: ADMIN_KEYPAIR (funds bots), ORACLE_KEYPAIR, KEEPER_KEYPAIR, BOTS (default 16), CLUSTER_OFFSET (456),
+//      ROLES (comma list of relayer,keeper,bots,api; default all), PORT (8787), DATA_DIR (../data),
+//      KEYS_DIR (../../../.keys), BOT_CHECKS_PER_HOUR (90; MPC checks spent on bot stops, ~0.0018 SOL each).
 import * as anchor from "@anchor-lang/core";
 import { deserializeLE, getMXEPublicKey, RescueCipher, x25519 } from "@arcium-hq/client";
 import { Connection, Keypair, LAMPORTS_PER_SOL, PublicKey, SystemProgram, Transaction } from "@solana/web3.js";
@@ -19,6 +21,7 @@ import { existsSync, mkdirSync, readFileSync, writeFileSync } from "node:fs";
 import { homedir } from "node:os";
 import { join } from "node:path";
 import { setTimeout as delay } from "node:timers/promises";
+import { health, startApi } from "./api";
 import {
   getCheckStopAccounts,
   getConfigAddress,
@@ -37,8 +40,10 @@ import {
 const RPC_URL = process.env.RPC_URL || "https://api.devnet.solana.com";
 const CLUSTER_OFFSET = Number(process.env.CLUSTER_OFFSET ?? "456");
 const PACE = Number(process.env.PACE ?? (RPC_URL.includes("api.devnet.solana.com") ? 3 : 1)); // >1 slows everything for the shared public RPC
-const ROLES = new Set((process.env.ROLES || "relayer,keeper,bots").split(","));
-const KEYS = join(__dirname, "../../../.keys");
+const ROLES = new Set((process.env.ROLES || "relayer,keeper,bots,api").split(","));
+const KEYS = process.env.KEYS_DIR || join(__dirname, "../../../.keys");
+const DATA_DIR = process.env.DATA_DIR || join(__dirname, "../data");
+const BOT_CHECKS_PER_HOUR = Number(process.env.BOT_CHECKS_PER_HOUR ?? 90);
 const OPTS = { commitment: "confirmed", preflightCommitment: "confirmed" } as const;
 const ARMED = 1, PENDING = 2, FIRED = 3;
 const REDUCE_ONLY = 128;
@@ -117,6 +122,7 @@ async function relayer(oracle: Keypair) {
           await venue.methods.updateMark(new anchor.BN(next), new anchor.BN(publishTs)).accountsPartial({ market, oracleAuthority: oracle.publicKey }).rpc(OPTS);
           lastPublish = publishTs;
           lastPost = Date.now();
+          health.relayer = lastPost;
           if (moved) log("relayer", `mark $${(next / 1e6).toFixed(3)}`);
         }
       }
@@ -137,6 +143,11 @@ async function keeper(keeperKp: Keypair) {
   const settings = await ghost.account.config.fetch(config);
   const inflight = new Set<string>();
   const heartbeat = new Map<string, number>();
+  const botTraders = () => {
+    try { return new Set<string>(JSON.parse(readFileSync(join(DATA_DIR, "bots.json"), "utf8")).bots.map((b: { trader: string }) => b.trader)); }
+    catch { return new Set<string>(); }
+  };
+  const botChecks: number[] = [];
   let tick = 0;
 
   const run = (key: string, label: string, fn: () => Promise<string>) => {
@@ -150,6 +161,7 @@ async function keeper(keeperKp: Keypair) {
 
   for (;;) {
     tick++;
+    health.keeper = Date.now();
     try {
       const [m, stops, slotNum] = await Promise.all([
         venue.account.market.fetch(market),
@@ -157,6 +169,8 @@ async function keeper(keeperKp: Keypair) {
         connection.getSlot("confirmed"),
       ]);
       const slot = new anchor.BN(slotNum);
+      const bots = botTraders();
+      while (botChecks.length && botChecks[0] < Date.now() - 3_600_000) botChecks.shift();
       for (const { publicKey, account: s } of stops) {
         const id = publicKey.toBase58();
         if (s.status === FIRED) {
@@ -175,11 +189,20 @@ async function keeper(keeperKp: Keypair) {
         const expired = s.status === PENDING && slot.gt(s.pendingSinceSlot.add(settings.pendingTimeoutSlots).addn(5));
         if (s.status !== ARMED && !expired) continue;
         if (slot.lt(s.lastCheckSlot.add(settings.checkCooldownSlots))) continue;
-        const outside = s.checks === 0 || m.markPrice.lt(s.lowCheckedMark) || m.markPrice.gt(s.highCheckedMark);
+        const mark = m.markPrice.toNumber();
+        const low = s.lowCheckedMark.toNumber(), high = s.highCheckedMark.toNumber();
+        const beyondBps = s.checks === 0 ? Infinity : Math.max(0, (low - mark) / low, (mark - high) / high) * 10_000;
         const last = heartbeat.get(id) ?? 0;
-        // A check only matters once the mark leaves the range already proven safe; the heartbeat is a slow backstop.
-        if (!expired && !outside && Date.now() - last < 600_000) continue;
+        const since = Date.now() - last;
+        // A check only matters once the mark leaves the range already proven safe. Small new extremes wait up to a
+        // minute (each check costs ~0.0018 SOL), so a trigger can be confirmed up to ~8 bps late; heartbeat is a backstop.
+        const due = expired || beyondBps >= 8 || (beyondBps > 0 && since > 60_000) || since > 900_000;
+        if (!due || since < 12_000) continue;
+        const isBot = bots.has(s.trader.toBase58());
+        if (isBot && !expired && botChecks.length >= BOT_CHECKS_PER_HOUR) continue;
+        if (isBot) botChecks.push(Date.now());
         heartbeat.set(id, Date.now());
+        health.keeperChecks++;
         run(`check:${id}`, "check", () => {
           const offset = new anchor.BN(randomBytes(8), "le");
           return ghost.methods.checkStopReveal(offset)
@@ -229,7 +252,8 @@ async function keeper(keeperKp: Keypair) {
 }
 
 // ---------------------------------------------------------------- bots
-type Strategy = "momentum" | "contrarian" | "scalper" | "swing";
+type Strategy = "maker" | "momentum" | "contrarian" | "scalper" | "swing" | "whale";
+// Order matters: bot-N.json keeps its name across restarts (the first eight predate the rest).
 const PERSONAS: { name: string; strategy: Strategy }[] = [
   { name: "Momentum 1", strategy: "momentum" },
   { name: "Contrarian 1", strategy: "contrarian" },
@@ -239,12 +263,32 @@ const PERSONAS: { name: string; strategy: Strategy }[] = [
   { name: "Contrarian 2", strategy: "contrarian" },
   { name: "Scalper 2", strategy: "scalper" },
   { name: "Swing 2", strategy: "swing" },
+  { name: "Maker 1", strategy: "maker" },
+  { name: "Maker 2", strategy: "maker" },
+  { name: "Maker 3", strategy: "maker" },
   { name: "Momentum 3", strategy: "momentum" },
+  { name: "Scalper 3", strategy: "scalper" },
+  { name: "Contrarian 3", strategy: "contrarian" },
   { name: "Swing 3", strategy: "swing" },
+  { name: "Whale 1", strategy: "whale" },
 ];
+
+/** Per-strategy behaviour: seconds between decisions, minutes held, leverage range, stop mix. */
+const PROFILE: Record<Strategy, { every: [number, number]; hold: [number, number]; lev: [number, number]; privateStop: number; publicStop: number; stopDist: [number, number] }> = {
+  maker:      { every: [8, 22],   hold: [0.4, 1.6], lev: [0.15, 0.5], privateStop: 0,    publicStop: 0,   stopDist: [0, 0] },
+  scalper:    { every: [20, 50],  hold: [1.5, 5],   lev: [1, 3],      privateStop: 0.6,  publicStop: 0.1, stopDist: [0.003, 0.008] },
+  momentum:   { every: [30, 90],  hold: [5, 20],    lev: [1, 4],      privateStop: 0.6,  publicStop: 0.2, stopDist: [0.006, 0.02] },
+  contrarian: { every: [30, 90],  hold: [5, 20],    lev: [1, 3],      privateStop: 0.6,  publicStop: 0.2, stopDist: [0.006, 0.02] },
+  swing:      { every: [60, 180], hold: [15, 60],   lev: [1, 3],      privateStop: 0.75, publicStop: 0.1, stopDist: [0.01, 0.025] },
+  whale:      { every: [180, 600], hold: [10, 40],  lev: [3, 6],      privateStop: 0.85, publicStop: 0,   stopDist: [0.01, 0.02] },
+};
+const between = ([a, b]: [number, number]) => a + Math.random() * (b - a);
+/** Log-normal size noise: mostly near 1x, occasionally 2-3x, like real order flow. */
+const sizeNoise = () => Math.min(3, Math.exp(0.5 * Math.sqrt(-2 * Math.log(1 - Math.random())) * Math.cos(2 * Math.PI * Math.random())));
 
 async function bots(admin: Keypair, count: number) {
   mkdirSync(join(KEYS, "bots"), { recursive: true });
+  mkdirSync(DATA_DIR, { recursive: true });
   const adminVenue = getPaperPerpsProgram(provider(admin));
   const market = getMarketAddress(adminVenue.programId);
   const mint = getMintAddress(adminVenue.programId, market);
@@ -258,33 +302,41 @@ async function bots(admin: Keypair, count: number) {
     const venue = getPaperPerpsProgram(p);
     const ghost = getGhostlineProgram(p);
     const trader = getTraderAddress(venue.programId, market, kp.publicKey);
-    return { ...persona, kp, venue, ghost, trader, nextAt: Date.now() + i * 7_000 * PACE, closeAt: 0 };
+    return { ...persona, kp, venue, ghost, trader, nextAt: Date.now() + i * 3_000 * PACE, closeAt: 0, solCheckedAt: 0 };
   });
 
-  // Public registry so the app can label bot accounts on the leaderboard and proofs.
-  const registry = crew.map((b) => ({ owner: b.kp.publicKey.toBase58(), trader: b.trader.toBase58(), name: b.name, strategy: b.strategy }));
-  const registryPath = join(__dirname, "../../../app/public/bots.json");
-  writeFileSync(registryPath, JSON.stringify({ note: "Shroud devnet trading bots. Activity is automated and labelled in the app.", bots: registry }, null, 2) + "\n");
+  // Public registry so the app can label bot accounts on the leaderboard, trades and proofs.
+  const registry = { note: "Shroud devnet trading bots. Activity is automated and labelled in the app.", bots: crew.map((b) => ({ owner: b.kp.publicKey.toBase58(), trader: b.trader.toBase58(), name: b.name, strategy: b.strategy })) };
+  writeFileSync(join(DATA_DIR, "bots.json"), JSON.stringify(registry, null, 2) + "\n");
+  const appRegistry = join(__dirname, "../../../app/public");
+  if (existsSync(appRegistry)) writeFileSync(join(appRegistry, "bots.json"), JSON.stringify(registry, null, 2) + "\n");
+  health.botCount = crew.length;
   log("bots", `registry written (${crew.length} bots)`);
 
-  const history: number[] = [];
+  const history: { t: number; mark: number }[] = [];
   for (;;) {
     try {
       const m = await adminVenue.account.market.fetch(market);
       const mark = m.markPrice.toNumber();
-      history.push(mark);
-      if (history.length > 60) history.shift();
-      const trend = history.length > 10 ? Math.sign(mark - history[0]) : 0;
+      history.push({ t: Date.now(), mark });
+      while (history.length && history[0].t < Date.now() - 10 * 60_000) history.shift();
+      const ago = (ms: number) => history.find((h) => h.t >= Date.now() - ms)?.mark ?? mark;
+      const move2m = (mark - ago(120_000)) / mark;
+      const trend = Math.sign(mark - ago(600_000));
+      // Real markets trade more when price moves: a sharp 2-minute move pulls every bot's next decision forward.
+      if (Math.abs(move2m) > 0.002) for (const b of crew) b.nextAt = Math.min(b.nextAt, Date.now() + Math.random() * 15_000);
 
       for (const b of crew) {
         if (Date.now() < b.nextAt) continue;
-        b.nextAt = Date.now() + (20_000 + Math.random() * 60_000) * PACE;
+        const prof = PROFILE[b.strategy];
+        b.nextAt = Date.now() + between(prof.every) * 1_000 * PACE;
         try {
-          // Fees.
-          const lamports = await connection.getBalance(b.kp.publicKey);
-          if (lamports < 0.03 * LAMPORTS_PER_SOL) {
-            await provider(admin).sendAndConfirm(new Transaction().add(SystemProgram.transfer({ fromPubkey: admin.publicKey, toPubkey: b.kp.publicKey, lamports: 0.1 * LAMPORTS_PER_SOL })), [], OPTS);
-            log("bots", b.name, "funded 0.1 SOL");
+          if (Date.now() - b.solCheckedAt > 10 * 60_000) {
+            b.solCheckedAt = Date.now();
+            if ((await connection.getBalance(b.kp.publicKey)) < 0.03 * LAMPORTS_PER_SOL) {
+              await provider(admin).sendAndConfirm(new Transaction().add(SystemProgram.transfer({ fromPubkey: admin.publicKey, toPubkey: b.kp.publicKey, lamports: 0.1 * LAMPORTS_PER_SOL })), [], OPTS);
+              log("bots", b.name, "funded 0.1 SOL");
+            }
           }
           let t = await b.venue.account.trader.fetchNullable(b.trader);
           if (!t) {
@@ -300,6 +352,7 @@ async function bots(admin: Keypair, count: number) {
                 .preInstructions([faucet]).rpc(OPTS);
               log("bots", b.name, "faucet + deposit 10,000 dUSDC");
             } catch (e) {
+              b.nextAt = Date.now() + 30 * 60_000; // faucet cooldown: sit out instead of retrying every tick
               log("bots", b.name, "faucet skipped:", errText(e));
             }
             continue;
@@ -315,20 +368,22 @@ async function bots(admin: Keypair, count: number) {
           };
           if (t.baseLots.isZero()) {
             // Open.
-            const dir = b.strategy === "momentum" ? trend : b.strategy === "contrarian" ? -trend : 0;
-            const long = dir === 0 ? Math.random() < 0.5 : dir > 0;
+            const long = b.strategy === "momentum" ? (trend === 0 ? Math.random() < 0.5 : trend > 0)
+              : b.strategy === "contrarian" ? (trend === 0 ? Math.random() < 0.5 : trend < 0)
+              : b.strategy === "maker" ? (move2m === 0 ? Math.random() < 0.5 : move2m < 0) // leans against the last move
+              : Math.random() < 0.5;
             const equity = t.collateral.toNumber() / 1e6;
-            const lev = (b.strategy === "scalper" ? 2 + Math.random() * 2 : 1 + Math.random() * 3) * (0.1 + Math.random() * 0.3);
-            const lots = Math.max(1_000, Math.floor((equity * lev) / (mark / 1e6) * LOTS_PER_SOL / 100) * 100);
+            const lev = between(prof.lev) * sizeNoise();
+            const lots = Math.max(1_000, Math.floor((equity * Math.min(lev, 8)) / (mark / 1e6) * LOTS_PER_SOL / 100) * 100);
             const limit = Math.floor(mark * (long ? 1.02 : 0.98));
             const order = await b.venue.methods.placeMarketOrder(long ? 0 : 1, new anchor.BN(lots), new anchor.BN(limit), 0)
               .accountsPartial({ market, trader: b.trader, signer: b.kp.publicKey }).instruction();
             const roll = Math.random();
             const ixs = [...(await cancelPublic()), order];
             let note = "";
-            if (roll < 0.7) {
+            if (roll < prof.privateStop) {
               const tp = Math.random() < 0.3;
-              const dist = b.strategy === "scalper" ? 0.003 + Math.random() * 0.005 : 0.006 + Math.random() * 0.014;
+              const dist = between(prof.stopDist);
               const below = long !== tp;
               const level = Math.round(mark * (below ? 1 - dist : 1 + dist));
               const sk = x25519.utils.randomSecretKey();
@@ -339,16 +394,16 @@ async function bots(admin: Keypair, count: number) {
               ixs.push(await b.ghost.methods.createStop(Array.from(ctPrice), Array.from(ctTp), Array.from(x25519.getPublicKey(sk)), new anchor.BN(deserializeLE(nonce).toString()), 150)
                 .accountsPartial({ owner: b.kp.publicKey, config: getConfigAddress(b.ghost.programId), trader: b.trader, delegate, stop }).instruction());
               note = `private ${tp ? "TP" : "SL"}`;
-            } else if (roll < 0.85) {
-              const dist = 0.01 + Math.random() * 0.015;
+            } else if (roll < prof.privateStop + prof.publicStop) {
+              const dist = between(prof.stopDist);
               const level = Math.round(mark * (long ? 1 - dist : 1 + dist));
               ixs.push(await b.venue.methods.placeNativeStop(new anchor.BN(level), 1, 200)
                 .accountsPartial({ market, trader: b.trader, signer: b.kp.publicKey }).instruction());
               note = `public SL $${(level / 1e6).toFixed(2)}`;
             }
             await provider(b.kp).sendAndConfirm(new Transaction().add(...ixs), [], OPTS);
-            const holdMin = b.strategy === "scalper" ? 2 + Math.random() * 4 : b.strategy === "swing" ? 15 + Math.random() * 30 : 5 + Math.random() * 15;
-            b.closeAt = Date.now() + holdMin * 60_000;
+            b.closeAt = Date.now() + between(prof.hold) * 60_000;
+            health.bots = Date.now();
             log("bots", b.name, `${long ? "long" : "short"} ${(lots / LOTS_PER_SOL).toFixed(1)} SOL ${note}`);
           } else if (Date.now() > b.closeAt) {
             // Close (cancelling any live stop in the same transaction).
@@ -361,7 +416,11 @@ async function bots(admin: Keypair, count: number) {
             ixs.push(await b.venue.methods.placeMarketOrder(long ? 1 : 0, new anchor.BN(t.baseLots.abs()), new anchor.BN(Math.floor(mark * (long ? 0.98 : 1.02))), REDUCE_ONLY)
               .accountsPartial({ market, trader: b.trader, signer: b.kp.publicKey }).instruction());
             await provider(b.kp).sendAndConfirm(new Transaction().add(...ixs), [], OPTS);
+            health.bots = Date.now();
             log("bots", b.name, "closed");
+          } else {
+            // Holding: check again around the planned exit instead of polling.
+            b.nextAt = Math.max(b.nextAt, Math.min(b.closeAt, Date.now() + 5 * 60_000));
           }
         } catch (e) {
           log("bots", b.name, "error", errText(e));
@@ -370,7 +429,7 @@ async function bots(admin: Keypair, count: number) {
     } catch (e) {
       log("bots", "loop error", errText(e));
     }
-    await delay(5_000 * PACE);
+    await delay(2_000 * PACE);
   }
 }
 
@@ -382,7 +441,8 @@ async function main() {
   const tasks: Promise<void>[] = [];
   if (ROLES.has("relayer")) tasks.push(relayer(loadKeypair(process.env.ORACLE_KEYPAIR || join(KEYS, "oracle.json"))));
   if (ROLES.has("keeper")) tasks.push(keeper(loadKeypair(process.env.KEEPER_KEYPAIR || join(KEYS, "keeper.json"))));
-  if (ROLES.has("bots")) tasks.push(bots(loadKeypair(process.env.ADMIN_KEYPAIR || "~/.config/solana/id.json"), Number(process.env.BOTS ?? "8")));
+  if (ROLES.has("bots")) tasks.push(bots(loadKeypair(process.env.ADMIN_KEYPAIR || "~/.config/solana/id.json"), Number(process.env.BOTS ?? "16")));
+  if (ROLES.has("api")) tasks.push(startApi(connection, { port: Number(process.env.PORT ?? 8787), dataDir: DATA_DIR, pace: PACE }));
   log("operator", `rpc ${new URL(RPC_URL).host}; roles ${[...ROLES].join(",")}`);
   await Promise.all(tasks);
 }

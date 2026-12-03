@@ -7,3 +7,6 @@ dist/
 *-keypair.json
 id.json
 .keys/
+
+# Devnet indexer data (operator api role)
+onchain/ghostline_mxe/data/

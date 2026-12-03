@@ -1,10 +1,11 @@
-import { useId } from 'react'
+import { useEffect, useId, useRef, useState, type ReactNode } from 'react'
 import { useWalletModal } from '@solana/wallet-adapter-react-ui'
 import { Badge, Button, Callout, DropdownMenu, Flex, Link, Skeleton, TabNav, Text, Tooltip } from '@radix-ui/themes'
 import { CircleAlert, Copy, Droplets, ExternalLink, LogOut, Wallet } from 'lucide-react'
 import { explorerAddr, MARKET_SYMBOL, sol, usd } from '../config'
 import { compactUsd, short } from '../format'
 import type { Shroud } from '../hooks/useShroud'
+import { useMarketStats } from '../marketApi'
 
 export const views = ['Trade', 'Leaderboard', 'Proofs'] as const
 export type View = typeof views[number]
@@ -53,36 +54,70 @@ export function Header({ app, view }: { app: Shroud; view: View }) {
   )
 }
 
-function Stat({ label, value, tone }: { label: string; value: string | number; tone?: 'private' | 'short' }) {
-  return <div><dt>{label}</dt><dd className={tone}>{value}</dd></div>
+function Stat({ label, value, tone, hint }: { label: string; value: ReactNode; tone?: 'private' | 'short' | 'long'; hint?: string }) {
+  const dt = hint ? <Tooltip content={hint}><span tabIndex={0}>{label}</span></Tooltip> : label
+  return <div><dt>{dt}</dt><dd className={tone}>{value}</dd></div>
+}
+
+/** Returns 'up' or 'down' for a moment after the value changes, so a tick can flash like a live order book. */
+function useTick(value: number) {
+  const [tick, setTick] = useState<{ dir: 'up' | 'down'; key: number } | null>(null)
+  const prev = useRef(value)
+  useEffect(() => {
+    const before = prev.current
+    prev.current = value
+    if (!before || !value || before === value) return
+    setTick({ dir: value > before ? 'up' : 'down', key: Date.now() })
+    const timer = setTimeout(() => setTick(null), 900)
+    return () => clearTimeout(timer)
+  }, [value])
+  return tick
 }
 
 export function MarketBar({ app }: { app: Shroud }) {
+  const { data: stats } = useMarketStats()
+  const tick = useTick(app.mark)
   const first = app.history[0]?.price
-  const change = first && app.mark ? (app.mark / first - 1) * 100 : null
+  const change = stats?.change24h != null ? stats.change24h * 100 : first && app.mark ? (app.mark / first - 1) * 100 : null
+  const oi = stats?.openInterest
+  const oiTotal = oi ? oi.long + oi.short : 0
   return (
     <section className="market-bar" aria-label="Market overview">
       <Flex className="instrument" align="center" gap="3">
         <span className="market-icon" aria-hidden="true"><svg width="23" height="20" viewBox="0 0 23 20" fill="currentColor"><path d="M4 1.5h18l-4 4H0zm-4 6.5h18l4 4H4zm4 6.5h18l-4 4H0z" /></svg></span>
-        <div><h1>{MARKET_SYMBOL}</h1><Text className="label">Solana perpetual</Text></div>
+        <div><h1>{MARKET_SYMBOL}</h1><Text className="label">Perpetual · 10x</Text></div>
       </Flex>
       <div className="market-mark">
         <Text className="label">Mark price</Text>
         <Flex align="baseline" gap="2">
-          <Text className="market-price" weight="bold"><Skeleton loading={app.market === undefined && !app.rpcErr} minWidth="76px">{app.mark ? usd(app.mark) : '—'}</Skeleton></Text>
+          <Text className="market-price" weight="bold" data-tick={tick?.dir} key={tick?.key}>
+            <Skeleton loading={app.market === undefined && !app.rpcErr} minWidth="76px">{app.mark ? usd(app.mark) : '—'}</Skeleton>
+          </Text>
           {change !== null && (
-            <Tooltip content="Change since the first mark in chart history.">
+            <Tooltip content={stats?.change24h != null ? 'Change over the last 24 hours of on-chain marks.' : 'Change since the first mark in chart history.'}>
               <Text className={`label ${change > 0 ? 'long' : change < 0 ? 'short' : ''}`} tabIndex={0}>{change < 0 ? '−' : '+'}{Math.abs(change).toFixed(2)}%</Text>
             </Tooltip>
           )}
         </Flex>
       </div>
       <dl className="market-stats" aria-label="Market statistics">
-        <Stat label="Spread" value={app.market ? `${(app.market.halfSpreadBps * 2 / 100).toFixed(2)}%` : '—'} />
-        <Stat label="Open interest" value={app.scanned.traders ? `${sol(app.oi)} SOL` : '—'} />
-        <Stat label="Devnet volume" value={app.scanned.traders ? compactUsd(app.allTraders.reduce((sum, trader) => sum + trader.volume, 0) / 1e6) : '—'} />
+        <Stat label="24h high" value={stats?.high24h ? usd(stats.high24h) : '—'} />
+        <Stat label="24h low" value={stats?.low24h ? usd(stats.low24h) : '—'} />
+        <Stat label="24h volume" hint="Notional of every devnet fill in the last 24 hours, including labelled bots." value={stats ? compactUsd(stats.volume24h) : '—'} />
+        <Stat label="24h trades" value={stats ? stats.trades24h.toLocaleString() : '—'} />
+        <Stat
+          label="Open interest"
+          hint="Long and short SOL held across all devnet accounts. The venue is the counterparty."
+          value={oi ? (
+            <span className="oi">
+              <span>{sol(Math.round(oiTotal * 1000))} SOL</span>
+              <span className="oi-bar" aria-label={`${Math.round(oi.long / (oiTotal || 1) * 100)}% long`}>
+                <span style={{ width: `${(oi.long / (oiTotal || 1)) * 100}%` }} />
+              </span>
+            </span>
+          ) : app.scanned.traders ? `${sol(app.oi)} SOL` : '—'}
+        />
         <Stat label="Private stops" value={app.scanned.privateStops ? app.livePrivateStops : '—'} tone={app.livePrivateStops ? 'private' : undefined} />
-        <Stat label="Public stops" value={app.scanned.natives ? app.liveNatives : '—'} tone={app.liveNatives ? 'short' : undefined} />
       </dl>
     </section>
   )

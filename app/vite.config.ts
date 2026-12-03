@@ -27,4 +27,6 @@ export default defineConfig({
   },
   plugins: [anchorDefaultForArcium(), react(), nodePolyfills({ include: ['buffer', 'crypto', 'stream', 'util', 'events', 'vm'], globals: { Buffer: true, process: true } })],
   optimizeDeps: { exclude: ['@arcium-hq/client'] },
+  // Same-origin /api in dev, like the Vercel rewrite in production. SHROUD_API overrides the devnet operator host.
+  server: { proxy: { '/api': { target: process.env.SHROUD_API ?? 'http://129.225.107.145:8787', changeOrigin: true } } },
 })
