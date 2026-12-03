@@ -212,7 +212,10 @@ async function keeper(keeperKp: Keypair) {
           const long = t.baseLots.gtn(0);
           const below = (long && n.kind === 1) || (!long && n.kind === 2);
           const hit = below ? m.markPrice.lte(n.triggerPrice) : m.markPrice.gte(n.triggerPrice);
-          if (hit) {
+          // The crank fills at the touch and rejects fills worse than trigger ± slippage, so a gapped stop can never fill.
+          const touch = m.markPrice.toNumber() * (below ? 1 - m.halfSpreadBps / 10_000 : 1 + m.halfSpreadBps / 10_000);
+          const adverseBps = (Math.abs(touch - n.triggerPrice.toNumber()) / n.triggerPrice.toNumber()) * 10_000;
+          if (hit && adverseBps <= n.slippageBps) {
             run(`crank:${publicKey.toBase58()}`, "crank", () =>
               venue.methods.crankNativeStop().accountsPartial({ market, trader: n.trader, nativeStop: publicKey }).rpc(OPTS));
           }
@@ -304,6 +307,12 @@ async function bots(admin: Keypair, count: number) {
 
           const stop = getStopAddress(b.ghost.programId, b.trader);
           const delegate = getDelegateAddress(b.ghost.programId, b.trader);
+          const nativeStop = PublicKey.findProgramAddressSync([Buffer.from("stop"), b.trader.toBuffer()], b.venue.programId)[0];
+          // A public stop left active after its position closes could later fire against a new position.
+          const cancelPublic = async () => {
+            const n = await b.venue.account.nativeStop.fetchNullable(nativeStop);
+            return n?.active ? [await b.venue.methods.cancelNativeStop().accountsPartial({ trader: b.trader, nativeStop, signer: b.kp.publicKey }).instruction()] : [];
+          };
           if (t.baseLots.isZero()) {
             // Open.
             const dir = b.strategy === "momentum" ? trend : b.strategy === "contrarian" ? -trend : 0;
@@ -315,11 +324,11 @@ async function bots(admin: Keypair, count: number) {
             const order = await b.venue.methods.placeMarketOrder(long ? 0 : 1, new anchor.BN(lots), new anchor.BN(limit), 0)
               .accountsPartial({ market, trader: b.trader, signer: b.kp.publicKey }).instruction();
             const roll = Math.random();
-            const ixs = [order];
+            const ixs = [...(await cancelPublic()), order];
             let note = "";
-            if (roll < 0.6) {
+            if (roll < 0.7) {
               const tp = Math.random() < 0.3;
-              const dist = (b.strategy === "scalper" ? 0.008 : 0.015) + Math.random() * 0.025;
+              const dist = b.strategy === "scalper" ? 0.003 + Math.random() * 0.005 : 0.006 + Math.random() * 0.014;
               const below = long !== tp;
               const level = Math.round(mark * (below ? 1 - dist : 1 + dist));
               const sk = x25519.utils.randomSecretKey();
@@ -330,8 +339,8 @@ async function bots(admin: Keypair, count: number) {
               ixs.push(await b.ghost.methods.createStop(Array.from(ctPrice), Array.from(ctTp), Array.from(x25519.getPublicKey(sk)), new anchor.BN(deserializeLE(nonce).toString()), 150)
                 .accountsPartial({ owner: b.kp.publicKey, config: getConfigAddress(b.ghost.programId), trader: b.trader, delegate, stop }).instruction());
               note = `private ${tp ? "TP" : "SL"}`;
-            } else if (roll < 0.8) {
-              const dist = 0.015 + Math.random() * 0.02;
+            } else if (roll < 0.85) {
+              const dist = 0.01 + Math.random() * 0.015;
               const level = Math.round(mark * (long ? 1 - dist : 1 + dist));
               ixs.push(await b.venue.methods.placeNativeStop(new anchor.BN(level), 1, 200)
                 .accountsPartial({ market, trader: b.trader, signer: b.kp.publicKey }).instruction());
@@ -344,7 +353,7 @@ async function bots(admin: Keypair, count: number) {
           } else if (Date.now() > b.closeAt) {
             // Close (cancelling any live stop in the same transaction).
             const long = t.baseLots.gtn(0);
-            const ixs = [];
+            const ixs = await cancelPublic();
             const s = await b.ghost.account.ghostStop.fetchNullable(stop);
             if (s && [1, 2, 3].includes(s.status)) {
               ixs.push(await b.ghost.methods.cancelStop().accountsPartial({ owner: b.kp.publicKey, stop }).instruction());
