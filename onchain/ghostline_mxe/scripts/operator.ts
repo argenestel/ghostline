@@ -177,7 +177,8 @@ async function keeper(keeperKp: Keypair) {
         if (slot.lt(s.lastCheckSlot.add(settings.checkCooldownSlots))) continue;
         const outside = s.checks === 0 || m.markPrice.lt(s.lowCheckedMark) || m.markPrice.gt(s.highCheckedMark);
         const last = heartbeat.get(id) ?? 0;
-        if (!expired && !outside && Date.now() - last < 45_000) continue;
+        // A check only matters once the mark leaves the range already proven safe; the heartbeat is a slow backstop.
+        if (!expired && !outside && Date.now() - last < 600_000) continue;
         heartbeat.set(id, Date.now());
         run(`check:${id}`, "check", () => {
           const offset = new anchor.BN(randomBytes(8), "le");

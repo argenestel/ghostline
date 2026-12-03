@@ -17,7 +17,7 @@
 .menuHint {
   padding: 6px 8px;
   color: var(--muted);
-  font-size: 11.5px;
+  font-size: 13px;
   line-height: 1.4;
 }
 
@@ -49,7 +49,7 @@
 .bandLabel {
   padding: 3px 6px;
   background: var(--ground);
-  font-size: 11.5px;
+  font-size: 13px;
 }
 
 .empty {
@@ -67,7 +67,7 @@
 .emptyCopy,
 .caption :where(.attribution, .watcherNote, .legend span) {
   color: var(--muted);
-  font-size: 11.5px;
+  font-size: 13px;
 }
 
 .caption {

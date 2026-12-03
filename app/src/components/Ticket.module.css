@@ -28,7 +28,7 @@
 .label,
 .reason {
   color: var(--muted);
-  font-size: 11.5px;
+  font-size: 13px;
   line-height: 1.4;
 }
 

@@ -9,8 +9,8 @@
   display: grid;
   grid-template:
     "chart book ticket" minmax(0, 1fr)
-    "bottom bottom ticket" 260px
-    / minmax(0, 1fr) 240px 320px;
+    "bottom bottom ticket" 280px
+    / minmax(0, 1fr) 270px 350px;
   flex: 1;
   min-height: 0;
 }

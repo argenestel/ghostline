@@ -40,7 +40,7 @@ export const theme = createTheme({
   radius: { xs: '2px', sm: '4px', md: '8px' },
   fontFamily: '"IBM Plex Sans", sans-serif',
   headings: { fontFamily: '"IBM Plex Sans", sans-serif', fontWeight: '600' },
-  fontSizes: { xs: '11.5px', sm: '12.5px', md: '12.5px', lg: '15px', xl: '20px' },
+  fontSizes: { xs: '13px', sm: '14px', md: '14px', lg: '16px', xl: '22px' },
   spacing: { xs: '4px', sm: '8px', md: '12px', lg: '16px', xl: '24px' },
   lineHeights: { xs: '1.35', sm: '1.4', md: '1.45', lg: '1.5', xl: '1.4' },
   cursorType: 'pointer',
@@ -81,9 +81,9 @@ export const theme = createTheme({
     Switch: Switch.extend({ defaultProps: { size: 'xs' } }),
     Table: Table.extend({
       defaultProps: { fz: 'sm', horizontalSpacing: 'md', verticalSpacing: 0, borderColor: 'var(--rule)' },
-      styles: { td: { height: '28px' }, th: { height: '28px', color: 'var(--muted)', fontSize: 'var(--mantine-font-size-xs)', fontWeight: 500 } },
+      styles: { td: { height: '34px' }, th: { height: '34px', color: 'var(--muted)', fontSize: 'var(--mantine-font-size-xs)', fontWeight: 500 } },
     }),
-    Tabs: Tabs.extend({ styles: { tab: { padding: '0 12px', height: '37px', fontSize: 'var(--mantine-font-size-sm)' } } }),
+    Tabs: Tabs.extend({ styles: { tab: { padding: '0 14px', height: '42px', fontSize: 'var(--mantine-font-size-sm)' } } }),
     Tooltip: Tooltip.extend({
       defaultProps: { openDelay: 150, events: { hover: true, focus: true, touch: false } },
       styles: { tooltip: { background: 'var(--raised)', color: 'var(--text)', border: '1px solid var(--rule)' } },

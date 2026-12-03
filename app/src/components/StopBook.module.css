@@ -38,7 +38,7 @@
 .owner,
 .empty {
   color: var(--muted);
-  font-size: 11.5px;
+  font-size: 13px;
 }
 
 .quote dd {
@@ -89,7 +89,7 @@
 
 .table th {
   color: var(--muted);
-  font-size: 11.5px;
+  font-size: 13px;
   font-weight: 400;
 }
 
