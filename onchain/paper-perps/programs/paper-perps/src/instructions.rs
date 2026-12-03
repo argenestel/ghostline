@@ -1,25 +1,40 @@
 use anchor_lang::prelude::*;
+use anchor_spl::{associated_token::AssociatedToken, token::{Mint, Token, TokenAccount}};
 
-use crate::{error::ErrorCode, state::*};
+use crate::{error::ErrorCode, program::PaperPerps, state::*};
 
 #[derive(Accounts)]
 #[instruction(symbol: [u8; 8])]
 pub struct InitMarket<'info> {
-    #[account(init, payer = admin, space = 8 + Market::INIT_SPACE, seeds = [b"market", symbol.as_ref()], bump)]
+    #[account(init, payer = admin, space = 8 + Market::INIT_SPACE, seeds = [b"market", b"v2", symbol.as_ref()], bump)]
     pub market: Account<'info, Market>,
     #[account(mut)]
     pub admin: Signer<'info>,
+    pub venue_program: Program<'info, PaperPerps>,
+    #[account(
+        constraint = venue_program.programdata_address()? == Some(program_data.key()) @ ErrorCode::Unauthorized,
+        constraint = program_data.upgrade_authority_address == Some(admin.key()) @ ErrorCode::Unauthorized,
+    )]
+    pub program_data: Account<'info, ProgramData>,
+    #[account(init, payer = admin, seeds = [b"mint", market.key().as_ref()], bump,
+        mint::decimals = 6, mint::authority = market)]
+    pub collateral_mint: Account<'info, Mint>,
+    #[account(init, payer = admin, seeds = [b"vault", market.key().as_ref()], bump,
+        token::mint = collateral_mint, token::authority = market)]
+    pub vault: Account<'info, TokenAccount>,
+    pub token_program: Program<'info, Token>,
     pub system_program: Program<'info, System>,
 }
 
 #[derive(Accounts)]
-pub struct DemoMoveMark<'info> {
-    #[account(mut)]
+pub struct UpdateMark<'info> {
+    #[account(mut, has_one = oracle_authority @ ErrorCode::Unauthorized)]
     pub market: Account<'info, Market>,
+    pub oracle_authority: Signer<'info>,
 }
 
 #[derive(Accounts)]
-pub struct AdminSetMark<'info> {
+pub struct SetOracleAuthority<'info> {
     #[account(mut, has_one = admin @ ErrorCode::Unauthorized)]
     pub market: Account<'info, Market>,
     pub admin: Signer<'info>,
@@ -29,10 +44,8 @@ pub struct AdminSetMark<'info> {
 #[instruction(index: u8)]
 pub struct RegisterTrader<'info> {
     pub market: Account<'info, Market>,
-    #[account(
-        init, payer = authority, space = 8 + Trader::INIT_SPACE,
-        seeds = [b"trader", authority.key().as_ref(), index.to_le_bytes().as_ref()], bump,
-    )]
+    #[account(init, payer = authority, space = 8 + Trader::INIT_SPACE,
+        seeds = [b"trader", market.key().as_ref(), authority.key().as_ref(), &[index]], bump)]
     pub trader: Account<'info, Trader>,
     #[account(mut)]
     pub authority: Signer<'info>,
@@ -40,46 +53,76 @@ pub struct RegisterTrader<'info> {
 }
 
 #[derive(Accounts)]
-pub struct DemoDeposit<'info> {
-    #[account(mut, has_one = authority @ ErrorCode::Unauthorized)]
-    pub trader: Account<'info, Trader>,
-    pub authority: Signer<'info>,
+pub struct Faucet<'info> {
+    #[account(has_one = collateral_mint)]
+    pub market: Account<'info, Market>,
+    #[account(mut)]
+    pub collateral_mint: Account<'info, Mint>,
+    #[account(init_if_needed, payer = wallet, space = 8 + FaucetClaim::INIT_SPACE,
+        seeds = [b"faucet", market.key().as_ref(), wallet.key().as_ref()], bump)]
+    pub claim: Account<'info, FaucetClaim>,
+    #[account(init_if_needed, payer = wallet,
+        associated_token::mint = collateral_mint, associated_token::authority = wallet)]
+    pub ata: Account<'info, TokenAccount>,
+    #[account(mut)]
+    pub wallet: Signer<'info>,
+    pub token_program: Program<'info, Token>,
+    pub associated_token_program: Program<'info, AssociatedToken>,
+    pub system_program: Program<'info, System>,
 }
 
 #[derive(Accounts)]
-pub struct Withdraw<'info> {
+pub struct MoveCollateral<'info> {
+    #[account(mut, has_one = collateral_mint, has_one = vault)]
     pub market: Account<'info, Market>,
     #[account(mut, has_one = authority @ ErrorCode::Unauthorized, has_one = market @ ErrorCode::WrongMarket)]
     pub trader: Account<'info, Trader>,
     pub authority: Signer<'info>,
+    pub collateral_mint: Account<'info, Mint>,
+    #[account(mut, token::mint = collateral_mint, token::authority = market)]
+    pub vault: Account<'info, TokenAccount>,
+    #[account(mut, associated_token::mint = collateral_mint, associated_token::authority = authority)]
+    pub ata: Account<'info, TokenAccount>,
+    pub token_program: Program<'info, Token>,
 }
 
 #[derive(Accounts)]
 pub struct DelegateTrader<'info> {
+    pub authority: Signer<'info>,
     #[account(mut, has_one = authority @ ErrorCode::Unauthorized)]
     pub trader: Account<'info, Trader>,
-    pub authority: Signer<'info>,
+    /// CHECK: The owner can designate any key, including an unallocated PDA.
+    pub new_position_authority: UncheckedAccount<'info>,
 }
 
 #[derive(Accounts)]
 pub struct PlaceMarketOrder<'info> {
+    #[account(mut, has_one = vault)]
     pub market: Account<'info, Market>,
-    #[account(
-        mut, has_one = market @ ErrorCode::WrongMarket,
-        constraint = trader.can_trade(signer.key()) @ ErrorCode::Unauthorized,
-    )]
+    #[account(mut, has_one = market @ ErrorCode::WrongMarket,
+        constraint = trader.can_trade(signer.key()) @ ErrorCode::Unauthorized)]
     pub trader: Account<'info, Trader>,
     pub signer: Signer<'info>,
+    pub vault: Account<'info, TokenAccount>,
+}
+
+#[derive(Accounts)]
+pub struct Liquidate<'info> {
+    #[account(mut, has_one = vault)]
+    pub market: Account<'info, Market>,
+    #[account(mut, has_one = market @ ErrorCode::WrongMarket)]
+    pub trader: Account<'info, Trader>,
+    pub vault: Account<'info, TokenAccount>,
 }
 
 #[derive(Accounts)]
 pub struct PlaceNativeStop<'info> {
-    #[account(constraint = trader.can_trade(signer.key()) @ ErrorCode::Unauthorized)]
+    pub market: Account<'info, Market>,
+    #[account(has_one = market @ ErrorCode::WrongMarket,
+        constraint = trader.can_trade(signer.key()) @ ErrorCode::Unauthorized)]
     pub trader: Account<'info, Trader>,
-    #[account(
-        init_if_needed, payer = signer, space = 8 + NativeStop::INIT_SPACE,
-        seeds = [b"stop", trader.key().as_ref()], bump,
-    )]
+    #[account(init_if_needed, payer = signer, space = 8 + NativeStop::INIT_SPACE,
+        seeds = [b"stop", trader.key().as_ref()], bump)]
     pub native_stop: Account<'info, NativeStop>,
     #[account(mut)]
     pub signer: Signer<'info>,
@@ -97,9 +140,11 @@ pub struct CancelNativeStop<'info> {
 
 #[derive(Accounts)]
 pub struct CrankNativeStop<'info> {
+    #[account(mut, has_one = vault)]
     pub market: Account<'info, Market>,
     #[account(mut, has_one = market @ ErrorCode::WrongMarket)]
     pub trader: Account<'info, Trader>,
     #[account(mut, seeds = [b"stop", trader.key().as_ref()], bump = native_stop.bump)]
     pub native_stop: Account<'info, NativeStop>,
+    pub vault: Account<'info, TokenAccount>,
 }
