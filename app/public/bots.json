@@ -48,6 +48,54 @@
       "trader": "CJEJEGMVgKHmHFXdA69JsEQiJVRn6xBr4JUcWLLqFQD",
       "name": "Swing 2",
       "strategy": "swing"
+    },
+    {
+      "owner": "JDHjdRXTGdVwn3ZinVKi1ode5rrZcruwZrxaK2uVxQZK",
+      "trader": "14jTLZRzSrehhCTVELPxqb7o4DUxCvy35i9XzUTyUGdF",
+      "name": "Maker 1",
+      "strategy": "maker"
+    },
+    {
+      "owner": "51VBiEEvkUmMQ7zQqwyEHnikVWM4x4SgjSKJ9NoyNsFh",
+      "trader": "6oCZJvw4rAM8CceBPQiAQaH3nWSXizNmaSL4b9mCtY5Z",
+      "name": "Maker 2",
+      "strategy": "maker"
+    },
+    {
+      "owner": "CcWHTxqR6LRhRqdKNQmtYwy7wEaPZk46b9xauqM4TuUx",
+      "trader": "HiNMw7QuRB4Svx7LeFNj3Bn9HysaJpQi7Lq8v8gB4xhT",
+      "name": "Maker 3",
+      "strategy": "maker"
+    },
+    {
+      "owner": "92AizniWmLTkCRsC2pxm6PbZN3S1Jdt3Jr6KGZwquqjP",
+      "trader": "BWjsABV1ABFoM44ybjdqWjrAWXKgwyNavCR8R6x4ZnD5",
+      "name": "Momentum 3",
+      "strategy": "momentum"
+    },
+    {
+      "owner": "AbR7wACw2NuoubN969sXVn5e5baaCDSGDc4jjdUFtMZA",
+      "trader": "GrszpL6CyDtxteuHspo7pB7f5ndGHiHNRhuCMtywd8ha",
+      "name": "Scalper 3",
+      "strategy": "scalper"
+    },
+    {
+      "owner": "Dfn8n6XWX69zZdnX2XdAsuNrS4RX21fHPnWq2G54HDTB",
+      "trader": "2GLwRmUBTULfnpxY29RWcdNk1o9E4TyLyfsmvxGYBUwW",
+      "name": "Contrarian 3",
+      "strategy": "contrarian"
+    },
+    {
+      "owner": "DQQakYRWquhuUJ3d7xfUKuPdBVvwrCYUzZ7R9bmyMa2L",
+      "trader": "GnLMD5dHkzHbCQY4siJ3iLwmUhfBcohTqcXK7wf61APq",
+      "name": "Swing 3",
+      "strategy": "swing"
+    },
+    {
+      "owner": "6N33fXBq5KhGWR1qoriw5jXg6SZtANaMfc9D97nQGpbN",
+      "trader": "44jLf22SZnsnM2vZ7G2HHwZneS7QMK8XADDeHWFBiLGy",
+      "name": "Whale 1",
+      "strategy": "whale"
     }
   ]
 }

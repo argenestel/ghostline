@@ -37,16 +37,19 @@ export async function startApi(connection: Connection, opts: { port: number; dat
   const market = getMarketAddress(venue.programId);
   const parser = new anchor.EventParser(venue.programId, new anchor.BorshCoder(venue.idl));
 
-  const files = { fills: join(dataDir, "fills.jsonl"), marks: join(dataDir, "marks.jsonl"), liqs: join(dataDir, "liquidations.jsonl"), cursor: join(dataDir, "cursor.json") };
+  const files = { fills: join(dataDir, "fills.jsonl"), marks: join(dataDir, "marks.jsonl"), liqs: join(dataDir, "liquidations.jsonl"), cursor: join(dataDir, "cursor.json"), done: join(dataDir, "processed.txt") };
   const load = <T,>(path: string): T[] => existsSync(path)
     ? readFileSync(path, "utf8").split("\n").filter(Boolean).map((line) => JSON.parse(line) as T)
     : [];
   const horizon = Date.now() - 7 * DAY;
-  const fills = load<FillRec>(files.fills).filter((f) => f.t > horizon);
-  const marks = load<MarkRec>(files.marks).filter((m) => m.t > horizon);
-  const liqs = load<LiqRec>(files.liqs).filter((l) => l.t > horizon);
+  // Files are in arrival order (live events interleave with backfilled history), so sort on load.
+  const byTime = (a: { t: number }, b: { t: number }) => a.t - b.t;
+  const fills = load<FillRec>(files.fills).filter((f) => f.t > horizon).sort(byTime);
+  const marks = [...new Map(load<MarkRec>(files.marks).filter((m) => m.t > horizon).map((m) => [m.t, m])).values()].sort(byTime);
+  const liqs = load<LiqRec>(files.liqs).filter((l) => l.t > horizon).sort(byTime);
   const seen = new Set<string>([...fills.map((f) => f.sig), ...liqs.map((l) => l.sig)]);
-  const seenTx = new Set<string>();
+  // Every transaction already read, so a restart mid-backfill does not fetch it again.
+  const seenTx = new Set<string>(existsSync(files.done) ? readFileSync(files.done, "utf8").split("\n").filter(Boolean) : []);
   const markTimes = new Set(marks.map((m) => m.t));
   let newest: string | undefined = existsSync(files.cursor) ? JSON.parse(readFileSync(files.cursor, "utf8")).sig : undefined;
   const startedAt = Date.now();
@@ -62,7 +65,7 @@ export async function startApi(connection: Connection, opts: { port: number; dat
   function ingest(sig: string, logs: string[], t: number) {
     if (seenTx.has(sig)) return;
     seenTx.add(sig);
-    if (seenTx.size > 50_000) seenTx.clear();
+    appendFileSync(files.done, sig + "\n");
     const text = logs.join("\n");
     const via: Via = text.includes("Instruction: ExecuteFired") ? "private-stop"
       : text.includes("Instruction: CrankNativeStop") ? "public-stop"
@@ -120,7 +123,7 @@ export async function startApi(connection: Connection, opts: { port: number; dat
           await delay(1_500 * (attempt + 1));
         }
       }
-      await delay(120 * pace);
+      await delay(400 * pace);
     }
     if (sigs.length) {
       newest = sigs[0].signature;
