@@ -6,6 +6,7 @@ import { connection, loadBurner, makeProvider, makeWalletProvider } from '../wal
 import { Venue, liqPrice, type MarketState, type NativeStopState, type TraderState } from '../venue'
 import { Ghost, loadReceipt, delegatePda, configPda, type GhostStopState, type ProofState } from '../ghost'
 import { explorerTx, LOTS_PER_SOL, MICRO, sol, usd } from '../config'
+import { API_BASE } from '../marketApi'
 import { appendHistory, loadHistory, mergeHistory, saveHistory, seedHistory, seedReference } from '../history'
 import { errText } from '../format'
 import type { LogItem, Tab } from '../types'
@@ -141,7 +142,8 @@ export function useShroudEngine() {
   useEffect(() => {
     let disposed = false
     void seedReference().then((seed) => { if (!disposed && seed.length) setHistory((points) => saveHistory(mergeHistory(seed, points))) })
-    void fetch('/bots.json').then((response) => response.ok ? response.json() : { bots: [] }).then((data: { bots: BotInfo[] }) => {
+    void fetch(`${API_BASE}/bots`).then((response) => response.ok ? response.json() : Promise.reject(new Error(String(response.status))))
+      .catch(() => fetch('/bots.json').then((response) => response.ok ? response.json() : { bots: [] })).then((data: { bots: BotInfo[] }) => {
       if (!disposed) setBots(new Map(data.bots.map((bot) => [bot.trader, bot])))
     }).catch(() => { /* No registry: nobody is labelled a bot. */ })
     return () => { disposed = true }

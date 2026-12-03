@@ -189,6 +189,15 @@ export async function startApi(connection: Connection, opts: { port: number; dat
         if (c) { out.push(c); last = c; }
       }
     }
+    // Where no on-chain mark landed for over five minutes (relayer down, or history not yet backfilled), show the
+    // reference candle rather than a flat line that pretends the price stood still.
+    const refByT = new Map((await reference(tf)).map((c) => [c.t, c]));
+    let lastMarkAt = -Infinity;
+    for (let i = 0; i < out.length; i++) {
+      if (byBucket.has(out[i].t * 1000)) { lastMarkAt = out[i].t * 1000; continue; }
+      const ref = refByT.get(out[i].t);
+      if (ref && out[i].t * 1000 - lastMarkAt > 5 * 60_000) out[i] = { ...ref };
+    }
     const index = new Map(out.map((c) => [c.t, c]));
     for (const f of fills) {
       if (f.t < from) continue;

@@ -76,7 +76,7 @@ export function ChartPane({ app }: { app: Shroud }) {
       <div className={styles.legend} aria-label="Chart legend">
         <span>Mark</span>
         <span className={styles.volumeKey}>Volume (devnet fills)</span>
-        {hasReference && <span className={styles.referenceKey}>Before indexing: Coinbase reference</span>}
+        {hasReference && <span className={styles.referenceKey}>Coinbase reference (no devnet marks)</span>}
         {!!entry && <span className={styles.entryKey}>Entry</span>}
         {!!liq && <span className={styles.liquidationKey}>Liquidation</span>}
         {levels.some((level) => level.kind === 'exposed') && <span className={styles.publicKey}>Public stops</span>}
