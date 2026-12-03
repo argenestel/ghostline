@@ -1,6 +1,6 @@
 # 00 · Research and evidence
 
-How we got to Ghostline, what is verified, and what is still open. Every claim links to its source. Unverified claims are marked **[unverified]**.
+How we got to Shroud, what is verified, and what is still open. Every claim links to its source. Unverified claims are marked **[unverified]**.
 
 ## 1. How we got here
 
@@ -54,7 +54,7 @@ Hackathon brief: one judging question, "could this be a real product that people
 
 ## 5. Competitive landscape
 
-| Who | What | Overlap with Ghostline |
+| Who | What | Overlap with Shroud |
 |---|---|---|
 | Phoenix native TP/SL | Public on-chain stops | The thing we make private |
 | Hyperliquid | Fully transparent perps; whale hunts | The cautionary tale |
@@ -66,7 +66,7 @@ Hackathon brief: one judging question, "could this be a real product that people
 ## 6. Open questions, to be resolved on day 1
 
 1. Arcium queue-to-callback **latency** and **fee per computation** on mainnet and devnet. Not published.
-2. Can a Ghostline PDA act as Phoenix `position_authority` and sign `PlaceMarketOrder` through `invoke_signed`? The docs imply any pubkey works; we need to prove it in LiteSVM.
+2. Can a Shroud PDA act as Phoenix `position_authority` and sign `PlaceMarketOrder` through `invoke_signed`? The docs imply any pubkey works; we need to prove it in LiteSVM.
 3. Which **mark price** source our check should read on-chain, so it matches what Phoenix uses for its own triggers.
 4. Can Phoenix's account list plus our accounts fit in one transaction with address lookup tables?
 5. Darklake's actual status.

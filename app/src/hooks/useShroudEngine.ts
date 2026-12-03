@@ -1,7 +1,7 @@
-import { useCallback, useEffect, useMemo, useRef, useState } from 'react'
+import { createElement, useCallback, useEffect, useMemo, useRef, useState } from 'react'
 import { LAMPORTS_PER_SOL, SystemProgram, Transaction, type TransactionInstruction } from '@solana/web3.js'
 import { useAnchorWallet, useWallet } from '@solana/wallet-adapter-react'
-import { toast } from 'sonner'
+import { notifications } from '@mantine/notifications'
 import { connection, loadBurner, makeProvider, makeWalletProvider } from '../wallet'
 import { Venue, liqPrice, type MarketState, type NativeStopState, type TraderState } from '../venue'
 import { Ghost, loadReceipt, delegatePda, configPda, type GhostStopState } from '../ghost'
@@ -15,7 +15,7 @@ export const KEEPER_MIN = 0.005
 export const KEEPER_TOPUP = 0.02
 const PENDING_TIMEOUT_SLOTS = 155
 
-export function useGhostlineEngine() {
+export function useShroudEngine() {
   const burner = useMemo(() => loadBurner(), [])
   const anchorWallet = useAnchorWallet()
   const { wallet, disconnect, connecting } = useWallet()
@@ -38,8 +38,8 @@ export function useGhostlineEngine() {
   const [polledStop, setStop] = useState<GhostStopState | null>(null)
   const [traders, setTraders] = useState<TraderState[]>([])
   const [natives, setNatives] = useState<NativeStopState[]>([])
-  const [ghosts, setGhosts] = useState<GhostStopState[]>([])
-  const [scanned, setScanned] = useState({ traders: false, ghosts: false, natives: false })
+  const [privateStops, setPrivateStops] = useState<GhostStopState[]>([])
+  const [scanned, setScanned] = useState({ traders: false, privateStops: false, natives: false })
   const [history, setHistory] = useState(loadHistory)
   const [rpcErr, setRpcErr] = useState<string | null>(null)
   const [slot, setSlot] = useState(0)
@@ -82,8 +82,8 @@ export function useGhostlineEngine() {
           setTraders(await venue.fetchAllTraders())
           setScanned((state) => state.traders ? state : { ...state, traders: true })
         } else if (source === 1) {
-          setGhosts(await ghost.fetchAllStops())
-          setScanned((state) => state.ghosts ? state : { ...state, ghosts: true })
+          setPrivateStops(await ghost.fetchAllStops())
+          setScanned((state) => state.privateStops ? state : { ...state, privateStops: true })
         } else {
           setNatives(await venue.fetchAllNativeStops())
           setScanned((state) => state.natives ? state : { ...state, natives: true })
@@ -139,8 +139,8 @@ export function useGhostlineEngine() {
   useEffect(() => {
     const status = stop?.status ?? null
     if (prevStatus.current === 2 && status === 1) { setPendingAt(null); push(`Checked privately at ${usd(stop!.lastCheckMark)}. The stop did not fire.`) }
-    if (prevStatus.current === 2 && status === 3) { setPendingAt(null); push(`Ghost Stop fired at ${usd(stop!.firedMark)}.`) }
-    if (prevStatus.current !== null && prevStatus.current !== 4 && status === 4) push(`Ghost Stop closed the position at ${usd(stop!.execPrice)}.`)
+    if (prevStatus.current === 2 && status === 3) { setPendingAt(null); push(`Private stop fired at ${usd(stop!.firedMark)}.`) }
+    if (prevStatus.current !== null && prevStatus.current !== 4 && status === 4) push(`Private stop closed the position at ${usd(stop!.execPrice)}.`)
     prevStatus.current = status
   }, [stop, push])
 
@@ -151,20 +151,24 @@ export function useGhostlineEngine() {
     lane.current = true
     if (quiet) setKeeperWorking(true)
     else setBusy(label)
-    const id = quiet ? undefined : toast.message(`${label}…`, { duration: Infinity, closeButton: false })
+    const id = quiet ? undefined : notifications.show({ message: `${label}…`, autoClose: false, allowClose: false })
     try {
       const signature = await action()
       push(label, signature || undefined)
-      if (!quiet) toast.success(label, {
+      if (id) notifications.update({
         id,
-        duration: 6000,
-        closeButton: true,
-        action: signature ? { label: 'Explorer', onClick: () => window.open(explorerTx(signature), '_blank', 'noopener,noreferrer') } : undefined,
+        title: signature ? label : undefined,
+        message: signature
+          ? createElement('a', { href: explorerTx(signature), target: '_blank', rel: 'noreferrer', style: { color: 'inherit', textDecoration: 'underline' } }, 'View on Explorer')
+          : label,
+        autoClose: 6000,
+        allowClose: true,
+        color: 'long',
       })
     } catch (error) {
       const message = `${label} failed. ${errText(error)}`
       push(message, undefined, true)
-      if (!quiet) toast.error(message, { id, duration: Infinity, closeButton: true })
+      if (id) notifications.update({ id, message, autoClose: false, allowClose: true, color: 'short' })
     } finally {
       lane.current = false
       if (quiet) setKeeperWorking(false)
@@ -215,9 +219,9 @@ export function useGhostlineEngine() {
   const myNative = natives.find((native) => native.trader.equals(venue.trader) && native.active)
   // Scans lag. Always replace the owner's scanned row, including deletion after clearing a stop.
   const allTraders = useMemo(() => [...traders.filter((trader) => !trader.address.equals(venue.trader)), ...(me ? [me] : [])], [traders, venue, me])
-  const allGhosts = useMemo(() => [...ghosts.filter((item) => !item.address.equals(ghost.stop)), ...(stop ? [stop] : [])], [ghosts, ghost, stop])
+  const allPrivateStops = useMemo(() => [...privateStops.filter((item) => !item.address.equals(ghost.stop)), ...(stop ? [stop] : [])], [privateStops, ghost, stop])
   const oi = allTraders.reduce((total, trader) => total + Math.abs(trader.baseLots), 0)
-  const liveGhosts = allGhosts.filter((item) => LIVE.includes(item.status)).length
+  const livePrivateStops = allPrivateStops.filter((item) => LIVE.includes(item.status)).length
   const liveNatives = natives.filter((native) => native.active).length
 
   const keeperTopUp = (): TransactionInstruction[] => mode === 'wallet' && keeperBal < KEEPER_MIN
@@ -232,7 +236,7 @@ export function useGhostlineEngine() {
     if (!receipt || !mark || !pos || !live || stopReached) return
     const target = Math.round(receipt.price * (stopBelow ? 0.997 : 1.003))
     const next = stopBelow ? Math.max(target, Math.ceil(mark * 0.981)) : Math.min(target, Math.floor(mark * 1.019))
-    return run(next === target ? 'Moved the devnet demo price through your Ghost Stop' : 'Moved the devnet demo price toward your Ghost Stop', () => venue.moveMark(next))
+    return run(next === target ? 'Moved the devnet demo price through your private stop' : 'Moved the devnet demo price toward your private stop', () => venue.moveMark(next))
   }
   const movePrice = (percent: number) => run(`Moved the devnet demo price ${percent > 0 ? '+' : '−'}${Math.abs(percent)}%`, () => venue.moveMark(mark * (1 + percent / 100)))
   const airdropOwner = () => run('Requested 1 devnet SOL', async () => {
@@ -250,23 +254,23 @@ export function useGhostlineEngine() {
     requested.current = { checks: -1, at: Date.now() }
     return run('Submitted the reduce-only close', () => ghost.execute(), true)
   }
-  const cancelStop = () => run('Canceled Ghost Stop', () => ghost.cancel())
-  const revoke = () => run('Revoked Ghostline’s close permission', () => venue.revoke())
+  const cancelStop = () => run('Canceled private stop', () => ghost.cancel())
+  const revoke = () => run('Revoked Shroud’s close permission', () => venue.revoke())
   const clearStop = () => run('Cleared the stop and reclaimed rent', () => ghost.close())
   const cancelPublicStop = () => run('Canceled public stop', () => venue.cancelNativeStop())
   const copyAddress = async () => {
-    try { await navigator.clipboard.writeText(owner.toBase58()); toast.success('Copied wallet address') }
-    catch { toast.error('Could not copy the address. Copy it from the wallet menu.') }
+    try { await navigator.clipboard.writeText(owner.toBase58()); notifications.show({ message: 'Copied wallet address', color: 'long' }) }
+    catch { notifications.show({ message: 'Could not copy the address. Copy it from the wallet menu.', color: 'short' }) }
   }
 
   return {
     wallet, disconnect, connecting, mode, owner, venue, ghost, provider,
     tab, setTab, watcher, setWatcher, balance, keeperBal, market, marketObservedAt, configured, me, stop, natives,
-    allTraders, allGhosts, scanned, history, rpcErr, slot, busy, keeperWorking, log, keeperOn, setKeeperOn, pendingAt, now,
-    mark, live, receipt, stopReached, pos, liq, upnl, delegated, myNative, oi, liveGhosts, liveNatives,
+    allTraders, allPrivateStops, scanned, history, rpcErr, slot, busy, keeperWorking, log, keeperOn, setKeeperOn, pendingAt, now,
+    mark, live, receipt, stopReached, pos, liq, upnl, delegated, myNative, oi, livePrivateStops, liveNatives,
     run, send, keeperTopUp, closePosition, walkToStop, movePrice, airdropOwner, fundKeeper,
     checkNow, executeNow, cancelStop, revoke, clearStop, cancelPublicStop, copyAddress,
   }
 }
 
-export type GhostlineEngine = ReturnType<typeof useGhostlineEngine>
+export type ShroudEngine = ReturnType<typeof useShroudEngine>

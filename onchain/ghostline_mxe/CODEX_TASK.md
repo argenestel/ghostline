@@ -1,4 +1,4 @@
-# Task: Ghostline MVP — encrypted stop-loss / take-profit on Arcium, executing on `paper_perps`
+# Task: Shroud MVP — encrypted stop-loss / take-profit on Arcium, executing on `paper_perps`
 
 Workspace: this folder, scaffolded by `arcium init` (Arcium 0.16.0, Anchor 1.0.2, arcis 0.16.0). Always run commands with:
 

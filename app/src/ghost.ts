@@ -10,7 +10,7 @@ import type { GhostlineMxe } from './idl/ghostline_mxe'
 import { ARCIUM_CLUSTER_OFFSET, PAPER_PERPS_ID } from './config'
 import type { Venue } from './venue'
 
-/** Client for the Ghostline Arcium program: encrypted stops, permissionless checks and execution. */
+/** Client for the Shroud Arcium program (on-chain name ghostline_mxe): encrypted stops, permissionless checks and execution. */
 export const STATUS = { 1: 'Armed', 2: 'Checking', 3: 'Fired', 4: 'Executed', 5: 'Canceled', 6: 'Retired' } as Record<number, string>
 export const GHOSTLINE_ID = new PublicKey((idl as { address: string }).address)
 
@@ -63,7 +63,7 @@ export class Ghost {
     const s = await this.program.account.ghostStop.fetchNullable(addr)
     return s ? toState(addr, s) : null
   }
-  /** Every Ghost Stop on chain: what a watcher sees (ciphertext, never the level). */
+  /** Every private stop on chain: what a watcher sees (ciphertext, never the level). */
   async fetchAllStops(): Promise<GhostStopState[]> {
     const all = await this.program.account.ghostStop.all()
     return all.map(({ publicKey, account }) => toState(publicKey, account))
@@ -71,7 +71,7 @@ export class Ghost {
 
   /**
    * Encrypt the level in this browser for the Arcium MXE and return the instructions that
-   * make Ghostline the close-only signer and store the ciphertext. `save` keeps the private
+   * make Shroud the close-only signer and store the ciphertext. `save` keeps the private
    * receipt; call it once the transaction lands.
    */
   async armIxs(priceMicro: number, isTp: boolean, slippageBps: number): Promise<{ ixs: TransactionInstruction[]; save: () => void }> {

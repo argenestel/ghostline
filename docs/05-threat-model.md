@@ -1,9 +1,9 @@
-# Ghostline: Threat Model and Privacy Analysis
+# Shroud: Threat Model and Privacy Analysis
 
 > **Source:** written by pi `grok-4.6` from the shared context pack. Where it conflicts with [04-decisions.md](04-decisions.md), the decisions doc wins.
 
 
-Adversarial review of Ghost Stops (v1) and Ghost Margin (v2). Claims about Phoenix and Arcium are checked against local copies of `docs.phoenix.trade` (`refdocs/phx/`) and `docs.arcium.com` (`refdocs/arc/llms-full.txt`). Anything not in those sources is marked **[unverified]**.
+Adversarial review of private stops (v1) and private margin (v2). Claims about Phoenix and Arcium are checked against local copies of `docs.phoenix.trade` (`refdocs/phx/`) and `docs.arcium.com` (`refdocs/arc/llms-full.txt`). Anything not in those sources is marked **[unverified]**.
 
 This document attacks the design, not the pitch. The headline finding: **the v1 leakage stance is false as stated.** A public per-stop "not fired at mark \(p\)" bit is a running bound on the hidden trigger. That bound is strictly tighter than the already-public liquidation price whenever \(p\) is still away from liquidation. Batching does not fix it while bucket membership is public. Silent not-fire plus existence decoys that are default-on (not opt-in) are the actual privacy design.
 
@@ -15,18 +15,18 @@ This document attacks the design, not the pitch. The headline finding: **the v1 
 
 | Asset | Where it lives | Why it matters |
 |---|---|---|
-| Encrypted trigger (price, side of inequality, optional size, optional TP vs SL) | Ghostline PDA ciphertext + Arcium shares during a check | This is the only thing v1 claims to hide. On Phoenix it is otherwise a public per-trader stop-loss account (`refdocs/phx/phoenix_matching-engine_take-profit-stop-loss.md`; context pack). |
-| Fired bitmask / FiredQueue | Ghostline state, written by the Arcium callback | Authority to spend the user's position via reduce-only IOC. |
-| `position_authority` delegation | Phoenix trader account | Ghostline PDA can place/cancel orders and manage conditionals; it cannot withdraw (`refdocs/phx/phoenix_collateral-and-accounts_accounts.md`). |
-| User collateral and positions | Phoenix trader PDA `(authority, portfolio_index, subaccount_index)` | Not held by Ghostline in v1. Still the blast radius of a Ghostline bug, because trading authority is delegated. |
+| Encrypted trigger (price, side of inequality, optional size, optional TP vs SL) | Shroud PDA ciphertext + Arcium shares during a check | This is the only thing v1 claims to hide. On Phoenix it is otherwise a public per-trader stop-loss account (`refdocs/phx/phoenix_matching-engine_take-profit-stop-loss.md`; context pack). |
+| Fired bitmask / FiredQueue | Shroud state, written by the Arcium callback | Authority to spend the user's position via reduce-only IOC. |
+| `position_authority` delegation | Phoenix trader account | Shroud PDA can place/cancel orders and manage conditionals; it cannot withdraw (`refdocs/phx/phoenix_collateral-and-accounts_accounts.md`). |
+| User collateral and positions | Phoenix trader PDA `(authority, portfolio_index, subaccount_index)` | Not held by Shroud in v1. Still the blast radius of a Shroud bug, because trading authority is delegated. |
 | MXE key shares and cluster BLS/callback signing key | Arx nodes in the bound cluster | Full cluster collusion decrypts every `Enc<Mxe, _>` value and can produce cluster-signed callbacks. |
-| Upgrade / MXE / cluster-migration authority | Ghostline operator key(s) | Can replace program logic or move the MXE to a cluster the operator controls (`arcium migrate-cluster`; cluster binding is an explicit MXE-authority action). |
+| Upgrade / MXE / cluster-migration authority | Shroud operator key(s) | Can replace program logic or move the MXE to a cluster the operator controls (`arcium migrate-cluster`; cluster binding is an explicit MXE-authority action). |
 | Keeper tips, builder-code fees, fired-stop fees | On-chain fee accounts | Incentive surface: a keeper or operator that is paid on fire is paid to fire. |
-| Ghost Margin v2 reserve (if shipped) | Program-owned Phoenix accounts and/or a pooled vault | Custodial capital. Different product, different threat model. |
+| private margin v2 reserve (if shipped) | Program-owned Phoenix accounts and/or a pooled vault | Custodial capital. Different product, different threat model. |
 
 ### 1.2 Security goals (ranked)
 
-1. **User funds safety.** Ghostline must not be able to withdraw, cannot open risk-increasing exposure, cannot close at unbounded prices, cannot flip a position, cannot place resting orders. A program bug or a malicious upgrade must have a hard on-chain envelope: reduce-only, mark-bounded slippage, size ≤ current position, short `last_valid_slot`. Collateral remains under the user's Phoenix `authority`.
+1. **User funds safety.** Shroud must not be able to withdraw, cannot open risk-increasing exposure, cannot close at unbounded prices, cannot flip a position, cannot place resting orders. A program bug or a malicious upgrade must have a hard on-chain envelope: reduce-only, mark-bounded slippage, size ≤ current position, short `last_valid_slot`. Collateral remains under the user's Phoenix `authority`.
 2. **Confidentiality of trigger parameters until fire.** Ciphertexts and MPC traces must not reveal the trigger. On-chain events other than a successful fire must not give a tighter bound on the trigger than the public position already gives (entry, size, side, mark, leverage, liquidation / maintenance threshold via Hawkeye).
 3. **Execution integrity.** If mark crosses the hidden trigger, a reduce-only close (or partial, if that is the user's size policy) is attempted against Phoenix at a precommitted slippage. The cranker cannot supply the comparison price. A failed or stale check must not be convertible into a forged fire.
 4. **Liveness, subordinated to (1) and to Phoenix.** Checks and executes make progress under an honest permissionless crank. They will not beat Phoenix's native liquidation path, and they must not try. 180-slot computation expiry, cluster abort, and multi-second MPC latency are accepted failure modes with a public backstop.
@@ -34,10 +34,10 @@ This document attacks the design, not the pitch. The headline finding: **the v1 
 ### 1.3 Non-goals (v1)
 
 - Hiding that a wallet is a Phoenix trader, or hiding side, size, entry, leverage, funding, or liquidation price. Those are already on the Phoenix trader account and in Hawkeye views (`ViewMargin`, liquidation-price simulation in `sdk_on-chain-programs.md`).
-- Hiding that a wallet opted into Ghostline, unless decoys are default-on for the whole distribution surface (Solflare). Opt-in decoys do not hide opt-in.
+- Hiding that a wallet opted into Shroud, unless decoys are default-on for the whole distribution surface (Solflare). Opt-in decoys do not hide opt-in.
 - Sub-slot or even sub-second stops. Arcium queue → execute → callback is **seconds, not milliseconds** in the context pack; no published latency numbers exist in the Arcium copy we have.
 - Availability against a dishonest-majority cluster that aborts, against Solana congestion, or against Phoenix pausing a market.
-- Making Ghostline a mixer, a dark pool, or a hidden-position venue.
+- Making Shroud a mixer, a dark pool, or a hidden-position venue.
 - Protecting users who set slippage so wide that the book can legally dump them (Phoenix's own default SL slippage is **10%**, TP **0.25%**, IOC all-or-none — `phoenix_matching-engine_take-profit-stop-loss.md`).
 - v2 hidden margin. That is a custody product. It is analyzed in §7 and recommended against as a v1 stretch.
 
@@ -48,7 +48,7 @@ user wallet  --authority-->  Phoenix trader account (collateral, positions)
      |                              ^
      | DelegateTrader               | CPI PlaceMarketOrder (reduce-only)
      v                              |
-Ghostline program  --PDA as position_authority--+
+Shroud program  --PDA as position_authority--+
      |  ciphertext in GhostStop PDA
      |  queue_computation
      v
@@ -58,7 +58,7 @@ Arcium program / MXE  -->  Cluster (Cerberus)  -->  signed callback
 keeper / any searcher
 ```
 
-Phoenix is trusted for matching, margin, and liquidation. Arcium is trusted for "at least one honest Arx node in the bound cluster" (privacy + detect-and-abort integrity). Ghostline's program is trusted for the envelope in §5. The operator is **not** trusted with plaintext triggers, and must not be able to choose a cluster that falsifies that.
+Phoenix is trusted for matching, margin, and liquidation. Arcium is trusted for "at least one honest Arx node in the bound cluster" (privacy + detect-and-abort integrity). Shroud's program is trusted for the envelope in §5. The operator is **not** trusted with plaintext triggers, and must not be able to choose a cluster that falsifies that.
 
 ---
 
@@ -68,7 +68,7 @@ Capabilities are what the chain actually gives them, not what the whitepaper hop
 
 ### 2.1 Stop hunters / whale hunters
 
-The Hyperliquid "public target list" pattern (context pack: ~$420–520M BTC short, Mar 2025). They read trader accounts, Hawkeye liquidation estimates, Ghostline PDAs, FiredQueue, and every check callback. They have capital. They will move thin books. They do not need to break MPC if the **application** leaks bounds.
+The Hyperliquid "public target list" pattern (context pack: ~$420–520M BTC short, Mar 2025). They read trader accounts, Hawkeye liquidation estimates, Shroud PDAs, FiredQueue, and every check callback. They have capital. They will move thin books. They do not need to break MPC if the **application** leaks bounds.
 
 Win condition: know \(S\) tightly enough to (a) push mark through \(S\) and sandwich `execute_fired`, or (b) know there is **no** stop above liquidation and size the hunt to \(L\).
 
@@ -91,7 +91,7 @@ Anyone can call permissionless `check` and `execute`. A "malicious keeper" is no
 - **Spam check**: drain whoever pays MPC fees (base CU price × definition CUs + priority + callback reserve — Arcium "Pricing and incentives").
 - **Selective checking**: only check buckets whose fire would tip them, skip others. Permissionless competitors close this only if tips exceed cost.
 
-A keeper employed by Ghostline that is also paid a **fee per fired stop** has a direct conflict: fire eagerly, including on stale or borderline bits.
+A keeper employed by Shroud that is also paid a **fee per fired stop** has a direct conflict: fire eagerly, including on stale or borderline bits.
 
 ### 2.4 Malicious or colluding Arx nodes
 
@@ -105,7 +105,7 @@ Cerberus is dishonest-majority, detect-and-abort (`refdocs/arc/llms-full.txt`, M
 
 Stake gates (1,000 ARX to activate; 1,000–10,000 ARX cluster floor) raise Sybil cost; they do not make an operator-owned permissioned cluster honest.
 
-### 2.5 Ghostline operator
+### 2.5 Shroud operator
 
 Holds, unless explicitly given up:
 
@@ -119,21 +119,21 @@ This is the Drift-shaped adversary (§5.4): social engineering of admin keys, no
 
 ### 2.6 Phoenix itself (Ellipsis Labs + protocol)
 
-Phoenix sees every position, mark, liquidation, and the Ghostline CPI. It cannot decrypt Arcium ciphertexts. It **can**:
+Phoenix sees every position, mark, liquidation, and the Shroud CPI. It cannot decrypt Arcium ciphertexts. It **can**:
 
 - Change mark construction, slippage clamps (docs already clamp TP/SL during RWA internal pricing periods), liquidation parameters, or CPI account lists.
 - Censor at the matching layer only insofar as the chain allows (it is a program, not a sequencer in the CEX sense). **[unverified]** whether any admin freeze exists on Phoenix perps.
-- Ship native **private** stops tomorrow. That is a business risk, not a theft risk. It is also why Ghostline must not be a thin wrapper around `PlaceStopLoss`.
+- Ship native **private** stops tomorrow. That is a business risk, not a theft risk. It is also why Shroud must not be a thin wrapper around `PlaceStopLoss`.
 
 Treat Phoenix as honest-but-transparent and as a platform-risk counterparty, not as an MPC party.
 
 ### 2.7 Chain analysts
 
-`getProgramAccounts` on Ghostline, Phoenix trader PDAs, Ember deposits (`EMBERpYNE6ehWmXymZZS2skiFmCa9V5dp14e1iduM5qy`), Flight builder codes, fee payers, computation accounts, callback txs. They correlate create/update/cancel timing with position opens, funding prints, and Twitter. They do not need to move the book.
+`getProgramAccounts` on Shroud, Phoenix trader PDAs, Ember deposits (`EMBERpYNE6ehWmXymZZS2skiFmCa9V5dp14e1iduM5qy`), Flight builder codes, fee payers, computation accounts, callback txs. They correlate create/update/cancel timing with position opens, funding prints, and Twitter. They do not need to move the book.
 
 ### 2.8 Regulators
 
-Phoenix/Solflare perps already geofence US/UK (context pack). Ghostline inherits that surface. They care about: unlicensed brokerage, facilitation of US persons, whether "hidden triggers" looks like a dark pool or an insider-trading aid, AML on any v2 pooled reserve. They do not need to read ciphertexts if the operator is a US person or the frontend is.
+Phoenix/Solflare perps already geofence US/UK (context pack). Shroud inherits that surface. They care about: unlicensed brokerage, facilitation of US persons, whether "hidden triggers" looks like a dark pool or an insider-trading aid, AML on any v2 pooled reserve. They do not need to read ciphertexts if the operator is a US person or the frontend is.
 
 ---
 
@@ -154,9 +154,9 @@ Assume GhostStop PDAs are enumerable and fields other than the ciphertext are pl
 
 | Event | Public inputs | Reveals | Worse than the open position? |
 |---|---|---|---|
-| **Program / MXE init** | cluster_offset, upgrade authority, fee accounts | Who operates Ghostline, which cluster, admin keys | N/A (protocol metadata) |
-| **register_user / DelegateTrader** | user authority, trader PDA, new `position_authority` = Ghostline PDA | Wallet uses Ghostline; that trader account's orders may now be signed by the PDA | **Yes.** Opt-in is a flag. Phoenix positions without Ghostline are distinguishable. Default-on decoys at Solflare are the only real fix. |
-| **create_ghost_stop** | PDA existence, market, ciphertext+nonce+user x25519 pubkey (`Enc<Shared>` layout), rent payer, timestamp | (1) This market has a Ghostline record. (2) Ciphertext size / packing. (3) Timing vs the position open. Does **not** by itself reveal \(S\) if encryption and nonces are correct (fresh 16-byte nonce; no reuse — Arcium limitations). | **Existence / timing, yes.** Creating a stop 2 seconds after opening a 25× long is a behavioral leak: the stop is probably tight. Randomized delay and default dummy records reduce this. |
+| **Program / MXE init** | cluster_offset, upgrade authority, fee accounts | Who operates Shroud, which cluster, admin keys | N/A (protocol metadata) |
+| **register_user / DelegateTrader** | user authority, trader PDA, new `position_authority` = Shroud PDA | Wallet uses Shroud; that trader account's orders may now be signed by the PDA | **Yes.** Opt-in is a flag. Phoenix positions without Shroud are distinguishable. Default-on decoys at Solflare are the only real fix. |
+| **create_ghost_stop** | PDA existence, market, ciphertext+nonce+user x25519 pubkey (`Enc<Shared>` layout), rent payer, timestamp | (1) This market has a Shroud record. (2) Ciphertext size / packing. (3) Timing vs the position open. Does **not** by itself reveal \(S\) if encryption and nonces are correct (fresh 16-byte nonce; no reuse — Arcium limitations). | **Existence / timing, yes.** Creating a stop 2 seconds after opening a 25× long is a behavioral leak: the stop is probably tight. Randomized delay and default dummy records reduce this. |
 | **update_ghost_stop** | New ciphertext, same PDA | User is online; they changed \(S\) (or size/slippage). If updates cluster when \(M_t\) moves, the update is itself a trailing-stop oracle. | **Yes.** A trail that updates every 0.5% is a public trail with encrypted values — the *cadence and direction of updates* reconstruct the trail. |
 | **cancel_ghost_stop** | Close/zero status | They had something they no longer want. Cancelling into a move is equivalent to "I was about to get tagged." | **Yes** if timed with mark. |
 | **check_bucket** (queue) | Bucket id, included GhostStop accounts, on-chain mark read, computation_offset, fee payer, priority price, 180-slot expiry | (1) Which stops are co-batched. (2) Exact \(M_t\) used. (3) Who paid. (4) That a comparison is in flight. Cannot inject \(M_t\) if the program reads mark itself — good. | Co-batching is a graph: repeat checks reveal the stable membership set. Fee payer clusters operators vs users. |
@@ -166,8 +166,8 @@ Assume GhostStop PDAs are enumerable and fields other than the ciphertext are pl
 | **Failed execute / partial fill** | Error logs, remaining position, consumed flag | Whether the stop is spent. If consumed on partial, remainder is naked. If not consumed, retry. | Operational, not a trigger leak. |
 | **Computation expiry (180 slots)** | Fee reclaim, no callback | Check did not run. No new bound, but liveness hole (~72s at 400ms/slot; slot time **[unverified]**). | No extra \(S\) leak. |
 | **Aborted computation** | Failure callback (static), half of execution fee not refunded (queue-ordering docs) | Cluster unhappy. Retry pattern may be visible. | No \(S\) leak if abort does not return a partial mask. |
-| **Timing of keepers** | Slot of check vs slot of mark move | How close Ghostline tracks Phoenix. Predictable cadence = predictable fire slot. | Enables sandwich timing. |
-| **Account existence / rent** | `getProgramAccounts` | Set of Ghostline users, markets, dummy vs real **if dummies are distinguishable** (different size, never-updated nonce, zero tip). | Dummies that do not look like real accounts are not dummies. |
+| **Timing of keepers** | Slot of check vs slot of mark move | How close Shroud tracks Phoenix. Predictable cadence = predictable fire slot. | Enables sandwich timing. |
+| **Account existence / rent** | `getProgramAccounts` | Set of Shroud users, markets, dummy vs real **if dummies are distinguishable** (different size, never-updated nonce, zero tip). | Dummies that do not look like real accounts are not dummies. |
 | **Fee payments** | SOL for rent, MPC charges, tips, builder codes | Graph linking wallets, keepers, operator. | Identity, not \(S\). |
 | **Catastrophe public SL** (optional backstop) | Native Phoenix stop account | A public trigger at \(S_{\text{cat}}\). | Intended. Place it at or barely above \(L\), otherwise it re-creates the target list. |
 
@@ -218,7 +218,7 @@ Expected extra bits if checks sample the path of \(M_t\) every \(\Delta\) dollar
 
 For a stop halfway from mark to liq, that is 1 bit. For a tight stop (\(S - L \ll M_{\text{open}} - L\)), several bits — enough to know the hunt will tag a stop **before** \(L\), which changes whether you hunt at all.
 
-Phoenix's own liquidation path is also public and uses the same mark. Ghostline cannot hide "this account dies at \(L\)." It can only hide "this account **chooses** to die earlier, at \(S\)." That is the entire product. Non-fire prints give that away gradually; fire prints give it away at once.
+Phoenix's own liquidation path is also public and uses the same mark. Shroud cannot hide "this account dies at \(L\)." It can only hide "this account **chooses** to die earlier, at \(S\)." That is the entire product. Non-fire prints give that away gradually; fire prints give it away at once.
 
 ### 3.4 Fixes that actually work (and ones that do not)
 
@@ -260,9 +260,9 @@ That residual is the honest product: **CEX-like private triggers, public positio
 
 ### 4.1 Price source
 
-Ghostline must compare against the **same mark Phoenix uses for native TP/SL** (`When triggers fire`: "evaluated against the market's mark price"). Do not use last trade, oracle alone, or a keeper-supplied value.
+Shroud must compare against the **same mark Phoenix uses for native TP/SL** (`When triggers fire`: "evaluated against the market's mark price"). Do not use last trade, oracle alone, or a keeper-supplied value.
 
-How to read it on-chain in the check instruction is an implementation detail the architecture spec must pin (market account vs Hawkeye). If Ghostline reads a different field than the matching engine, hunters will move the one you read. **[unverified in these files:** exact account offset for mark]. Until that is pinned in LiteSVM against a native `PlaceStopLoss` fire, treat source mismatch as P0.
+How to read it on-chain in the check instruction is an implementation detail the architecture spec must pin (market account vs Hawkeye). If Shroud reads a different field than the matching engine, hunters will move the one you read. **[unverified in these files:** exact account offset for mark]. Until that is pinned in LiteSVM against a native `PlaceStopLoss` fire, treat source mismatch as P0.
 
 Mark-manipulation hardness is the 3-way median (§3.2). Residual attack: desync oracle vs book vs external perps on a thin listing, or oracle staleness so two of three components freeze and the third (book) becomes king. Phoenix's own write-up lists "oracle delays or network issues" as a thing mark construction tries to blunt — not as a thing it eliminates.
 
@@ -279,9 +279,9 @@ Failure modes:
 
 | Sequence | User effect |
 |---|---|
-| Fire at \(M_{\text{check}}\), price reverts before execute | Stop sells the wick. Native Phoenix SL can also do this, but Ghostline's delay is larger. |
+| Fire at \(M_{\text{check}}\), price reverts before execute | Stop sells the wick. Native Phoenix SL can also do this, but Shroud's delay is larger. |
 | Fire at \(M_{\text{check}}\), price runs | IOC walks the bound; more slippage than native. |
-| Check expires / aborts, price through \(S\) then \(L\) | Ghostline never fires; Phoenix liquidation / backstop / ADL runs (`phoenix_margin-and-risk_liquidations.md`). This is the designed backstop, not a substitute for a working check. |
+| Check expires / aborts, price through \(S\) then \(L\) | Shroud never fires; Phoenix liquidation / backstop / ADL runs (`phoenix_margin-and-risk_liquidations.md`). This is the designed backstop, not a substitute for a working check. |
 | Callback fire bit lands, execute starved | Public target with a known bound and a pending IOC. Worst MEV window. |
 
 Mitigations: keep the fire bit **off** the public FiredQueue until execute is in the same atomic tx as the reveal — **you cannot**, because the callback tx cannot fit the Phoenix CPI. Next best: callback writes a PDA ticket; `execute_fired` is Jito-bundled with the sandwich-hedge **[unverified whether keepers will do this]**; short `last_valid_slot` on the IOC so a delayed execute dies instead of filling at a stale bound; **re-check mark at execute** and abort (or re-queue) if \(M_{\text{exec}}\) is no longer on the fired side of \(S\). That last one needs \(S\) again → either trust the ticket's stored \(M_{\text{check}}\) and a max-drift, or a second MPC (adds latency). Practical v1: store \(M_{\text{check}}\) on the ticket, require \(|M_{\text{exec}} - M_{\text{check}}| \le \delta\) with \(\delta\) ≤ user slippage, else re-queue. Drift abort must not consume the stop.
@@ -294,7 +294,7 @@ Do not pay the operator a success fee that the operator-keeper can inflate by fi
 
 ### 4.4 Front-running `execute_fired` and sandwiching the IOC
 
-Phoenix market orders are IOC; native SL market mode is IOC **all-or-none** with default 10% slippage. Ghostline must not be weaker than native:
+Phoenix market orders are IOC; native SL market mode is IOC **all-or-none** with default 10% slippage. Shroud must not be weaker than native:
 
 - **AON / min-fill = full size** (Phoenix FOK is "IOC with minimum fill constraints"). Partial IOC + "mark consumed" is how you strip a stop and leave a stump.
 - **Bound from on-chain mark at execute**, user cap, protocol cap (≤ native 10% SL, and much tighter on liquid markets).
@@ -311,28 +311,28 @@ A sandwich against a reduce-only sell: attacker lifts bids / plants a new best b
 Required:
 
 - Caller pays computation charges.
-- Per-bucket cooldown in Ghostline (e.g. cannot queue if a computation is in-flight or last success < \(N\) slots).
+- Per-bucket cooldown in Shroud (e.g. cannot queue if a computation is in-flight or last success < \(N\) slots).
 - Cap concurrent computations per market.
 - On expiry, payer reclaims the computation fee (lifecycle docs); do not also debit the user.
 
-Without cooldown, an attacker with a fat fee payer can crowd the cluster so honest checks hit 180-slot expiry. That is a liveness attack on Ghostline, not on Phoenix.
+Without cooldown, an attacker with a fat fee payer can crowd the cluster so honest checks hit 180-slot expiry. That is a liveness attack on Shroud, not on Phoenix.
 
 ### 4.6 Computation expiry (180 slots) and preprocessing
 
 Queued, never promoted: expire, reclaim, retry. Once execution starts, Cerberus abort ≠ expiry: no corrupted mask, no success callback; failure callback is static. Retry. Cerberus also needs **preprocessing material**; starvation looks like stall, not a wrong bit (`mpc-protocols`).
 
-180 slots is the wrong timescale for a 25× position on a fast market. State this in the UX: Ghostline is a **privacy layer with liquidation as the real backstop**, not a replacement for native SL on high leverage. Optional public catastrophe SL at ~\(L\) is not optional for anyone who would otherwise be wrecked by a 72s hole.
+180 slots is the wrong timescale for a 25× position on a fast market. State this in the UX: Shroud is a **privacy layer with liquidation as the real backstop**, not a replacement for native SL on high leverage. Optional public catastrophe SL at ~\(L\) is not optional for anyone who would otherwise be wrecked by a 72s hole.
 
 ### 4.7 Partial fills, position flips, consume semantics
 
-Native: SL executes for **full position size at that moment**; flipping invalidates TP/SL (`take-profit-stop-loss.md`). Ghostline should:
+Native: SL executes for **full position size at that moment**; flipping invalidates TP/SL (`take-profit-stop-loss.md`). Shroud should:
 
 - Read current position at execute (not the size at create).
 - Reduce-only, so a vanished position no-ops.
 - Consume the ticket only on AON success (or on explicit user cancel).
 - Treat a position flip as invalidate (user/authority must recreate). Otherwise a long-SL ticket can fire into a short.
 
-Phoenix "bounded number of active conditional orders per market" does not cap Ghostline tickets, but Ghostline should cap per-trader per-market tickets to 1 SL + 1 TP unless there is a product reason. Multiple tickets are a leakage and an execution-ordering mess.
+Phoenix "bounded number of active conditional orders per market" does not cap Shroud tickets, but Shroud should cap per-trader per-market tickets to 1 SL + 1 TP unless there is a product reason. Multiple tickets are a leakage and an execution-ordering mess.
 
 ---
 
@@ -346,9 +346,9 @@ Phoenix (`phoenix_collateral-and-accounts_accounts.md`, `sdk_accounts.md`):
 - `position_authority`: place/cancel orders, manage stops and conditionals. **Cannot** `WithdrawFunds`, `DepositFunds`, `DelegateTrader`. Isolated children copy parent `position_authority` on sync.
 - Some same-authority collateral transfers may allow a position-authority signer; they cannot move collateral **out to the wallet**.
 
-`DelegateTrader` is signed by `authority`; the new position authority does **not** sign. Users can be delegated **into** Ghostline by their own wallet (expected) and can be delegated **away** by their own wallet (revoke). Ghostline cannot re-delegate.
+`DelegateTrader` is signed by `authority`; the new position authority does **not** sign. Users can be delegated **into** Shroud by their own wallet (expected) and can be delegated **away** by their own wallet (revoke). Shroud cannot re-delegate.
 
-Blast radius of a Ghostline bug or hostile upgrade is therefore **trading**, not withdrawal. Trading is enough to steal.
+Blast radius of a Shroud bug or hostile upgrade is therefore **trading**, not withdrawal. Trading is enough to steal.
 
 ### 5.2 What a bug can do
 
@@ -365,7 +365,7 @@ Blast radius of a Ghostline bug or hostile upgrade is therefore **trading**, not
 | `DelegateTrader` to attacker | No | Authority-only |
 | Isolated sync copying a malicious parent `position_authority` | If parent was delegated | Users with isolated subaccounts inherit the PDA; a revoke on parent + sync is required. Forgotten children stay delegated. |
 
-"Trading against itself" in the prompt is the wrong picture. The working picture is **Ghostline as the user's taker, attacker as the maker, bound too wide.**
+"Trading against itself" in the prompt is the wrong picture. The working picture is **Shroud as the user's taker, attacker as the maker, bound too wide.**
 
 ### 5.3 Envelope (non-negotiable in the program)
 
@@ -378,13 +378,13 @@ Hardcode in the execute path, with no admin bypass instruction:
 5. `last_valid_slot = current + ε` (small).
 6. AON / min-fill as in §4.4.
 7. Per-tx one market, one ticket.
-8. `revoke`: user-authority signed; sets Ghostline status cancelled; does **not** call `DelegateTrader` (Ghostline cannot); UX must immediately submit user-signed `DelegateTrader` back to self. Document the race: between revoke and undelegate, the PDA still trades. Make revoke consume all tickets first in the same tx.
+8. `revoke`: user-authority signed; sets Shroud status cancelled; does **not** call `DelegateTrader` (Shroud cannot); UX must immediately submit user-signed `DelegateTrader` back to self. Document the race: between revoke and undelegate, the PDA still trades. Make revoke consume all tickets first in the same tx.
 
 Hawkeye `ViewMargin` at execute is useful for assertions; it is not a substitute for (2)–(4).
 
 ### 5.4 Upgrade authority, timelock, Drift M (Apr 2026)
 
-Context pack: Drift M used **social-engineered pre-signed durable-nonce transactions** and a **zero-timelock admin migration**. Ghostline's corresponding levers are upgrade authority, MXE init/migration, and cluster choice.
+Context pack: Drift M used **social-engineered pre-signed durable-nonce transactions** and a **zero-timelock admin migration**. Shroud's corresponding levers are upgrade authority, MXE init/migration, and cluster choice.
 
 Required:
 
@@ -394,7 +394,7 @@ Required:
 - After a freeze audit, **relinquish upgrade authority** or hand it to a program-controlled timelock whose clock cannot skip. MXE complication: an immutable program **cannot init a fresh MXE** (deployment docs). Plan the MXE lifecycle **before** immutability: either accept "no new MXE" or keep a timelocked upgrade path.
 - `migrate-cluster` is equivalent to "trust this new set of nodes with every historical `Enc<Mxe>` share they recover." Treat migration as an upgrade: same timelock, same undelegate window. Docs warn not to abort-and-reinit to the same target (DoS surface); operators will be tempted. Put runbooks in the threat model, not in a founder's head.
 
-Until those exist, Ghostline's privacy is **revocable by the operator**, and funds-via-trading are **theft-by-upgrade**.
+Until those exist, Shroud's privacy is **revocable by the operator**, and funds-via-trading are **theft-by-upgrade**.
 
 ---
 
@@ -418,11 +418,11 @@ Cerberus does **not** give guaranteed output delivery, censorship resistance of 
 
 Every cluster is invitation-based (`permissioned-clusters`). Models: internal, mixed, external. Fully-permissioned internal clusters still settle fees on the Arcium program.
 
-**Ghostline on an internal cluster is a centralized dark stop server with extra steps.** The operator can decrypt. Do not ship that.
+**Shroud on an internal cluster is a centralized dark stop server with extra steps.** The operator can decrypt. Do not ship that.
 
 Required roster:
 
-- Mixed cluster: at least one node Ghostline does **not** run (Solflare, Phoenix, a public Arx operator, or a user-run node — Arcium explicitly says run your own node to instantiate the "at least one honest" assumption).
+- Mixed cluster: at least one node Shroud does **not** run (Solflare, Phoenix, a public Arx operator, or a user-run node — Arcium explicitly says run your own node to instantiate the "at least one honest" assumption).
 - Publish `cluster_offset` and the invited node identities. Users (and judges) should be able to see it is not internal.
 - MXE authority timelock on migration (§5.4).
 - Do not treat 1,000 ARX stake as independence.
@@ -434,25 +434,25 @@ On abort or 180-slot expiry: no fire. Application retries or migrates. User is n
 - Phoenix risk tiers → market liquidation → backstop liquidation → ADL (`phoenix_margin-and-risk_liquidations.md`).
 - Optional public catastrophe SL.
 
-UX must say: **privacy stops are best-effort; liquidation is the guarantee.** Selling Ghostline as "you no longer need to think about liquidation" is a lie about liveness.
+UX must say: **privacy stops are best-effort; liquidation is the guarantee.** Selling Shroud as "you no longer need to think about liquidation" is a lie about liveness.
 
-Native Phoenix SL is faster (in-program trigger, no MPC) and public. Ghostline is slower and private. The pair is complementary. Shipping Ghostline **instead of** a catastrophe SL on a 25× isolated position is user-hostile.
+Native Phoenix SL is faster (in-program trigger, no MPC) and public. Shroud is slower and private. The pair is complementary. Shipping Shroud **instead of** a catastrophe SL on a 25× isolated position is user-hostile.
 
 ### 6.4 What collusion actually buys
 
 All-\(n\) collusion: plaintext of every trigger currently in a computation, and any `Enc<Mxe>` state the cluster can decrypt; ability to sign a mask of their choice. They can fire stops that should not fire, or never fire ones that should. The envelope in §5.3 still caps **how** a false fire executes (reduce-only, bound), so collusion is **forced closes / missed closes**, not withdrawals. Forced closes at the bound on a sandwiched book **is** theft of expected value.
 
-A single honest node is supposed to prevent both decryption and a forged authenticated output. Ghostline's job is to make that honest node exist.
+A single honest node is supposed to prevent both decryption and a forged authenticated output. Shroud's job is to make that honest node exist.
 
 ---
 
-## 7. Ghost Margin v2
+## 7. private margin v2
 
 Goal: public \(L\) becomes a decoy because a hidden reserve tops up collateral as mark approaches \(L\).
 
 ### 7.1 Why the v1 PDA cannot do this
 
-`DepositFunds` is authority-only. `position_authority` cannot deposit. A Ghostline PDA that is only `position_authority` cannot stealth-top-up the user's trader account.
+`DepositFunds` is authority-only. `position_authority` cannot deposit. A Shroud PDA that is only `position_authority` cannot stealth-top-up the user's trader account.
 
 ### 7.2 Options, honestly
 
@@ -471,7 +471,7 @@ Visible, same-wallet, not hidden. Hunters see the sibling account and the transf
 
 **C. User-signed top-up fallbacks**
 
-User must be online / session key. Not a hidden reserve. Fine as "mobile notification to add margin," which is not Ghost Margin.
+User must be online / session key. Not a hidden reserve. Fine as "mobile notification to add margin," which is not private margin.
 
 **D. Isolated subaccounts as decoy liq prices**
 
@@ -485,7 +485,7 @@ Pooled reserve adds **cross-user inference**: aggregate top-ups vs aggregate dis
 
 ### 7.4 Recommendation
 
-Do not ship v2 as custody. It abandons the only clean v1 invariant (Ghostline cannot touch collateral) and does not actually hide the thing hunters need (they will probe-and-watch deposits). If a later company wants it: per-user vaults (not pooled), MPC-threshold withdraw, dummy top-up budget disclosed as a fee, and a hard statement that this is a custodial product with CEX trust.
+Do not ship v2 as custody. It abandons the only clean v1 invariant (Shroud cannot touch collateral) and does not actually hide the thing hunters need (they will probe-and-watch deposits). If a later company wants it: per-user vaults (not pooled), MPC-threshold withdraw, dummy top-up budget disclosed as a fee, and a hard statement that this is a custodial product with CEX trust.
 
 ---
 
@@ -493,7 +493,7 @@ Do not ship v2 as custody. It abandons the only clean v1 invariant (Ghostline ca
 
 ### 8.1 What is being hidden
 
-A trigger price. Not the trader's identity, not the position, not deposits/withdrawals, not PnL. Binance, Coinbase, Bybit hold TP/SL on venue servers by default. Phoenix's public stop account is the novelty; Ghostline is a regression to CEX normal.
+A trigger price. Not the trader's identity, not the position, not deposits/withdrawals, not PnL. Binance, Coinbase, Bybit hold TP/SL on venue servers by default. Phoenix's public stop account is the novelty; Shroud is a regression to CEX normal.
 
 ### 8.2 What this is not
 
@@ -503,11 +503,11 @@ A trigger price. Not the trader's identity, not the position, not deposits/withd
 
 ### 8.3 Insider trading / Polymarket scrutiny
 
-The political attack writes itself: "encrypted trading instructions on a permissionless venue." The accurate reply: the instruction is a risk limit on an already-public position, the same object every regulated CEX hides, and the fire still prints on a public book. If Ghostline later hides **order size / iceberg / dark orders**, that reply dies. Keep v1 in the "hidden stop" box in every public sentence.
+The political attack writes itself: "encrypted trading instructions on a permissionless venue." The accurate reply: the instruction is a risk limit on an already-public position, the same object every regulated CEX hides, and the fire still prints on a public book. If Shroud later hides **order size / iceberg / dark orders**, that reply dies. Keep v1 in the "hidden stop" box in every public sentence.
 
 ### 8.4 Geofencing
 
-Phoenix perps in Solflare: blocked in US/UK (context pack). Ghostline's web app, API, and any Solflare integration must use the **same** geo/ToS gates, no "VPN and the RPC will take you anyway" marketing. Builder-code distribution does not change who the user is. A Ghost Margin pool is the first thing that looks like an unregistered money-transmitter; another reason not to ship it.
+Phoenix perps in Solflare: blocked in US/UK (context pack). Shroud's web app, API, and any Solflare integration must use the **same** geo/ToS gates, no "VPN and the RPC will take you anyway" marketing. Builder-code distribution does not change who the user is. A private margin pool is the first thing that looks like an unregistered money-transmitter; another reason not to ship it.
 
 ### 8.5 Operator location and cluster
 
@@ -523,7 +523,7 @@ Likelihood / impact: H/M/L. Status is as of this review (design-only; no product
 |---|---|---|---|---|---|---|---|
 | R1 | Public not-fire bits / omission bound \(S\) | H | H | Check account lists + FiredQueue complement; §3.2 | Silent not-fire; fat per-market blob or default-on dummies; no per-stop checked events | Protocol | Open — current design is wrong |
 | R2 | Hostile upgrade / zero-timelock migration (Drift M shape) | M | H | Upgrade + MXE migrate keys exist by default | 48–72h timelock; no admin place-order; nonce ban; undelegate UX | Operator | Open |
-| R3 | Internal / operator-owned cluster decrypts triggers | M | H | Cluster membership is invitation-based | Mixed cluster, published roster, Ghostline does not hold \(n-1\) nodes | Operator | Open |
+| R3 | Internal / operator-owned cluster decrypts triggers | M | H | Cluster membership is invitation-based | Mixed cluster, published roster, Shroud does not hold \(n-1\) nodes | Operator | Open |
 | R4 | `execute_fired` sandwich inside slippage | H | M | Public callback then separate CPI; on-chain book | AON, tight bound, short `last_valid_slot`, mark-drift abort | Protocol + keeper | Open |
 | R5 | False envelope: program can place non-reduce-only / wide IOC | M | H | PDA is a general trading signer | Hardcoded packet builder; no limit CPI; tests that a mutated packet fails | Protocol | Open |
 | R6 | Check/execute latency vs 25× liq | H | M | Seconds MPC + 180-slot expiry | Default catastrophe public SL near \(L\); UX truth; retry | Product | Open |
@@ -537,18 +537,18 @@ Likelihood / impact: H/M/L. Status is as of this review (design-only; no product
 | R14 | All-\(n\) collusion forced-close | L | H | Cluster key | Mixed roster; envelope still caps slippage | Operator | Open |
 | R15 | Trusted-dealer preprocessing | M | M | Default in some node configs | Distributed Cerberus preprocessing in prod | Operator | Open |
 | R16 | Callback `OutputTooLarge` / missing writable accounts | M | L | 1,232-byte limit; callback account rules (no signers) | Tickets not Phoenix CPI in callback; test max K | Protocol | Open |
-| R17 | Ghost Margin v2 custody rug/hack + top-up oracle | H (if shipped) | H | `authority` = program; deposits public | Do not ship; if ever: per-user vaults, no pool | Product | Reject for v1 |
+| R17 | private margin v2 custody rug/hack + top-up oracle | H (if shipped) | H | `authority` = program; deposits public | Do not ship; if ever: per-user vaults, no pool | Product | Reject for v1 |
 | R18 | US/UK user reaches frontend | M | H | Inherited geo; hackathon demo risk | Same geofence as Phoenix/Solflare; no "try it anyway" | Product/legal | Open |
-| R19 | Native Phoenix private stops make Ghostline redundant | M | H (business) | Venue can add trivially except for MPC | Accept; compete on Solflare UX / later dark orders only if legally clean | Business | Watch |
+| R19 | Native Phoenix private stops make Shroud redundant | M | H (business) | Venue can add trivially except for MPC | Accept; compete on Solflare UX / later dark orders only if legally clean | Business | Watch |
 | R20 | Durable-nonce pre-signed admin tx | L | H | Drift M | Policy + timelock; hardware multisig | Operator | Open |
 
 ---
 
 ## 10. Critique of the design decisions
 
-### 10.1 Ghost Stops v1, PDA as `position_authority` — keep, narrow
+### 10.1 private stops v1, PDA as `position_authority` — keep, narrow
 
-Right split: collateral stays with the user; Ghostline can fire. Wrong implicit assumption: Phoenix will constrain the PDA to reduce-only stops. It will not. The PDA is a full trading signer. The constraint is Ghostline's job (§5.3). Missing pieces: revoke+undelegate race, isolated child sync, no-limit-order allowlist.
+Right split: collateral stays with the user; Shroud can fire. Wrong implicit assumption: Phoenix will constrain the PDA to reduce-only stops. It will not. The PDA is a full trading signer. The constraint is Shroud's job (§5.3). Missing pieces: revoke+undelegate race, isolated child sync, no-limit-order allowlist.
 
 Better: same as now, plus a **capability bit** if Phoenix ever adds one (`SetTraderCapabilitiesDelegated` exists in the CPI list — **[unverified]** whether it can forbid limit orders / non-reduce-only). If it can, use it. If it cannot, do not pretend.
 
@@ -570,13 +570,13 @@ Better: one packed per-market state account (`Enc<Mxe, [Trigger; K]>` + `Pack`) 
 
 Replace with: **silent not-fire + default-on indistinguishable records + no public trail updates.** Fire remains visible. Document that.
 
-Decoys "every Ghostline position gets a ghost record (possibly dummy)" is too weak. The population is already Ghostline users. Decoys must be **every distribution-surface trader**, or they are costume.
+Decoys "every Shroud position gets a ghost record (possibly dummy)" is too weak. The population is already Shroud users. Decoys must be **every distribution-surface trader**, or they are costume.
 
 ### 10.5 Backstop — make the catastrophe SL default, not optional
 
 "Phoenix native liquidation always remains" is true and insufficient. Liquidation is a different price, a different counterparty (backstop / ADL), and a different UX. A far public SL at ~maintenance is cheap, honest, and matches CEX "hidden SL + exchange liq." Optional means the users who need it will turn it off.
 
-### 10.6 Ghost Margin v2 — reject as stretch
+### 10.6 private margin v2 — reject as stretch
 
 The three options in the context pack are correctly identified; the honest evaluation is that only (A) meets the secrecy claim and (A) is custody. Top-ups leak the policy. Pooled reserve is how you get a headline hack. This also collides with "avoid capital pools" in Previous lessons. Do not burn the hackathon's "could this be a real product" question on a trust regression.
 

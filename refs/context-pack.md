@@ -1,6 +1,6 @@
-# Ghostline: context pack (read fully before writing)
+# Shroud: context pack (read fully before writing)
 
-Working name: **Ghostline**, "Private stops and private margin for Solana perps." Built on **Phoenix perps** (Ellipsis Labs, fully on-chain order book) and **Arcium** (MPC encrypted compute on Solana mainnet). Target: the Solana "Perps and Prediction Markets" hackathon (main track judged by Solana Foundation; partner judges World, Phoenix, Solflare; judging question: "could this be a real product people will actually use?"). It should also become a real startup. Time is not a constraint for the docs; quality and correctness are.
+Working name: **Shroud**, "Private stops and private margin for Solana perps." Built on **Phoenix perps** (Ellipsis Labs, fully on-chain order book) and **Arcium** (MPC encrypted compute on Solana mainnet). Target: the Solana "Perps and Prediction Markets" hackathon (main track judged by Solana Foundation; partner judges World, Phoenix, Solflare; judging question: "could this be a real product people will actually use?"). It should also become a real startup. Time is not a constraint for the docs; quality and correctness are.
 
 ## The pain (evidence)
 - On-chain perps are fully transparent: entry, leverage, liquidation price and stops are readable. On Hyperliquid, crowds organised public "whale hunts" against visible liquidation levels (a ~$420-520M BTC short, Mar 2025): https://cointelegraph.com/news/traders-targeting-hyperliquid-whales-significant-positions-trigger-liquidations-10x-research . Analysis calls the public tape a "public target list" and notes whales move to less transparent venues: https://cryptoslate.com/why-viral-public-whale-liquidations-are-becoming-a-real-trading-signal-on-hyperliquid/
@@ -29,14 +29,14 @@ Working name: **Ghostline**, "Private stops and private margin for Solana perps.
 - No published latency numbers. Assume seconds, not milliseconds, from queue to callback [unknown; must be measured].
 
 ## Design decisions already taken (challenge them if wrong, with reasons)
-1. **Ghost Stops (v1, core).** The user encrypts the trigger price client-side for the MXE and stores the ciphertext in a Ghostline program account. The user's Phoenix trader account sets `position_authority` = the Ghostline PDA (trading-only; it cannot withdraw).
+1. **Private stops (v1, core).** The user encrypts the trigger price client-side for the MXE and stores the ciphertext in a Shroud program account. The user's Phoenix trader account sets `position_authority` = the Shroud PDA (trading-only; it cannot withdraw).
 2. **Two-step firing** (because of the 1,232-byte callback limit and Phoenix's big account lists):
-   - (a) A permissionless `check` instruction reads the on-chain mark price itself (the cranker can't supply the price) and queues an MPC computation comparing the encrypted triggers with that price. The callback writes a revealed fired bitmask into Ghostline state.
-   - (b) A permissionless `execute` instruction, callable by anyone, CPIs a reduce-only IOC market order on Phoenix signed by the Ghostline PDA with stored, bounded slippage, then marks the stop consumed. A keeper tip incentivises it.
+   - (a) A permissionless `check` instruction reads the on-chain mark price itself (the cranker can't supply the price) and queues an MPC computation comparing the encrypted triggers with that price. The callback writes a revealed fired bitmask into Shroud state.
+   - (b) A permissionless `execute` instruction, callable by anyone, CPIs a reduce-only IOC market order on Phoenix signed by the Shroud PDA with stored, bounded slippage, then marks the stop consumed. A keeper tip incentivises it.
 3. **Batched checks:** one computation evaluates up to K encrypted triggers against the price and outputs a K-bit mask.
-4. **Leakage stance:** a "not fired at price p" result reveals only what the still-open position already reveals. Only firing reveals the trigger region, and that is unavoidable. Decoys: every Ghostline position gets a ghost record (possibly a dummy) so its existence reveals nothing.
+4. **Leakage stance:** a "not fired at price p" result reveals only what the still-open position already reveals. Only firing reveals the trigger region, and that is unavoidable. Decoys: every Shroud position gets a ghost record (possibly a dummy) so its existence reveals nothing.
 5. **Backstop:** Phoenix's native liquidation always remains. Optionally keep a far-away public "catastrophe" stop.
-6. **Ghost Margin (v2 / stretch):** make public liquidation prices into decoys with a hidden reserve that tops up margin when price approaches liquidation. Problem: DepositFunds is authority-only and position_authority can't deposit. Options:
+6. **Private margin (v2 / stretch):** make public liquidation prices into decoys with a hidden reserve that tops up margin when price approaches liquidation. Problem: DepositFunds is authority-only and position_authority can't deposit. Options:
    - program-controlled trader accounts (custody vault; the program is the authority) with a pooled reserve and encrypted per-user allocations, or
    - TransferCollateral between trader accounts of the same authority (visible), or
    - user-signed fallbacks.

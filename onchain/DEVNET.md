@@ -1,4 +1,4 @@
-# Ghostline on devnet
+# Shroud on devnet
 
 Live since 2026-12-03.
 
@@ -7,7 +7,7 @@ Live since 2026-12-03.
 | paper_perps (mock venue) | `3YiPvueWE6VSDdyxvqhXmJneNQB8U7omAia4gb2J75Cj` |
 | ghostline_mxe (Arcium MXE, cluster offset 456) | `27sevugC52iB78yAoskeNWJXT24Y1ZjoURQktBiHn4ej` |
 | SOL-PERP market | `Hrjkuj1dKiPbkUAiERAR73xiq3gY8kcJbbTVtLTCp7tu` |
-| Ghostline config | `7W14Toc1hDV5L4sMPq2sqS8fxQyTjW4jErtTSaRqY2b5` |
+| Shroud config | `7W14Toc1hDV5L4sMPq2sqS8fxQyTjW4jErtTSaRqY2b5` |
 | Upgrade authority / admin | `BGWoqssaQxfj7k94m23sJuzcM6TrGmd15KGGctB3DY9a` |
 
 ## Build: SBPF v3 only
@@ -45,7 +45,7 @@ export RPC_URL=https://api.devnet.solana.com KEYPAIR=~/.config/solana/id.json CL
 yarn ts-node scripts/setup.ts 150000000   # idempotent: market, config, comp def, circuit upload (resumes after 429s)
 yarn ts-node scripts/smoke-devnet.ts      # full round trip with fresh wallets: arm, safe check, fire, execute
 yarn ts-node scripts/keeper.ts            # standalone keeper
-yarn ts-node scripts/inspect.ts           # dump every Ghost Stop and any stuck computation
+yarn ts-node scripts/inspect.ts           # dump every private stop and any stuck computation
 ```
 
 The public devnet RPC rate-limits (429). Setup and the app retry, but a dedicated devnet RPC is smoother.

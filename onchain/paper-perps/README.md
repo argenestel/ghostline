@@ -1,6 +1,6 @@
 # Paper Perps
 
-This is a mock venue for the Ghostline devnet demo. It is not Phoenix. It uses simulated collateral and fills every accepted order in full against a configurable spread around the mark.
+This is a mock venue for the Shroud devnet demo. It is not Phoenix. It uses simulated collateral and fills every accepted order in full against a configurable spread around the mark.
 
 ## Accounts and units
 

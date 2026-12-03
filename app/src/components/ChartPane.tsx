@@ -1,44 +1,37 @@
 import { useMemo } from 'react'
+import { Anchor, Button, Group, Menu, SegmentedControl, Stack, Text, Tooltip } from '@mantine/core'
 import { ChevronDown } from 'lucide-react'
-import { Button } from '@/components/ui/button'
-import {
-  DropdownMenu,
-  DropdownMenuContent,
-  DropdownMenuItem,
-  DropdownMenuLabel,
-  DropdownMenuSeparator,
-  DropdownMenuTrigger,
-} from '@/components/ui/dropdown-menu'
-import { Tabs, TabsContent, TabsList, TabsTrigger } from '@/components/ui/tabs'
-import { Tooltip, TooltipContent, TooltipTrigger } from '@/components/ui/tooltip'
 import { Chart } from '../Chart'
 import { MARKET_SYMBOL } from '../config'
-import type { Ghostline } from '../hooks/useGhostline'
+import type { Shroud } from '../hooks/useShroud'
 import type { Band, Level } from '../types'
+import styles from './ChartPane.module.css'
 
-function PriceSimulator({ app }: { app: Ghostline }) {
+function PriceSimulator({ app }: { app: Shroud }) {
   const disabled = !!app.busy || !app.market
 
   return (
-    <DropdownMenu>
-      <DropdownMenuTrigger asChild>
-        <Button variant="outline" size="sm" className="ml-auto shrink-0 text-[12.5px]">Price simulator <ChevronDown aria-hidden="true" /></Button>
-      </DropdownMenuTrigger>
-      <DropdownMenuContent align="end" className="w-56">
-        <DropdownMenuLabel>Devnet demo controls</DropdownMenuLabel>
-        <DropdownMenuItem disabled={disabled} onSelect={() => void app.movePrice(-1)}>−1%</DropdownMenuItem>
-        <DropdownMenuItem disabled={disabled} onSelect={() => void app.movePrice(1)}>+1%</DropdownMenuItem>
-        <DropdownMenuSeparator />
-        <DropdownMenuItem disabled={disabled || !app.live || !app.receipt || app.stopReached || app.stop?.status === 3} onSelect={() => void app.walkToStop()}>
+    <Menu position="bottom-end" width={220}>
+      <Menu.Target>
+        <Button variant="default" rightSection={<ChevronDown size={14} strokeWidth={1.5} aria-hidden="true" />}>
+          Price simulator
+        </Button>
+      </Menu.Target>
+      <Menu.Dropdown>
+        <Menu.Label>Devnet demo controls</Menu.Label>
+        <Menu.Item disabled={disabled} onClick={() => void app.movePrice(-1)}>−1%</Menu.Item>
+        <Menu.Item disabled={disabled} onClick={() => void app.movePrice(1)}>+1%</Menu.Item>
+        <Menu.Divider />
+        <Menu.Item disabled={disabled || !app.live || !app.receipt || app.stopReached || app.stop?.status === 3} onClick={() => void app.walkToStop()}>
           Hit my stop
-        </DropdownMenuItem>
-        <DropdownMenuLabel className="font-normal text-muted-foreground">Each action sends a transaction. “Hit my stop” walks up to 1.9% per transaction.</DropdownMenuLabel>
-      </DropdownMenuContent>
-    </DropdownMenu>
+        </Menu.Item>
+        <Text className={styles.menuHint}>Each action sends a transaction. “Hit my stop” moves the mark by up to 1.9% per transaction.</Text>
+      </Menu.Dropdown>
+    </Menu>
   )
 }
 
-export function ChartPane({ app }: { app: Ghostline }) {
+export function ChartPane({ app }: { app: Shroud }) {
   const { pos, me, liq, natives, watcher, live, receipt, attach, trigOk, trig, kind, afterLots, stop, mark } = app
   const entry = pos ? me?.entry : null
   const receiptPrice = receipt?.price
@@ -51,10 +44,10 @@ export function ChartPane({ app }: { app: Ghostline }) {
       if (native.active) list.push({ price: native.trigger, label: `Public ${native.kind === 1 ? 'SL' : 'TP'}`, kind: 'exposed' })
     }
     if (!watcher && live && receiptPrice) {
-      list.push({ price: receiptPrice, label: `Your Ghost ${receiptKind}`, kind: 'ghost' })
+      list.push({ price: receiptPrice, label: `Your private ${receiptKind}`, kind: 'private' })
     }
     if (!watcher && !live && attach && trigOk && afterLots) {
-      list.push({ price: trig, label: `Ghost ${kind === 'sl' ? 'SL' : 'TP'} preview`, kind: 'preview' })
+      list.push({ price: trig, label: `Private ${kind === 'sl' ? 'SL' : 'TP'} preview`, kind: 'preview' })
     }
     return list
   }, [entry, liq, natives, watcher, live, receiptPrice, receiptKind, attach, trigOk, afterLots, trig, kind])
@@ -68,44 +61,58 @@ export function ChartPane({ app }: { app: Ghostline }) {
       : { top: liq && liq > checkedBound ? liq : null, bottom: checkedBound, label }
   }, [watcher, live, pos, checkedBound, liq])
 
-  const view = watcher ? 'watcher' : 'yours'
-  const showGhost = levels.some((level) => level.kind === 'ghost' || level.kind === 'preview')
+  const showPrivate = levels.some((level) => level.kind === 'private' || level.kind === 'preview')
   const showPublic = levels.some((level) => level.kind === 'exposed')
   const hasMark = !!mark || app.history.length > 0
 
   return (
-    <section className="chart-pane" aria-label={`${MARKET_SYMBOL} chart`}>
-      <Tabs value={view} onValueChange={(value) => app.setWatcher(value === 'watcher')} className="min-h-0 flex-1 gap-0">
-        <div className="chart-toolbar">
-          <TabsList aria-label="Chart privacy view">
-            <TabsTrigger value="yours" className="text-[12.5px] aria-selected:text-ghost">Your view</TabsTrigger>
-            <Tooltip>
-              <TooltipTrigger asChild>
-                <TabsTrigger value="watcher" className="text-[12.5px]" data-state={watcher ? 'active' : 'inactive'}>Watcher’s view</TabsTrigger>
-              </TooltipTrigger>
-              <TooltipContent>See public prices and what a watcher can infer from completed checks.</TooltipContent>
-            </Tooltip>
-          </TabsList>
-          <PriceSimulator app={app} />
-        </div>
-        <TabsContent value={view} className="flex min-h-0 flex-1 flex-col">
-          <Chart history={app.history} levels={levels} band={band} mark={mark} observedAt={app.marketObservedAt} />
-          {hasMark && (
-            <div className="chart-legend">
-              <span><i aria-hidden="true" />Mark</span>
-              {entry && <span><i className="legend-entry" aria-hidden="true" />Entry</span>}
-              {liq && <span className="liq"><i className="legend-liq" aria-hidden="true" />Liquidation</span>}
-              {showPublic && <span className="short"><i className="legend-public" aria-hidden="true" />Public stops</span>}
-              {showGhost && <span className="ghost"><i className="legend-ghost" aria-hidden="true" />{live ? 'Your Ghost Stop' : 'Ghost Stop preview'}</span>}
-              {band && <span className="ghost"><i className="legend-ghost" aria-hidden="true" />Inferred range</span>}
-            </div>
-          )}
-          <div className="chart-caption">
-            {watcher && !band && <p>{live ? 'A completed private check will show what a watcher can infer.' : 'Public stops expose their trigger. Ghost Stops keep it encrypted.'}</p>}
-            <a className="ml-auto underline hover:text-foreground" href="https://www.tradingview.com/" target="_blank" rel="noreferrer" title="TradingView Lightweight Charts™. Copyright © TradingView, Inc.">Charts by TradingView</a>
-          </div>
-        </TabsContent>
-      </Tabs>
-    </section>
+    <Stack component="section" gap={0} className={styles.root} aria-label={`${MARKET_SYMBOL} chart`}>
+      <Group justify="space-between" gap="xs" className={styles.toolbar}>
+        <SegmentedControl
+          aria-label="Chart privacy view"
+          value={watcher ? 'watcher' : 'yours'}
+          onChange={(value) => app.setWatcher(value === 'watcher')}
+          data={[
+            { value: 'yours', label: 'Your view' },
+            {
+              value: 'watcher',
+              label: (
+                <Tooltip label="See public prices and what a watcher can infer from completed checks.">
+                  <span>Watcher view</span>
+                </Tooltip>
+              ),
+            },
+          ]}
+        />
+        <PriceSimulator app={app} />
+      </Group>
+      <Chart history={app.history} levels={levels} band={band} mark={mark} observedAt={app.marketObservedAt} loading={app.market === undefined && !app.rpcErr} />
+      <Group justify="space-between" gap="xs" className={styles.caption}>
+        {hasMark && (
+          <Group gap="sm" className={styles.legend} aria-label="Chart legend">
+            <Text component="span" className={styles.markKey}>Mark</Text>
+            {entry ? <Text component="span" className={styles.entryKey}>Entry</Text> : null}
+            {liq ? <Text component="span" className={styles.liquidationKey}>Liquidation</Text> : null}
+            {showPublic && <Text component="span" className={styles.publicKey}>Public stops</Text>}
+            {showPrivate && <Text component="span" className={styles.privateKey}>{live ? 'Your private stop' : 'Private stop preview'}</Text>}
+            {band && <Text component="span" className={styles.privateKey}>Inferred range</Text>}
+          </Group>
+        )}
+        <Anchor
+          href="https://www.tradingview.com/"
+          target="_blank"
+          rel="noreferrer"
+          title="TradingView Lightweight Charts™. Copyright © TradingView, Inc."
+          className={styles.attribution}
+        >
+          Charts by TradingView
+        </Anchor>
+        {watcher && !band && (
+          <Text className={styles.watcherNote}>
+            {live ? 'A completed private check will show what a watcher can infer.' : 'Public stops expose their trigger. Private stops keep it encrypted.'}
+          </Text>
+        )}
+      </Group>
+    </Stack>
   )
 }

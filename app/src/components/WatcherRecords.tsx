@@ -1,159 +1,149 @@
 import { useState } from 'react'
-import { Badge } from '@/components/ui/badge'
-import { Button } from '@/components/ui/button'
-import { Input } from '@/components/ui/input'
-import { Label } from '@/components/ui/label'
-import { Select, SelectContent, SelectItem, SelectTrigger, SelectValue } from '@/components/ui/select'
-import { Separator } from '@/components/ui/separator'
-import { Table, TableBody, TableCell, TableHead, TableHeader, TableRow } from '@/components/ui/table'
+import { Anchor, Badge, Button, Code, Divider, Group, NumberInput, Select, Stack, Table, Text } from '@mantine/core'
 import { explorerAddr, MICRO, sol, usd } from '../config'
 import { short } from '../format'
 import { hex } from '../ghost'
-import type { Ghostline } from '../hooks/useGhostline'
-import { LIVE } from '../hooks/useGhostlineEngine'
+import type { Shroud } from '../hooks/useShroud'
+import { LIVE } from '../hooks/useShroudEngine'
+import styles from './BottomPanel.module.css'
 
-export function WatcherRecords({ app }: { app: Ghostline }) {
+export function WatcherRecords({ app }: { app: Shroud }) {
   const publicStops = new Map(app.natives.filter((stop) => stop.active).map((stop) => [stop.trader.toBase58(), stop]))
-  const encryptedStops = new Map(app.allGhosts.filter((stop) => LIVE.includes(stop.status)).map((stop) => [stop.trader.toBase58(), stop]))
+  const encryptedStops = new Map(app.allPrivateStops.filter((stop) => LIVE.includes(stop.status)).map((stop) => [stop.trader.toBase58(), stop]))
   const records = app.allTraders.filter((trader) => {
     const address = trader.address.toBase58()
     return trader.baseLots || publicStops.has(address) || encryptedStops.has(address)
   })
 
   return (
-    <div className="pb-4">
-      <div className="flex flex-wrap items-center justify-between gap-x-4 gap-y-1 px-4 py-2 min-[820px]:px-5">
-        <p className="text-[12.5px] text-muted-foreground">These are the public accounts a stop hunter can read.</p>
-        <Button variant="ghost" size="sm" onClick={() => app.setWatcher(!app.watcher)}>
+    <>
+      <Group className={styles.summary} justify="space-between" gap={6}>
+        <Text className="muted">Public accounts a stop hunter can read.</Text>
+        <Button variant="subtle" onClick={() => app.setWatcher(!app.watcher)}>
           {app.watcher ? 'Show your chart view' : 'Show watcher’s chart view'}
         </Button>
-      </div>
-      <Table className="text-[13.5px]">
-        <TableHeader className="text-[12.5px] [&_th]:font-normal [&_th]:text-muted-foreground">
-          <TableRow>
-            <TableHead scope="col" className="pl-4 min-[820px]:pl-5">Trader</TableHead>
-            <TableHead scope="col" className="text-right">Position</TableHead>
-            <TableHead scope="col" className="text-right">Entry</TableHead>
-            <TableHead scope="col" className="pr-4 text-right min-[820px]:pr-5">Stop on chain</TableHead>
-          </TableRow>
-        </TableHeader>
-        <TableBody>
-          {records.map((trader) => {
-            const address = trader.address.toBase58()
-            const native = publicStops.get(address)
-            const encrypted = encryptedStops.get(address)
-            const side = trader.baseLots > 0 ? 'Long' : 'Short'
-            return (
-              <TableRow key={address}>
-                <TableCell className="pl-4 min-[820px]:pl-5">
-                  <a
-                    className="underline decoration-muted-foreground underline-offset-4 hover:decoration-foreground active:opacity-75"
-                    href={explorerAddr(address)}
-                    target="_blank"
-                    rel="noreferrer"
-                  >
-                    {short(address)}
-                  </a>
-                  {trader.address.equals(app.venue.trader) && <Badge className="ml-2 text-muted-foreground" variant="outline">Yours</Badge>}
-                </TableCell>
-                <TableCell className={`text-right ${trader.baseLots ? trader.baseLots > 0 ? 'text-long' : 'text-short' : 'text-muted-foreground'}`}>
-                  {trader.baseLots ? `${side} ${sol(Math.abs(trader.baseLots))} SOL` : 'Flat'}
-                </TableCell>
-                <TableCell className="text-right">{trader.baseLots ? usd(trader.entry) : '—'}</TableCell>
-                <TableCell className="pr-4 text-right min-[820px]:pr-5">
-                  {native && <span className="block text-short">Public {native.kind === 1 ? 'SL' : 'TP'} at {usd(native.trigger)}</span>}
-                  {encrypted && (
-                    <span className="block text-ghost">
-                      Ghost Stop <code className="ml-1 font-mono text-[11.5px]">{hex(encrypted.ctPrice, 6)}…</code>
-                    </span>
-                  )}
-                  {!native && !encrypted && <span className="text-muted-foreground">No stop</span>}
-                </TableCell>
-              </TableRow>
-            )
-          })}
-        </TableBody>
-      </Table>
-      {!records.length && (
-        <div className="grid min-h-32 content-center justify-items-center gap-2 px-5 py-5 text-center">
-          <h2 className="text-[15px] font-medium">No positions to watch yet</h2>
-          <p className="max-w-108 text-[12.5px] text-muted-foreground">
-            Open a position with a Ghost Stop to see your public position and encrypted trigger.
-          </p>
-        </div>
+      </Group>
+      {records.length ? (
+        <Table.ScrollContainer minWidth={450}>
+          <Table className={styles.table} withRowBorders>
+            <Table.Thead>
+              <Table.Tr>
+                <Table.Th scope="col">Trader</Table.Th>
+                <Table.Th scope="col">Position</Table.Th>
+                <Table.Th scope="col">Entry</Table.Th>
+                <Table.Th scope="col">Stop on chain</Table.Th>
+              </Table.Tr>
+            </Table.Thead>
+            <Table.Tbody>
+              {records.map((trader) => {
+                const address = trader.address.toBase58()
+                const native = publicStops.get(address)
+                const encrypted = encryptedStops.get(address)
+                const side = trader.baseLots > 0 ? 'Long' : 'Short'
+                return (
+                  <Table.Tr key={address}>
+                    <Table.Td>
+                      <Group gap={6} wrap="nowrap">
+                        <Anchor className={styles.link} href={explorerAddr(address)} target="_blank" rel="noreferrer">
+                          {short(address)}
+                        </Anchor>
+                        {trader.address.equals(app.venue.trader) && <Badge variant="outline">Yours</Badge>}
+                      </Group>
+                    </Table.Td>
+                    <Table.Td className={trader.baseLots ? side.toLowerCase() : 'muted'}>
+                      {trader.baseLots ? `${side} ${sol(Math.abs(trader.baseLots))} SOL` : 'Flat'}
+                    </Table.Td>
+                    <Table.Td>{trader.baseLots ? usd(trader.entry) : '—'}</Table.Td>
+                    <Table.Td>
+                      <Group justify="flex-end" gap={8} wrap="nowrap">
+                        {native && <Text span className="short">Public {native.kind === 1 ? 'SL' : 'TP'} at {usd(native.trigger)}</Text>}
+                        {encrypted && (
+                          <Group gap={4} wrap="nowrap" className="private">
+                            <Text span>Private stop</Text>
+                            <Code className={styles.cipher}>{hex(encrypted.ctPrice, 6)}…</Code>
+                          </Group>
+                        )}
+                        {!native && !encrypted && <Text span className="muted">No stop</Text>}
+                      </Group>
+                    </Table.Td>
+                  </Table.Tr>
+                )
+              })}
+            </Table.Tbody>
+          </Table>
+        </Table.ScrollContainer>
+      ) : (
+        <Stack className={styles.emptyCompact} gap={4}>
+          <Text fw={600}>No public positions or stops</Text>
+          <Text className="muted">Open a position with a private stop to see its public record and encrypted trigger here.</Text>
+        </Stack>
       )}
       <PublicStop app={app} />
-    </div>
+    </>
   )
 }
 
-function PublicStop({ app }: { app: Ghostline }) {
-  const [price, setPrice] = useState(() => ((app.mark || app.trig) * (app.pos < 0 ? 1.03 : 0.97) / MICRO).toFixed(2))
+function PublicStop({ app }: { app: Shroud }) {
+  const [price, setPrice] = useState<string | number>(() => ((app.mark || app.trig) * (app.pos < 0 ? 1.03 : 0.97) / MICRO).toFixed(2))
   const [kind, setKind] = useState<'sl' | 'tp'>('sl')
   const trigger = Math.round(Number(price) * MICRO)
   const below = kind === 'sl' ? app.pos > 0 : app.pos < 0
   const valid = trigger > 0 && Number.isSafeInteger(trigger) && (below ? trigger < app.mark : trigger > app.mark)
 
   return (
-    <div className="mx-4 mt-4 flex flex-col gap-3 min-[820px]:mx-5">
-      <Separator />
+    <Stack className={styles.publicStop} gap={8}>
+      <Divider />
       <div>
-        <h3 className="mb-1 text-[13.5px] font-medium text-short">Compare with a public stop</h3>
-        <p className="text-[12.5px] text-muted-foreground">A public stop exposes the exact price before it fires.</p>
+        <Text component="h3" fw={600}>Compare with a public stop</Text>
+        <Text size="xs" className="muted">A public stop exposes the exact price before it fires.</Text>
       </div>
       {!app.pos ? (
-        <p className="text-[12.5px] text-muted-foreground">Open a position first, then place a public stop here.</p>
+        <Text className="muted">Open a position to place a public stop.</Text>
       ) : app.myNative ? (
-        <div className="flex flex-wrap items-center justify-between gap-3">
-          <strong className="font-medium text-short">
-            Public {app.myNative.kind === 1 ? 'SL' : 'TP'} {usd(app.myNative.trigger)}
-          </strong>
-          <Button variant="outline" size="sm" className="text-short hover:text-short" disabled={!!app.busy} onClick={() => void app.cancelPublicStop()}>
+        <Group justify="space-between" gap={8}>
+          <Text fw={500} className="short">Public {app.myNative.kind === 1 ? 'SL' : 'TP'} {usd(app.myNative.trigger)}</Text>
+          <Button variant="outline" color="short" disabled={!!app.busy} onClick={() => void app.cancelPublicStop()}>
             Cancel public stop
           </Button>
-        </div>
+        </Group>
       ) : (
-        <form
-          className="flex flex-wrap items-end gap-2.5"
+        <Group
+          component="form"
+          gap={8}
+          align="flex-end"
           onSubmit={(event) => {
             event.preventDefault()
             if (valid && !app.busy) void app.placePublicStop(trigger, kind)
           }}
         >
-          <div className="grid gap-1.5">
-            <Label className="text-[12.5px] text-muted-foreground" htmlFor="public-stop-kind">Stop type</Label>
-            <Select value={kind} onValueChange={(value) => setKind(value as 'sl' | 'tp')}>
-              <SelectTrigger id="public-stop-kind" className="h-8">
-                <SelectValue />
-              </SelectTrigger>
-              <SelectContent>
-                <SelectItem value="sl">Stop-loss</SelectItem>
-                <SelectItem value="tp">Take-profit</SelectItem>
-              </SelectContent>
-            </Select>
-          </div>
-          <div className="grid gap-1.5">
-            <Label className="text-[12.5px] text-muted-foreground" htmlFor="public-trigger-price">Public trigger (USD)</Label>
-            <Input
-              id="public-trigger-price"
-              className="h-8 w-36 text-right"
-              inputMode="decimal"
-              value={price}
-              onChange={(event) => setPrice(event.target.value.replace(/[^0-9.]/g, ''))}
-              aria-invalid={!valid}
-              aria-describedby={valid ? undefined : 'public-trigger-error'}
-            />
-          </div>
-          <Button type="submit" variant="outline" size="sm" className="text-short hover:text-short" disabled={!!app.busy || !valid}>
+          <Select
+            label="Stop type"
+            data={[{ value: 'sl', label: 'Stop-loss' }, { value: 'tp', label: 'Take-profit' }]}
+            value={kind}
+            allowDeselect={false}
+            className={styles.publicInput}
+            onChange={(value) => { if (value === 'sl' || value === 'tp') setKind(value) }}
+          />
+          <NumberInput
+            label="Public trigger (USD)"
+            allowNegative={false}
+            hideControls
+            className={styles.publicInput}
+            value={price}
+            onChange={setPrice}
+            aria-invalid={!valid}
+            aria-describedby={valid ? undefined : 'public-trigger-error'}
+          />
+          <Button type="submit" variant="outline" color="short" disabled={!!app.busy || !valid}>
             Place a public stop
           </Button>
           {!valid && (
-            <p id="public-trigger-error" className="basis-full text-[12.5px] text-muted-foreground">
+            <Text id="public-trigger-error" size="xs" className={`muted ${styles.publicError}`}>
               Trigger must be {below ? 'below' : 'above'} {usd(app.mark)}.
-            </p>
+            </Text>
           )}
-        </form>
+        </Group>
       )}
-    </div>
+    </Stack>
   )
 }

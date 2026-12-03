@@ -1,8 +1,8 @@
-# Task: implement `paper_perps`, a mock perps venue for the Ghostline devnet demo
+# Task: implement `paper_perps`, a mock perps venue for the Shroud devnet demo
 
 You are working in an Anchor **1.0.2** workspace (already scaffolded; `anchor build` uses the pinned toolchain). Use the Solana CLI at `~/.local/share/solana/install/active_release/bin` (3.1.10): prepend it to PATH in every shell command. Build with `~/.avm/bin/anchor-1.0.2 build`. Tests use LiteSVM in `programs/paper-perps/tests/` (template already present) and run with `cargo test` after building the .so.
 
-Read `../../docs/03-architecture.md` §1 and §3.5 and `../../docs/04-decisions.md` D7 for context. Ghostline itself is a separate Arcium program (written later) that will CPI into this one. This program stands in for Phoenix perps on devnet, where Phoenix has no deployment. It must **copy Phoenix's permission model** so the Ghostline adapter for Phoenix later swaps in cleanly.
+Read `../../docs/03-architecture.md` §1 and §3.5 and `../../docs/04-decisions.md` D7 for context. Shroud itself is a separate Arcium program (written later) that will CPI into this one. This program stands in for Phoenix perps on devnet, where Phoenix has no deployment. It must **copy Phoenix's permission model** so the Shroud adapter for Phoenix later swaps in cleanly.
 
 ## Requirements
 
@@ -11,7 +11,7 @@ Keep it small, readable and correct. One market is enough, but don't hard-code t
 **Accounts**
 - `Market` PDA `["market", symbol_bytes(8)]`: `admin`, `symbol [u8;8]`, `mark_price: u64` (USD with 6 decimals, i.e. micro-USD), `mark_updated_slot: u64`, `half_spread_bps: u16` (fill = mark ± spread), `max_mark_move_bps: u16` (per `demo_move_mark` call), `maintenance_margin_bps: u16`, `bump`.
 - `Trader` PDA `["trader", authority, [index u8]]`: `authority`, `position_authority: Pubkey` (default = authority), `market`, `collateral: u64` (micro-USDC, mock), `base_lots: i64` (signed; 1 lot = 0.001 SOL; long > 0), `entry_price: u64` (micro-USD, volume-weighted), `realized_pnl: i64`, `sequence: u64` (increments on every position change), `bump`.
-- `NativeStop` PDA `["stop", trader]`: `trader`, `trigger_price: u64`, `kind: u8` (1 = stop-loss, 2 = take-profit), `slippage_bps: u16`, `active: bool`, `bump`. **This is deliberately public**: it is the problem Ghostline solves, and the demo decodes it.
+- `NativeStop` PDA `["stop", trader]`: `trader`, `trigger_price: u64`, `kind: u8` (1 = stop-loss, 2 = take-profit), `slippage_bps: u16`, `active: bool`, `bump`. **This is deliberately public**: it is the problem Shroud solves, and the demo decodes it.
 
 **Instructions**
 1. `init_market(symbol, initial_mark, half_spread_bps, max_mark_move_bps, maintenance_margin_bps)`: admin signs.

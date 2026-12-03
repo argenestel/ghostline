@@ -1,9 +1,9 @@
-# Ghostline app: design plan (v2)
+# Shroud app: design plan (v3, Mantine)
 
 ## Brief
 
 A perps trading screen for Solana devnet. It should read instantly as a perps terminal, as simple as
-Jupiter Perps and as dense as Hyperliquid, with one thing that makes Ghostline unmistakable: **your
+Jupiter Perps and as dense as Hyperliquid, with one thing that makes Shroud unmistakable: **your
 stop is invisible to everyone but you**. Audience: hackathon judges (World, Phoenix, Solflare) and
 perps traders. They give it about 60 seconds, so the screen's primary job is:
 
@@ -17,49 +17,43 @@ perps traders. They give it about 60 seconds, so the screen's primary job is:
 - One flat mid-blue everywhere. No surface hierarchy, nothing leads the eye.
 - Everything was 13–14 px. The price didn't command.
 - The ticket lacked the perps vocabulary: no leverage, no margin, no "loss if hit". It read as a form.
-- Nothing in the layout showed Ghostline's point. Every perps app has an order book; we had empty space.
+- Nothing in the layout showed Shroud's point. Every perps app has an order book; we had empty space.
 
-## Tokens
+## Tokens (v3)
 
-Colour. A deep cyanotype navy, darker and more neutral than v1. Surfaces step in visible increments.
-Hue carries meaning only.
+v2's cyanotype navy with shadcn read as a SaaS dashboard, and the user rejected it. v3 is neutral graphite
+at Hyperliquid density. Hue carries meaning only. Tokens live in `src/theme.ts` (`palette`, Mantine
+`createTheme`, and a `cssVariablesResolver` that exposes them as CSS variables).
 
 | Token | Hex | Use |
 |---|---|---|
-| `--ground` | `#060c15` | app background, chart canvas |
-| `--surface` | `#0b1420` | panels (ticket, stop book, bottom tabs) |
-| `--raise` | `#111d2e` | inputs, hovered rows, selected tab, menus |
-| `--rule` | `#1a283a` | 1px panel separators, grid lines |
-| `--text` | `#e4ecf5` | primary text, price |
-| `--sub` | `#7d90a6` | labels, secondary numbers |
-| `--long` | `#3ccf9b` | long, gains, buy |
-| `--short` | `#f2665e` | short, losses, sell, **publicly exposed stops** |
-| `--ghost` | `#a9d4ff` | anything private: your Ghost Stop line, encrypted rows. Rendered as a dashed line, no glow |
-| `--liq` | `#f0b85a` | liquidation only |
+| `--ground` | `#0b0d10` | app background, chart canvas |
+| `--panel` | `#111418` | ticket, stop book, bottom panel, header |
+| `--raised` | `#181c22` | inputs, hovered rows, menus |
+| `--rule` | `#1f242b` | 1px separators, grid |
+| `--text` | `#e6e8eb` | primary text, price, primary non-trade button |
+| `--muted` | `#8b939e` | labels, secondary numbers |
+| `--long` | `#2ebd85` | long, gains |
+| `--short` | `#f6465d` | short, losses, **publicly exposed stops** |
+| `--liquidation` | `#f0b90b` | liquidation only |
+| `--private` | `#9db8ff` | anything private: your private stop line, encrypted rows. Dashed, no glow |
 
-There is no decorative gradient or second accent. The pale cyanotype `--ghost` is the brand colour.
-
-Type.
-- **IBM Plex Sans** (400/500/600) for all UI, with tabular figures on every number. It comes from the vernacular of finance terminals, not the default Inter.
-- **Gloock** for the "Ghostline" wordmark only, which keeps continuity with the explainer site.
-- No monospace except the ciphertext hex. No all-caps labels.
-- Scale: 11.5 (axis), 12.5 (labels), 13.5 (body/table), 15 (ticket values), 22 (market price).
-
-Radius and shape: panels are flush and separated by 1px `--rule` lines, with no cards. Controls are 6px.
-Status pills are fully round. Shadows only on floating menus and toasts.
+Type: IBM Plex Sans throughout with tabular figures. The "Shroud" wordmark is Plex Sans 600 with -0.02em
+tracking. Scale: 11.5 labels/axis, 12.5 body/table, 15 ticket emphasis, 20 market price. Monospace only for
+ciphertext hex. Radius: controls 4px, menus 8px, badges full. Rows 28px, controls 32px.
 
 ## Layout
 
 Desktop (≥ 1200 px), a four-zone terminal:
 
 ```
-┌ Ghostline │ ◎ SOL-PERP  $146.56   Mark  Spread 0.5%  OI 10 SOL  Max 10x ……… [Devnet] [Connect wallet] ┐
+┌ Shroud │ ◎ SOL-PERP  $146.56   Mark  Spread 0.5%  OI 10 SOL  Max 10x ……… [Devnet] [Connect wallet] ┐
 ├──────────────────────────────────────────────┬───────────────┬──────────────────────┤
 │ [Your view | Watcher's view]   Price sim ▾    │  STOP BOOK    │  Long | Short         │
 │                                              │  ask  146.93  │  Size [ 10 ] SOL      │
 │  CHART (lightweight-charts area series)      │  mark 146.56  │  Leverage ──●── 1.5x  │
 │  price lines: entry, liq, ghost (dashed glow)│  bid  146.19  │  Margin / fill / liq  │
-│  public stops (coral)                        │  ─────────────│  ┌ Ghost Stop ──────┐ │
+│  public stops (coral)                        │  ─────────────│  ┌ private stop ──────┐ │
 │                                              │  public stops │  │ SL | TP  $142.52 │ │
 │                                              │  $145.00 ███  │  │ −1 −2 −3 −5%     │ │
 │                                              │  encrypted    │  │ Loss if hit −$44 │ │
@@ -82,7 +76,7 @@ this venue, as a hunter sees them.
 - **Bid / mark / ask** at the top. These are real numbers: mark ± half-spread.
 - **Public stops** (`--short`): each row shows its exact trigger price and size. Readable by anyone, this is
   what gets hunted.
-- **Encrypted stops** (`--ghost`): one row per Ghost Stop. The price column shows a blurred bar or ciphertext,
+- **Encrypted stops** (`--private`): one row per private stop. The price column shows a blurred bar or ciphertext,
   never a number. Your own row reads "yours" and reveals its price only in *Your view*.
 - **Watcher's view** on the chart swaps your dashed ghost line for the fog band of what checks reveal,
   so the contrast is visual and immediate.
@@ -95,7 +89,7 @@ Everything else stays quiet and disciplined.
 - Size in SOL, with a USD conversion beneath it. A **leverage slider** 1x–10x sets size from equity:
   size = equity × leverage / price. Max 10x comes from the venue's 10% initial margin.
 - Rows: Entry (est.), Notional, Margin used, Liquidation price, Fees "none (mock venue)".
-- Ghost Stop block, on by default: SL/TP toggle, trigger with −1/−2/−3/−5% presets, and **"Loss if hit"**
+- private stop block, on by default: SL/TP toggle, trigger with −1/−2/−3/−5% presets, and **"Loss if hit"**
   or **"Profit if hit"** in dollars. One line of explanation: "Encrypted in your browser. Arcium nodes
   check it without seeing it."
 - Submit: "Long 10 SOL with Ghost SL" in the side's colour. Disabled states say why
@@ -121,16 +115,13 @@ Everything else stays quiet and disciplined.
 
 ## Component stack (use frameworks, don't hand-roll)
 
-Use established, accessible components and theme them at the token level. Do not restyle per component.
-
 | Need | Use |
 |---|---|
-| Styling | Tailwind CSS v4 (`@tailwindcss/vite`). Tokens above become CSS variables in `@theme`. |
-| Components | **shadcn/ui** (Radix primitives), added with the CLI: button, input, label, tabs, toggle-group, slider, switch, select, dropdown-menu, dialog, table, tooltip, badge, separator, scroll-area, sonner. Keep the generated files in `src/components/ui/`. Edit only the theme variables plus radius and density, not the component internals. |
-| Toasts | `sonner` through the shadcn wrapper, positioned bottom-right, with semantic colours. |
-| Icons | `lucide-react`, one stroke weight (1.5). No emoji as icons. |
-| Wallet connect | `@solana/wallet-adapter-react-ui` (`WalletModalProvider` + `useWalletModal`) for the wallet list, restyled through its CSS variables and classes. No custom picker. |
-| Chart | `lightweight-charts` v5, styled to the tokens (background, grid, fonts, price-line colours). Never default chart styling. |
+| Components | **Mantine** (`@mantine/core`, `@mantine/hooks`): SegmentedControl, NumberInput, Slider, Switch, Select, Menu, Tabs, Table, Badge, Tooltip, Button, Alert, ScrollArea, Skeleton. Themed once in `src/theme.ts`; layout through small CSS modules per region. |
+| Notifications | `@mantine/notifications`, bottom-right. |
+| Icons | `lucide-react`, stroke 1.5. |
+| Wallet connect | `@solana/wallet-adapter-react-ui` modal (Wallet Standard autodiscovery). |
+| Chart | `lightweight-charts` v5 stepped line, themed to the tokens. |
 
 ## Anti-slop checklist (from research; check before shipping)
 

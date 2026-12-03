@@ -1,108 +1,130 @@
-import type { ReactNode } from 'react'
-import { ScrollArea } from '@/components/ui/scroll-area'
-import { Table, TableBody, TableCell, TableHead, TableHeader, TableRow } from '@/components/ui/table'
+import type { CSSProperties, ReactNode } from 'react'
+import { Box, Group, ScrollArea, Skeleton, Stack, Table, Text } from '@mantine/core'
 import { sol, usd } from '../config'
 import { short } from '../format'
-import { hex } from '../ghost'
-import type { Ghostline } from '../hooks/useGhostline'
-import { LIVE } from '../hooks/useGhostlineEngine'
+import type { Shroud } from '../hooks/useShroud'
+import { LIVE } from '../hooks/useShroudEngine'
+import styles from './StopBook.module.css'
 
-function StopRows({ label, color, count, scanned, empty, children }: {
+type StopRowsProps = {
   label: string
-  color: 'short' | 'ghost'
+  side: 'public' | 'private'
   count: number
   scanned: boolean
   empty: string
   children: ReactNode
-}) {
-  const scrollable = count > 5
+}
+
+function StopRows({ label, side, count, scanned, empty, children }: StopRowsProps) {
   return (
-    <section className="book-group">
-      <div className="book-group-heading">
-        <h3 className={color}>{label}</h3>
-        {scanned && <span>{count}</span>}
-      </div>
-      {count ? (
-        <ScrollArea className={scrollable ? 'h-64' : undefined}>
-          <Table aria-label={label} tabIndex={scrollable ? 0 : undefined}>
-            <TableHeader>
-              <TableRow className="hover:bg-transparent">
-                <TableHead className="h-7 pl-3.5 text-[11.5px] text-muted-foreground">Trigger / trader</TableHead>
-                <TableHead className="h-7 pr-3.5 text-right text-[11.5px] text-muted-foreground">Size (SOL)</TableHead>
-              </TableRow>
-            </TableHeader>
-            <TableBody>{children}</TableBody>
-          </Table>
-        </ScrollArea>
+    <Box component="section" className={styles.stopGroup} data-side={side} aria-label={label}>
+      <Group justify="space-between" className={styles.groupHeading}>
+        <Text component="h3" className={styles.groupTitle}>{label}</Text>
+        {scanned && <Text className={styles.count}>{count}</Text>}
+      </Group>
+      {count > 0 ? (
+        <Table aria-label={label} className={styles.table} highlightOnHover withRowBorders={false}>
+          <Table.Thead>
+            <Table.Tr>
+              <Table.Th scope="col">Trader</Table.Th>
+              <Table.Th scope="col">Trigger</Table.Th>
+              <Table.Th scope="col">Size (SOL)</Table.Th>
+            </Table.Tr>
+          </Table.Thead>
+          <Table.Tbody>{children}</Table.Tbody>
+        </Table>
       ) : scanned ? (
-        <p className="book-empty">{empty}</p>
+        <Text className={styles.empty}>{empty}</Text>
       ) : (
-        <div role="status" className="flex items-center justify-between gap-3 px-3.5 py-3">
-          <span className="sr-only">Reading {label.toLowerCase()} from devnet</span>
-          <span className="h-4 w-24 rounded-sm bg-muted" aria-hidden="true" />
-          <span className="h-3 w-8 rounded-sm bg-muted" aria-hidden="true" />
-        </div>
+        <Group className={styles.scanning} justify="space-between" role="status" aria-label={`Reading ${label.toLowerCase()} from devnet`}>
+          <Skeleton width={34} height={7} animate={false} />
+          <Skeleton width={46} height={7} animate={false} />
+          <Skeleton width={28} height={7} animate={false} />
+        </Group>
       )}
-    </section>
+    </Box>
   )
 }
 
-export function StopBook({ app, embedded = false }: { app: Ghostline; embedded?: boolean }) {
-  const { market, allTraders, allGhosts, natives, venue, receipt, watcher, scanned } = app
+function depthStyle(size: number | undefined, largest: number): CSSProperties {
+  return { '--depth-width': `${(size ?? 0) / largest * 100}%` } as CSSProperties
+}
+
+export function StopBook({ app, embedded = false }: { app: Shroud; embedded?: boolean }) {
+  const { market, allTraders, allPrivateStops, natives, venue, receipt, watcher, scanned } = app
   const publicStops = natives.filter((stop) => stop.active).sort((a, b) => b.trigger - a.trigger)
-  const privateStops = allGhosts.filter((stop) => LIVE.includes(stop.status))
+  const privateStops = allPrivateStops.filter((stop) => LIVE.includes(stop.status))
   const trader = venue.trader
   const sizes = new Map(allTraders.map((row) => [row.address.toBase58(), Math.abs(row.baseLots)]))
   const largest = Math.max(1, ...sizes.values())
   const ask = market ? Math.floor(market.mark * (10_000 + market.halfSpreadBps) / 10_000) : null
   const bid = market ? Math.floor(market.mark * (10_000 - market.halfSpreadBps) / 10_000) : null
+  const quotes = [
+    { label: 'Bid', price: bid, colorClass: 'long' },
+    { label: 'Mark', price: market?.mark ?? null, colorClass: styles.mark },
+    { label: 'Ask', price: ask, colorClass: 'short' },
+  ]
 
-  return (
-    <section className={`stop-book${embedded ? ' embedded' : ''}`} aria-label="Stop book">
-      {!embedded && <div className="book-heading"><h2>Stop book</h2></div>}
-      <dl className="quotes">
-        <div><dt>Ask</dt><dd className="short">{ask === null ? '—' : usd(ask)}</dd></div>
-        <div className="mark-quote"><dt>Mark</dt><dd>{market ? usd(market.mark) : '—'}</dd></div>
-        <div><dt>Bid</dt><dd className="long">{bid === null ? '—' : usd(bid)}</dd></div>
-      </dl>
-      <StopRows label="Public stops" color="short" count={publicStops.length} scanned={scanned.natives} empty="Place a public stop from What watchers see to show its trigger here.">
+  const content = (
+    <Box className={embedded ? styles.embedded : undefined}>
+      <Stack component="dl" gap={0} className={styles.quotes}>
+        {quotes.map(({ label, price, colorClass }) => (
+          <Group key={label} justify="space-between" className={styles.quote}>
+            <Text component="dt" className={styles.quoteLabel}>{label}</Text>
+            <Text component="dd" className={colorClass}>{price === null ? '—' : usd(price)}</Text>
+          </Group>
+        ))}
+      </Stack>
+      <StopRows label="Public stops" side="public" count={publicStops.length} scanned={scanned.natives} empty="Place a public stop from What watchers see to show its trigger here.">
         {publicStops.map((stop) => {
           const size = sizes.get(stop.trader.toBase58())
+          const owner = stop.trader.equals(trader) ? 'Yours' : short(stop.trader)
+          const kind = stop.kind === 1 ? 'SL' : 'TP'
           return (
-            <TableRow key={stop.address.toBase58()} className="relative isolate hover:bg-accent">
-              <TableCell className="pl-3.5 align-top">
-                <span aria-hidden="true" className="pointer-events-none absolute inset-y-0 right-0 -z-10 bg-short/10" style={{ width: `${(size ?? 0) / largest * 100}%` }} />
-                <strong className="short">{usd(stop.trigger)}</strong>
-                <span className="mt-0.5 block text-[11.5px] text-muted-foreground">{stop.trader.equals(trader) ? 'Yours' : short(stop.trader)} · {stop.kind === 1 ? 'SL' : 'TP'}</span>
-              </TableCell>
-              <TableCell className="pr-3.5 text-right align-top short">{size === undefined ? '—' : sol(size)}</TableCell>
-            </TableRow>
+            <Table.Tr key={stop.address.toBase58()} className={styles.depth} style={depthStyle(size, largest)}>
+              <Table.Td className={styles.owner} title={`${owner} · ${kind}`}>{owner} <span>{kind}</span></Table.Td>
+              <Table.Td className="short">{usd(stop.trigger)}</Table.Td>
+              <Table.Td className="short">{size === undefined ? '—' : sol(size)}</Table.Td>
+            </Table.Tr>
           )
         })}
       </StopRows>
-      <StopRows label="Encrypted Ghost Stops" color="ghost" count={privateStops.length} scanned={scanned.ghosts} empty="Leave Ghost Stop on when opening a position to rest an encrypted stop here.">
+      <StopRows label="Private stops" side="private" count={privateStops.length} scanned={scanned.privateStops} empty="Open a position with a private stop to add an encrypted row.">
         {privateStops.map((stop) => {
+          const address = stop.address.toBase58()
           const mine = stop.trader.equals(trader)
-          const privatePrice = mine && !watcher ? receipt?.price : null
+          const privatePrice = mine && !watcher && receipt?.stop === address ? receipt.price : null
           const size = sizes.get(stop.trader.toBase58())
           return (
-            <TableRow key={stop.address.toBase58()} className="hover:bg-accent">
-              <TableCell className="pl-3.5 align-top">
-                {privatePrice ? (
-                  <strong className="ghost border-b border-dashed border-ghost/50">{usd(privatePrice)}</strong>
+            <Table.Tr key={address} className={styles.depth} style={depthStyle(size, largest)}>
+              <Table.Td className={styles.owner}>{mine ? 'Yours' : short(stop.trader)}</Table.Td>
+              <Table.Td className="private">
+                {privatePrice !== null ? (
+                  <Text component="span" inherit className={styles.revealed}>{usd(privatePrice)}</Text>
                 ) : (
-                  <span className="inline-block overflow-hidden border-y border-dashed border-ghost/25 bg-ghost/5 px-1 text-ghost">
-                    <span className="sr-only">Encrypted trigger</span>
-                    <code className="inline-block select-none blur-xs" aria-hidden="true">{hex(stop.ctPrice, 5)}</code>
-                  </span>
+                  <Box component="span" className={styles.redacted} role="img" aria-label="Encrypted trigger" />
                 )}
-                <span className="mt-0.5 block text-[11.5px] text-muted-foreground">{mine ? 'Yours' : short(stop.trader)}</span>
-              </TableCell>
-              <TableCell className="pr-3.5 text-right align-top">{size === undefined ? '—' : sol(size)}</TableCell>
-            </TableRow>
+              </Table.Td>
+              <Table.Td>{size === undefined ? '—' : sol(size)}</Table.Td>
+            </Table.Tr>
           )
         })}
       </StopRows>
-    </section>
+    </Box>
+  )
+
+  return (
+    <Stack component="section" gap={0} className={styles.root} aria-label="Stop book">
+      {embedded ? content : (
+        <>
+          <Group className={styles.heading}>
+            <Text component="h2" className={styles.title}>Stop book</Text>
+          </Group>
+          <ScrollArea className={styles.scrollArea} type="auto" scrollbarSize={5}>
+            {content}
+          </ScrollArea>
+        </>
+      )}
+    </Stack>
   )
 }

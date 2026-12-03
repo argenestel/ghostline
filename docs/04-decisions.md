@@ -10,11 +10,11 @@ Three specs were written independently: architecture (Codex `gpt-6.2-sol`), prod
 
 **Decision.** We state the contract in terms of what a watcher can *know*, and we show it live in the product.
 
-> For a long stop-loss, a watcher can know only that your stop sits somewhere between your public liquidation price and the lowest mark Ghostline has checked since you armed it. Nothing narrower, until it fires. (For a take-profit it is mirrored: above the highest mark checked.)
+> For a long stop-loss, a watcher can know only that your stop sits somewhere between your public liquidation price and the lowest mark Shroud has checked since you armed it. Nothing narrower, until it fires. (For a take-profit it is mirrored: above the highest mark checked.)
 
 Today, by contrast, a Phoenix native stop gives the watcher the exact price.
 
-**Why this is the honest product.** A hunter profits only if they know how far to push. A public stop tells them exactly. A Ghost Stop leaves them the whole band between liquidation and the lowest checked mark. When the band is wide, pushing is a gamble. When the market has already walked most of the way there, the band is narrow, but by then the market got there on its own. The entropy left in the band, not the change in it, is the protection. The UI shows this band in the **Spy view** as a shaded zone, so the user sees exactly what a watcher could infer.
+**Why this is the honest product.** A hunter profits only if they know how far to push. A public stop tells them exactly. A private stop leaves them the whole band between liquidation and the lowest checked mark. When the band is wide, pushing is a gamble. When the market has already walked most of the way there, the band is narrow, but by then the market got there on its own. The entropy left in the band, not the change in it, is the protection. The UI shows this band in the **Spy view** as a shaded zone, so the user sees exactly what a watcher could infer.
 
 **Consequences for v1:**
 - **Silent not-fire.** The callback writes queue entries only for set bits. There are no per-stop "checked" events and no published zero masks beyond what the Arcium callback payload itself contains. Silent and explicit zeros carry the same information because of the omission channel, but silence avoids handing out a ready-made dashboard.
@@ -32,22 +32,22 @@ Today, by contrast, a Phoenix native stop gives the watcher the exact price.
 
 **The conflict.** The product spec says never place a public backstop silently, so it's opt-in. The threat model says to make it the default, because "optional means the users who need it will turn it off."
 
-**Decision.** **On by default, never silent.** The composer pre-fills a public Phoenix-native stop a fixed distance beyond the Ghost Stop (default: halfway between the Ghost Stop and liquidation). It's drawn as its own solid line labelled public, and the review screen lists it as a separate Phoenix transaction the user signs. The user can remove it with one tap. Rationale: MPC latency and missed crossings are real (architecture §8), and a CEX-style "hidden stop plus exchange-side hard stop" is the safe norm.
+**Decision.** **On by default, never silent.** The composer pre-fills a public Phoenix-native stop a fixed distance beyond the private stop (default: halfway between the private stop and liquidation). It's drawn as its own solid line labelled public, and the review screen lists it as a separate Phoenix transaction the user signs. The user can remove it with one tap. Rationale: MPC latency and missed crossings are real (architecture §8), and a CEX-style "hidden stop plus exchange-side hard stop" is the safe norm.
 
 ## D4. Fee model
 
 **The conflict.** The product spec charges per confirmed exit and never on checks. The threat model says that earning on fires is a conflict of interest that will be called out.
 
-**Decision.** **No fee that depends on a stop firing.** Ghostline can't influence firing (it's a deterministic circuit over the user's own encrypted level and an on-chain mark), but perception matters for a privacy product, and the real cost driver is *checking*, not firing.
+**Decision.** **No fee that depends on a stop firing.** Shroud can't influence firing (it's a deterministic circuit over the user's own encrypted level and an on-chain mark), but perception matters for a privacy product, and the real cost driver is *checking*, not firing.
 - **Pilot:** free, with sponsored checks and visible sponsorship limits.
 - **Launch:** a flat price per armed stop-day (covers the MPC check budget), plus Phoenix Flight builder-code revenue share on ordinary volume. Executor tips stay an open race anyone can win.
 - We'll run the product spec's pricing cohorts against per-armed-day pricing and keep whichever gives sustainable cost per armed hour.
 
-## D5. Ghost Margin is research, not v1 or v2 scope
+## D5. Private margin is research, not v1 or v2 scope
 
 Both the architecture (§10) and the threat model (§7, §10.6) reject a pooled or custodial reserve. A private effective liquidation price would need Phoenix to recognise private collateral inside its own risk engine, and no such interface exists.
 
-**Decision.** Ghost Margin becomes **"private top-up policy"**: a per-user, capped native-SOL reserve with permissionless `SyncNative` (architecture §10), plus a user-signed USDC fallback. Research track only. We never claim a "fake" or "decoy" liquidation price; the public liquidation price is real under current collateral.
+**Decision.** Private margin becomes **"private top-up policy"**: a per-user, capped native-SOL reserve with permissionless `SyncNative` (architecture §10), plus a user-signed USDC fallback. Research track only. We never claim a "fake" or "decoy" liquidation price; the public liquidation price is real under current collateral.
 
 ## D6. Market scope for launch
 
@@ -57,7 +57,7 @@ The threat model (§3.2) shows that on thin Phoenix markets (pre-IPO, single-nam
 
 ## D7. Authority envelope
 
-The Phoenix `position_authority` is a full trading signer. Phoenix won't restrict it to reduce-only; Ghostline must (threat model §5).
+The Phoenix `position_authority` is a full trading signer. Phoenix won't restrict it to reduce-only; Shroud must (threat model §5).
 
 **Decision.** These are program invariants, enforced in `execute_fired` and covered by tests:
 1. It only ever issues `PlaceMarketOrder` with reduce-only, IOC and all-or-none at full live size, on the opposite side of the live position.

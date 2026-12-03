@@ -1,24 +1,29 @@
-import { useGhostline } from './hooks/useGhostline'
+import { useShroud } from './hooks/useShroud'
 import { Header, Notices } from './components/Header'
 import { ChartPane } from './components/ChartPane'
 import { StopBook } from './components/StopBook'
 import { Ticket } from './components/Ticket'
 import { BottomTabs } from './components/BottomTabs'
-import { Toaster } from '@/components/ui/sonner'
+import styles from './App.module.css'
 
 export default function App() {
-  const app = useGhostline()
-  return <div className="app">
-    <a className="skip-link" href="#main">Skip to trading</a>
-    <Header app={app} />
-    <Notices app={app} />
-    <main id="main" className="terminal">
-      <ChartPane app={app} />
-      <StopBook app={app} />
-      <Ticket app={app} />
-      <BottomTabs app={app} />
-    </main>
-    <footer className="terminal-footer"><span>Mock venue. Real devnet transactions.</span><span>{app.rpcErr ? 'Reconnecting to devnet' : app.slot ? `Solana devnet, slot ${app.slot.toLocaleString()}` : 'Connecting to Solana devnet'}</span></footer>
-    <Toaster theme="dark" position="bottom-right" richColors closeButton mobileOffset={{ bottom: 'calc(106px + env(safe-area-inset-bottom))' }} />
-  </div>
+  const app = useShroud()
+
+  return (
+    <div className={styles.app}>
+      <a className={styles.skipLink} href="#main">Skip to trading</a>
+      <Header app={app} />
+      <Notices app={app} />
+      <main id="main" className={styles.terminal}>
+        <div className={styles.chart}><ChartPane app={app} /></div>
+        <div className={styles.book}><StopBook app={app} /></div>
+        <div className={styles.ticket}><Ticket app={app} /></div>
+        <div className={styles.bottom}><BottomTabs app={app} /></div>
+      </main>
+      <footer className={styles.footer}>
+        <span>Mock venue · Solana devnet</span>
+        <span>{app.rpcErr ? 'Reconnecting' : app.slot ? `Slot ${app.slot.toLocaleString()}` : 'Connecting'}</span>
+      </footer>
+    </div>
+  )
 }

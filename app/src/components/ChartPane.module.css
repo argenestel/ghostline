@@ -1,0 +1,136 @@
+.root {
+  position: relative;
+  min-width: 0;
+  min-height: 0;
+  height: 100%;
+  background: var(--ground);
+}
+
+.toolbar {
+  min-height: 46px;
+  padding: 6px 12px;
+  flex-shrink: 0;
+  border-bottom: 1px solid var(--rule);
+  background: var(--panel);
+}
+
+.menuHint {
+  padding: 6px 8px;
+  color: var(--muted);
+  font-size: 11.5px;
+  line-height: 1.4;
+}
+
+.frame {
+  position: relative;
+  flex: 1;
+  min-height: 0;
+  overflow: hidden;
+}
+
+.canvas {
+  position: absolute;
+  inset: 0;
+}
+
+.band {
+  position: absolute;
+  display: none;
+  left: 0;
+  pointer-events: none;
+  z-index: 2;
+  align-items: center;
+  padding: 4px 12px;
+  background: color-mix(in srgb, var(--private) 9%, transparent);
+  border-block: 1px dashed color-mix(in srgb, var(--private) 50%, transparent);
+  color: var(--private);
+}
+
+.bandLabel {
+  padding: 3px 6px;
+  background: var(--ground);
+  font-size: 11.5px;
+}
+
+.empty {
+  position: absolute;
+  inset: 0 74px 24px 0;
+  padding: 12px;
+  text-align: center;
+  pointer-events: none;
+}
+
+.emptyTitle {
+  font-weight: 600;
+}
+
+.emptyCopy,
+.caption :where(.attribution, .watcherNote, .legend span) {
+  color: var(--muted);
+  font-size: 11.5px;
+}
+
+.caption {
+  min-height: 27px;
+  padding: 4px 12px;
+  flex-shrink: 0;
+  border-top: 1px solid var(--rule);
+  background: var(--panel);
+}
+
+.attribution {
+  margin-inline-start: auto;
+  white-space: nowrap;
+}
+
+.watcherNote {
+  flex-basis: 100%;
+}
+
+.legend span {
+  display: inline-flex;
+  gap: 5px;
+  align-items: center;
+  white-space: nowrap;
+}
+
+.legend span::before {
+  width: 13px;
+  border-top: 1px solid currentColor;
+  content: '';
+}
+
+.legend .markKey::before {
+  color: var(--text);
+}
+
+.legend .liquidationKey {
+  color: var(--liquidation);
+}
+
+.legend .liquidationKey::before {
+  border-top-style: dotted;
+}
+
+.legend .publicKey {
+  color: var(--short);
+}
+
+.legend .privateKey {
+  color: var(--private);
+}
+
+.legend .privateKey::before {
+  border-top-style: dashed;
+}
+
+@media (max-width: 819px) {
+  .root {
+    height: auto;
+  }
+
+  .frame {
+    flex: none;
+    height: 300px;
+  }
+}

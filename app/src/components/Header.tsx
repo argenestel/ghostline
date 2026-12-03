@@ -1,96 +1,95 @@
 import { useWalletModal } from '@solana/wallet-adapter-react-ui'
-import { ChevronDown } from 'lucide-react'
-import { Badge } from '@/components/ui/badge'
-import { Button } from '@/components/ui/button'
-import {
-  DropdownMenu,
-  DropdownMenuContent,
-  DropdownMenuItem,
-  DropdownMenuLabel,
-  DropdownMenuSeparator,
-  DropdownMenuTrigger,
-} from '@/components/ui/dropdown-menu'
+import { Alert, Anchor, Badge, Button, Group, Menu, Text } from '@mantine/core'
+import { ChevronDown, Copy, ExternalLink, Droplets, LogOut } from 'lucide-react'
 import { explorerAddr, MARKET_SYMBOL, sol, usd } from '../config'
 import { short } from '../format'
-import type { Ghostline } from '../hooks/useGhostline'
+import type { Shroud } from '../hooks/useShroud'
+import styles from './Header.module.css'
 
-export function Header({ app }: { app: Ghostline }) {
+function Stat({ label, value, tone }: { label: string; value: string | number; tone?: 'private' | 'short' }) {
+  return (
+    <div className={styles.stat}>
+      <dt>{label}</dt>
+      <dd data-tone={tone}>{value}</dd>
+    </div>
+  )
+}
+
+export function Header({ app }: { app: Shroud }) {
   const { setVisible } = useWalletModal()
   const first = app.history[0]?.price
   const change = first && app.mark ? (app.mark / first - 1) * 100 : null
 
   return (
-    <header className="market-header">
-      <a className="wordmark hover:text-ghost" href="#main" aria-label="Ghostline trading terminal">Ghostline</a>
-      <div className="market-identity">
-        <h1 className="market-symbol">{MARKET_SYMBOL}</h1>
-        <div className="market-price">
-          <strong>{app.mark ? usd(app.mark) : '—'}</strong>
-          {change !== null && (
-            <span className={change > 0 ? 'long' : change < 0 ? 'short' : 'sub'} title="Change since the first mark in history">
-              {change < 0 ? '−' : '+'}{Math.abs(change).toFixed(2)}%
-            </span>
-          )}
-        </div>
-      </div>
-      <dl className="market-stats">
-        <div><dt>Spread</dt><dd>{app.market ? `${(app.market.halfSpreadBps * 2 / 100).toFixed(2)}%` : '—'}</dd></div>
-        <div><dt>Open interest</dt><dd>{app.scanned.traders ? `${sol(app.oi)} SOL` : '—'}</dd></div>
-        <div><dt>Max leverage</dt><dd>10x</dd></div>
-        <div><dt>Ghost Stops live</dt><dd className={app.liveGhosts ? 'ghost' : ''}>{app.scanned.ghosts ? app.liveGhosts : '—'}</dd></div>
-        <div><dt>Public stops</dt><dd className={app.liveNatives ? 'short' : ''}>{app.scanned.natives ? app.liveNatives : '—'}</dd></div>
-      </dl>
-      <div className="header-actions">
-        <Badge variant="outline" className="text-muted-foreground">Devnet</Badge>
-        {app.mode === 'wallet' ? (
-          <DropdownMenu>
-            <DropdownMenuTrigger asChild>
-              <Button variant="outline" size="sm" aria-label="Wallet actions">
-                {app.wallet?.adapter.icon && <img className="size-4 rounded-xs" src={app.wallet.adapter.icon} alt="" />}
-                {short(app.owner)}
-                {app.balance !== null && <span className="hidden text-muted-foreground min-[1200px]:inline">{app.balance.toFixed(3)} SOL</span>}
-                <ChevronDown aria-hidden="true" />
-              </Button>
-            </DropdownMenuTrigger>
-            <DropdownMenuContent align="end" className="w-64">
-              <DropdownMenuLabel className="wrap-anywhere text-xs text-muted-foreground">{app.owner.toBase58()}</DropdownMenuLabel>
-              <DropdownMenuSeparator />
-              <DropdownMenuItem onSelect={() => void app.copyAddress()}>Copy address</DropdownMenuItem>
-              <DropdownMenuItem asChild>
-                <a href={explorerAddr(app.owner.toBase58())} target="_blank" rel="noreferrer">View on Explorer</a>
-              </DropdownMenuItem>
-              <DropdownMenuItem disabled={!!app.busy} onSelect={() => void app.airdropOwner()}>Get 1 devnet SOL</DropdownMenuItem>
-              <DropdownMenuItem onSelect={() => void app.disconnect().catch(() => {})}>Disconnect</DropdownMenuItem>
-            </DropdownMenuContent>
-          </DropdownMenu>
-        ) : (
-          <Button variant="outline" size="sm" onClick={() => setVisible(true)} disabled={app.connecting}>
-            {app.connecting ? 'Connecting…' : 'Connect wallet'}
-          </Button>
+    <header className={styles.header}>
+      <a className={styles.wordmark} href="#main" aria-label="Shroud trading terminal">Shroud</a>
+      <div className={styles.market}>
+        <h1 className={styles.symbol}>{MARKET_SYMBOL}</h1>
+        <span className={styles.price}>{app.mark ? usd(app.mark) : '—'}</span>
+        {change !== null && (
+          <span className={styles.change} data-dir={change > 0 ? 'up' : change < 0 ? 'down' : 'flat'} title="Change since the first mark in history">
+            {change < 0 ? '−' : '+'}{Math.abs(change).toFixed(2)}%
+          </span>
         )}
       </div>
+      <dl className={styles.stats}>
+        <Stat label="Spread" value={app.market ? `${(app.market.halfSpreadBps * 2 / 100).toFixed(2)}%` : '—'} />
+        <Stat label="Open interest" value={app.scanned.traders ? `${sol(app.oi)} SOL` : '—'} />
+        <Stat label="Max leverage" value="10x" />
+        <Stat label="Private stops live" value={app.scanned.privateStops ? app.livePrivateStops : '—'} tone={app.livePrivateStops ? 'private' : undefined} />
+        <Stat label="Public stops" value={app.scanned.natives ? app.liveNatives : '—'} tone={app.liveNatives ? 'short' : undefined} />
+      </dl>
+      <Group gap="sm" wrap="nowrap" className={styles.actions}>
+        <Badge variant="outline" color="gray">Devnet</Badge>
+        {app.mode === 'wallet' ? (
+          <Menu position="bottom-end" width={260}>
+            <Menu.Target>
+              <Button
+                aria-label="Wallet actions"
+                leftSection={app.wallet?.adapter.icon ? <img className={styles.walletIcon} src={app.wallet.adapter.icon} alt="" /> : undefined}
+                rightSection={<ChevronDown size={14} strokeWidth={1.5} aria-hidden="true" />}
+              >
+                {short(app.owner)}
+                {app.balance !== null && <Text span c="dimmed" fz="xs" ml={8} visibleFrom="lg">{app.balance.toFixed(3)} SOL</Text>}
+              </Button>
+            </Menu.Target>
+            <Menu.Dropdown>
+              <Menu.Label className={styles.address}>{app.owner.toBase58()}</Menu.Label>
+              <Menu.Divider />
+              <Menu.Item leftSection={<Copy size={14} strokeWidth={1.5} />} onClick={() => void app.copyAddress()}>Copy address</Menu.Item>
+              <Menu.Item leftSection={<ExternalLink size={14} strokeWidth={1.5} />} component="a" href={explorerAddr(app.owner.toBase58())} target="_blank" rel="noreferrer">View on Explorer</Menu.Item>
+              <Menu.Item leftSection={<Droplets size={14} strokeWidth={1.5} />} disabled={!!app.busy} onClick={() => void app.airdropOwner()}>Get 1 devnet SOL</Menu.Item>
+              <Menu.Item leftSection={<LogOut size={14} strokeWidth={1.5} />} onClick={() => void app.disconnect().catch(() => {})}>Disconnect</Menu.Item>
+            </Menu.Dropdown>
+          </Menu>
+        ) : (
+          <Button variant="filled" className={styles.connect} onClick={() => setVisible(true)} loading={app.connecting}>
+            Connect wallet
+          </Button>
+        )}
+      </Group>
     </header>
   )
 }
 
-export function Notices({ app }: { app: Ghostline }) {
+export function Notices({ app }: { app: Shroud }) {
   const lowBalance = app.balance !== null && app.balance < 0.02 ? app.balance : null
   if (!app.rpcErr && app.market !== null && app.configured !== false && lowBalance === null) return null
 
   return (
-    <div className="notices" aria-live="polite">
-      {app.rpcErr && <p>Devnet connection is slow. {app.rpcErr} We’ll keep retrying.</p>}
-      {app.market === null && <p>The SOL-PERP market is unavailable on this devnet cluster.</p>}
-      {app.configured === false && <p>Ghostline is unavailable on this cluster. Turn Ghost Stop off to place a market order.</p>}
+    <div className={styles.notices} aria-live="polite">
+      {app.rpcErr && <Alert variant="light" color="liquidation" p="xs" radius={0}>Devnet connection is slow. {app.rpcErr} Retrying automatically.</Alert>}
+      {app.market === null && <Alert variant="light" color="short" p="xs" radius={0}>The SOL-PERP market is unavailable on this devnet cluster.</Alert>}
+      {app.configured === false && <Alert variant="light" color="short" p="xs" radius={0}>Private stops are unavailable on this cluster. Turn the private stop off to place a market order.</Alert>}
       {lowBalance !== null && (
-        <div className="funding-notice">
-          <p>{app.mode === 'wallet' ? 'Your wallet' : 'Your browser wallet'} needs devnet SOL for fees. <span className="sub">Balance {lowBalance.toFixed(4)} SOL.</span></p>
-          <div>
-            <Button variant="link" size="sm" className="px-0" disabled={!!app.busy} onClick={() => void app.airdropOwner()}>Get 1 devnet SOL</Button>
-            <Button variant="link" size="sm" className="px-0" asChild><a href="https://faucet.solana.com" target="_blank" rel="noreferrer">Open faucet</a></Button>
-            <Button variant="link" size="sm" className="px-0" onClick={() => void app.copyAddress()}>Copy address</Button>
-          </div>
-        </div>
+        <Alert variant="light" color="liquidation" p="xs" radius={0}>
+          <Group gap="md" wrap="wrap">
+            <span>{app.mode === 'wallet' ? 'Your wallet' : 'Your browser wallet'} needs devnet SOL for fees. Balance {lowBalance.toFixed(4)} SOL.</span>
+            <Anchor component="button" fz="sm" disabled={!!app.busy} onClick={() => void app.airdropOwner()}>Get 1 devnet SOL</Anchor>
+            <Anchor fz="sm" href="https://faucet.solana.com" target="_blank" rel="noreferrer">Open faucet</Anchor>
+            <Anchor component="button" fz="sm" onClick={() => void app.copyAddress()}>Copy address</Anchor>
+          </Group>
+        </Alert>
       )}
     </div>
   )

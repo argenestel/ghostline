@@ -1,10 +1,10 @@
-# Ghostline MXE
+# Shroud MXE
 
-Ghostline provides encrypted stop-loss and take-profit orders for the `paper_perps` mock SOL perpetual market. Price values use micro-USD per SOL and each venue lot represents 0.001 SOL.
+Shroud provides encrypted stop-loss and take-profit orders for the `paper_perps` mock SOL perpetual market. Price values use micro-USD per SOL and each venue lot represents 0.001 SOL.
 
-The owner uses the MXE's X25519 public key and Rescue encryption to encrypt the trigger price and take-profit flag with a fresh nonce. In one transaction, the owner delegates the trader's position authority to Ghostline and creates the stop. Any payer can then queue a check. Ghostline reads the mark and position side directly from the venue. The Arcis circuit reveals one boolean and fires at equality as well as beyond the trigger in the applicable direction. A zero trigger price always evaluates to false.
+The owner uses the MXE's X25519 public key and Rescue encryption to encrypt the trigger price and take-profit flag with a fresh nonce. In one transaction, the owner delegates the trader's position authority to Shroud and creates the stop. Any payer can then queue a check. Shroud reads the mark and position side directly from the venue. The Arcis circuit reveals one boolean and fires at equality as well as beyond the trigger in the applicable direction. A zero trigger price always evaluates to false.
 
-A false result returns the stop to Armed, updates the public min/max band of marks that did not fire, and emits no Ghostline event. A true result emits `StopFired` and records the sampled mark and side. Any caller can then execute a reduce-only market order against the full live position, bounded by the slippage allowance from the fired mark. The transaction emits `StopExecuted` only after the venue reports a flat position. The public mark samples and result history can narrow the range of possible trigger prices.
+A false result returns the stop to Armed, updates the public min/max band of marks that did not fire, and emits no Shroud event. A true result emits `StopFired` and records the sampled mark and side. Any caller can then execute a reduce-only market order against the full live position, bounded by the slippage allowance from the fired mark. The transaction emits `StopExecuted` only after the venue reports a flat position. The public mark samples and result history can narrow the range of possible trigger prices.
 
 ## Accounts
 
@@ -53,7 +53,7 @@ After building both programs and installing the JavaScript dependencies, start t
 arcium localnet --skip-build --skip-local-circuit
 ```
 
-In a second terminal, initialize the `SOL-PERP` market, Ghostline config, and check computation definition. The mark argument is in micro-USD. Setup can be rerun on the same validator. The signer needs SOL for transactions and account rent. If the market already exists and the Ghostline config is missing, run setup with the market admin keypair.
+In a second terminal, initialize the `SOL-PERP` market, Shroud config, and check computation definition. The mark argument is in micro-USD. Setup can be rerun on the same validator. The signer needs SOL for transactions and account rent. If the market already exists and the Shroud config is missing, run setup with the market admin keypair.
 
 A new demo market uses a 25 bps half-spread, a 200 bps per-call mark movement limit, and a 500 bps maintenance margin.
 
@@ -73,4 +73,4 @@ The keeper checks Armed stops for the configured market when they have no comple
 
 ## MVP scope
 
-The MVP uses one stop PDA per trader and one stop per MPC computation. `paper_perps` provides a single mock venue market and deterministic spread-based fills. K-batching and salted commitment binding from the full architecture are omitted. [Ghostline architecture](../../docs/03-architecture.md)
+The MVP uses one stop PDA per trader and one stop per MPC computation. `paper_perps` provides a single mock venue market and deterministic spread-based fills. K-batching and salted commitment binding from the full architecture are omitted. [Shroud architecture](../../docs/03-architecture.md)

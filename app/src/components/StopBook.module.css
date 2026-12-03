@@ -1,0 +1,142 @@
+.root {
+  min-width: 0;
+  min-height: 0;
+  height: 100%;
+  background: var(--panel);
+  font-variant-numeric: tabular-nums;
+}
+
+.heading {
+  min-height: 46px;
+  padding: 6px 12px;
+  flex-shrink: 0;
+  border-bottom: 1px solid var(--rule);
+}
+
+.title,
+.groupTitle {
+  font-weight: 600;
+}
+
+.scrollArea {
+  flex: 1;
+  min-height: 0;
+}
+
+.quotes {
+  margin: 0;
+}
+
+.quote,
+.groupHeading {
+  min-height: 28px;
+  padding-inline: 12px;
+}
+
+.quoteLabel,
+.count,
+.owner,
+.empty {
+  color: var(--muted);
+  font-size: 11.5px;
+}
+
+.quote dd {
+  margin: 0;
+}
+
+.mark {
+  font-weight: 600;
+}
+
+.stopGroup {
+  border-top: 1px solid var(--rule);
+}
+
+.stopGroup[data-side='public'] {
+  --depth-color: var(--short);
+}
+
+.stopGroup[data-side='private'] {
+  --depth-color: var(--private);
+}
+
+.groupTitle {
+  color: var(--depth-color);
+}
+
+.table {
+  table-layout: fixed;
+}
+
+.table :is(th, td) {
+  height: 28px;
+  padding: 0 8px;
+  text-align: right;
+  white-space: nowrap;
+}
+
+.table :is(th, td):first-child {
+  width: 40%;
+  padding-left: 12px;
+  text-align: left;
+}
+
+.table :is(th, td):last-child {
+  width: 28%;
+  padding-right: 12px;
+}
+
+.table th {
+  color: var(--muted);
+  font-size: 11.5px;
+  font-weight: 400;
+}
+
+.owner {
+  overflow: hidden;
+  text-overflow: ellipsis;
+}
+
+.depth {
+  /* Depth bar as a row background: a ::before on <tr> would become an extra table cell. */
+  background: linear-gradient(to left, color-mix(in srgb, var(--depth-color) 9%, transparent) var(--depth-width), transparent var(--depth-width));
+}
+
+.redacted {
+  display: inline-block;
+  width: 40px;
+  height: 6px;
+  border-radius: 2px;
+  background: color-mix(in srgb, var(--private) 55%, transparent);
+  filter: blur(1px);
+  vertical-align: 1px;
+}
+
+.revealed {
+  border-bottom: 1px dashed color-mix(in srgb, var(--private) 55%, transparent);
+}
+
+.empty,
+.scanning {
+  padding: 5px 12px 10px;
+}
+
+@media (min-width: 560px) {
+  .embedded {
+    display: grid;
+    grid-template-columns: repeat(2, minmax(0, 1fr));
+    align-items: start;
+  }
+
+  .embedded .quotes {
+    display: grid;
+    grid-column: 1 / -1;
+    grid-template-columns: repeat(3, minmax(0, 1fr));
+  }
+
+  .embedded .quote + .quote,
+  .embedded .stopGroup + .stopGroup {
+    border-left: 1px solid var(--rule);
+  }
+}

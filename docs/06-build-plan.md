@@ -8,7 +8,7 @@ Each test has a pass condition and a fallback. If a test fails and its fallback 
 
 | # | Test | Pass condition | Fallback if it fails |
 |---|---|---|---|
-| K1 | **The PDA signs a Phoenix close.** In LiteSVM with `phoenix-rise-litesvm-test`, the authority calls `DelegateTrader` to a Ghostline PDA. The program then `invoke_signed`s a reduce-only IOC `PlaceMarketOrder`. | The position goes flat. The same PDA can't call `WithdrawFunds`. | Use `PlaceMarketOrderDelegated` with a keeper-held delegate key whose authority is enforced by our program's pre-check. This is weaker; record it in the threat model. |
+| K1 | **The PDA signs a Phoenix close.** In LiteSVM with `phoenix-rise-litesvm-test`, the authority calls `DelegateTrader` to a Shroud PDA. The program then `invoke_signed`s a reduce-only IOC `PlaceMarketOrder`. | The position goes flat. The same PDA can't call `WithdrawFunds`. | Use `PlaceMarketOrderDelegated` with a keeper-held delegate key whose authority is enforced by our program's pre-check. This is weaker; record it in the threat model. |
 | K2 | **Arcium round trip on devnet.** Deploy a minimal `check_triggers` circuit (K=1, no commitment check) and run 30 jobs. | Callback accepted. We record p50/p95 from queue to callback and the fee per job. | If p50 > 20 s, change the pitch to "overnight/away stops" and set the demo market to SOL only. |
 | K3 | **Hawkeye mark read.** `ViewBbo` from our program returns `mark_price_ticks` and its update slot inside a CPI. | It matches the API mark within one tick in a fixture. | Read the mark from the orderbook account through the Rise decoder. |
 | K4 | **Transaction fits.** Serialize `execute_fired` with every Phoenix account through a v0 ALT. | Under 1,232 bytes with headroom. | Split the Hawkeye read and the order into two instructions behind a short-lived latch. |
@@ -52,7 +52,7 @@ Each test has a pass condition and a fallback. If a test fails and its fallback 
 | Time | Beat | On screen |
 |---|---|---|
 | 0:00 | "This is Mara's next sale, before she makes it." | Decode a real Phoenix stop-loss account and highlight the price. |
-| 0:20 | "Here's the same stop on Ghostline." | The Spy view shows ciphertext, plus the band a watcher can infer. |
+| 0:20 | "Here's the same stop on Shroud." | The Spy view shows ciphertext, plus the band a watcher can infer. |
 | 0:40 | Permission | Run `DelegateTrader` in Solflare and read back the signer: it can close, it can never withdraw. |
 | 1:00 | Arm | Drag the stop to $148, see the public catastrophe line at $140, sign. |
 | 1:30 | Check | "Checked 3 s ago at $150.10 · not fired." Open the check and callback transactions. |

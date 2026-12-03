@@ -1,20 +1,21 @@
-import { useEffect, useRef, useState } from 'react'
+import { useState } from 'react'
 import type { TransactionInstruction } from '@solana/web3.js'
 import { LOTS_PER_SOL, MICRO, sol, usd } from '../config'
 import { liqPrice } from '../venue'
-import { KEEPER_MIN, KEEPER_TOPUP, type GhostlineEngine } from './useGhostlineEngine'
+import { KEEPER_MIN, KEEPER_TOPUP, type ShroudEngine } from './useShroudEngine'
 
 const decimal = (value: string) => value.replace(/[^0-9.]/g, '').replace(/(\..*)\./g, '$1')
 
-export function useOrderTicket(engine: GhostlineEngine) {
+export function useOrderTicket(engine: ShroudEngine) {
   const { me, market, mark, pos, upnl, live, configured, balance, busy, mode, keeperBal, venue, ghost, run, send, keeperTopUp } = engine
   const [side, setSide] = useState<0 | 1>(0)
   const [size, updateSize] = useState('10')
   const [attach, setAttach] = useState(true)
   const [kind, setKind] = useState<'sl' | 'tp'>('sl')
-  const [trigger, updateTrigger] = useState('')
+  const [manualTrigger, updateTrigger] = useState('')
+  // While a preset distance is selected, the trigger follows the estimated entry; typing a price detaches it.
+  const [presetPct, setPresetPct] = useState<number | null>(3)
   const [slip, setSlip] = useState(100)
-  const lastDirection = useRef('')
 
   const lots = Math.round(Number(size) * LOTS_PER_SOL) || 0
   const collateral = me?.collateral ?? 10_000 * MICRO
@@ -38,22 +39,27 @@ export function useOrderTicket(engine: GhostlineEngine) {
     : market && afterLots ? liqPrice({ collateral: afterCollateral, baseLots: afterLots, entry: afterEntry } as Parameters<typeof liqPrice>[0], market.maintenanceBps) : null
   const stopLong = afterLots ? afterLots > 0 : side === 0
   const referencePrice = fill || mark
-  const trig = Math.round(Number(trigger) * MICRO) || 0
   const below = kind === 'sl' ? stopLong : !stopLong
+  // A new side or stop type starts again from the default preset distance (state adjusted during render).
+  const direction = `${kind}-${stopLong}`
+  const [lastDirection, setLastDirection] = useState(direction)
+  if (lastDirection !== direction) {
+    setLastDirection(direction)
+    if (presetPct === null) setPresetPct(3)
+  }
+  const trigger = presetPct !== null && referencePrice
+    ? (referencePrice * (1 + (below ? -1 : 1) * presetPct / 100) / MICRO).toFixed(2)
+    : manualTrigger
+  const trig = Math.round(Number(trigger) * MICRO) || 0
   const trigOk = Number.isSafeInteger(trig) && trig > 0 && (below ? trig < referencePrice : trig > referencePrice)
   const stopImpact = Math.abs(afterLots) / LOTS_PER_SOL * (trig - afterEntry) / MICRO * (stopLong ? 1 : -1)
 
   const setSize = (value: string) => updateSize(decimal(value))
-  const setTrigger = (value: string) => updateTrigger(decimal(value))
   const setLeverage = (value: number) => {
-    if (mark && equity > 0) updateSize(String(Math.floor(equity * Math.min(10, Math.max(1, value)) / (mark / MICRO) * LOTS_PER_SOL) / LOTS_PER_SOL))
+    if (mark && equity > 0) updateSize(String(Math.floor(equity * Math.min(10, Math.max(0.1, value)) / (mark / MICRO) * LOTS_PER_SOL) / LOTS_PER_SOL))
   }
-  const direction = `${kind}-${stopLong}`
-  useEffect(() => {
-    if (!market || lastDirection.current === direction) return
-    lastDirection.current = direction
-    updateTrigger((referencePrice * (below ? 0.97 : 1.03) / MICRO).toFixed(2))
-  }, [direction, market, referencePrice, below])
+  const setTrigger = (value: string) => { setPresetPct(null); updateTrigger(decimal(value)) }
+  const applyPreset = (percent: number) => setPresetPct(percent)
 
   const attachStop = attach && !live
   const needsKeeperFunding = mode === 'wallet' && keeperBal < KEEPER_MIN
@@ -67,18 +73,18 @@ export function useOrderTicket(engine: GhostlineEngine) {
     : !Number.isFinite(Number(size)) || lots <= 0 || !Number.isSafeInteger(lots) ? 'Enter a size of at least 0.001 SOL.'
     : Math.abs(Number(size) * LOTS_PER_SOL - lots) > 0.000001 ? 'Use size increments of 0.001 SOL.'
     : afterCollateral < 0 || (marginUsed > projectedEquity && (sameSide || lots > Math.abs(pos))) ? 'Estimated fill uses more than your available margin. Lower the size.'
-    : attachStop && configured !== true ? 'Waiting for Ghostline on this devnet cluster.'
-    : attachStop && !afterLots ? 'A Ghost Stop needs an open position.'
+    : attachStop && configured !== true ? 'Waiting for Shroud on this devnet cluster.'
+    : attachStop && !afterLots ? 'A private stop needs an open position.'
     : attachStop && !trigOk ? triggerReason
     : attachStop ? keeperFundingReason : ''
   const protectBelow = kind === 'sl' ? pos > 0 : pos < 0
   const protectReason = busy ? 'Your transaction is pending.' : !pos ? 'Open a position first.'
-    : configured !== true ? 'Waiting for Ghostline on this devnet cluster.'
+    : configured !== true ? 'Waiting for Shroud on this devnet cluster.'
     : balance === null || balance < 0.002 ? 'Get devnet SOL to cover transaction fees.'
-    : live ? 'Your position already has a live Ghost Stop.'
+    : live ? 'Your position already has a live private stop.'
     : !Number.isSafeInteger(trig) || trig <= 0 || !(protectBelow ? trig < mark : trig > mark) ? `Trigger must be ${protectBelow ? 'below' : 'above'} ${usd(mark)} for your open position.`
     : keeperFundingReason
-  const submitLabel = `${side === 0 ? 'Long' : 'Short'} ${sol(lots)} SOL${attachStop ? ` with Ghost ${kind === 'sl' ? 'SL' : 'TP'}` : ''}`
+  const submitLabel = `${side === 0 ? 'Long' : 'Short'} ${sol(lots)} SOL${attachStop ? ` with private ${kind === 'sl' ? 'SL' : 'TP'}` : ''}`
 
   const submitOrder = () => {
     if (submitReason) return
@@ -99,7 +105,7 @@ export function useOrderTicket(engine: GhostlineEngine) {
   }
   const protectOnly = () => {
     if (protectReason) return
-    return run(`Added Ghost ${kind === 'sl' ? 'SL' : 'TP'} to your open position`, async () => {
+    return run(`Added private ${kind === 'sl' ? 'SL' : 'TP'} to your open position`, async () => {
       const armed = await ghost.armIxs(trig, kind === 'tp', slip)
       const signature = await send([...armed.ixs, ...keeperTopUp()])
       armed.save()
@@ -109,7 +115,7 @@ export function useOrderTicket(engine: GhostlineEngine) {
   const placePublicStop = (price = trig, publicKind: 'sl' | 'tp' = kind, slippage = slip) => run(`Placed a public stop at ${usd(price)}`, () => venue.placeNativeStop(price, publicKind === 'tp' ? 2 : 1, slippage))
 
   return {
-    side, setSide, size, setSize, attach, setAttach, kind, setKind, trigger, setTrigger, slip, setSlip,
+    side, setSide, size, setSize, attach, setAttach, kind, setKind, trigger, setTrigger, presetPct, applyPreset, slip, setSlip,
     lots, collateral, equity, fill, notional, leverage, setLeverage, afterLots, marginUsed, liqAfter,
     stopLong, referencePrice, trig, below, trigOk, stopImpact, submitReason, protectReason, submitLabel,
     submitOrder, protectOnly, placePublicStop,
