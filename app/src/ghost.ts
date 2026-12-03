@@ -1,5 +1,5 @@
 import { BN, Program, type AnchorProvider } from '@anchor-lang/core'
-import { PublicKey } from '@solana/web3.js'
+import { PublicKey, type TransactionInstruction } from '@solana/web3.js'
 import {
   RescueCipher, x25519, deserializeLE, getMXEPublicKey,
   getMXEAccAddress, getMempoolAccAddress, getExecutingPoolAccAddress, getComputationAccAddress,
@@ -41,12 +41,15 @@ function saveReceipt(r: Receipt) { try { localStorage.setItem(`ghostline.receipt
 
 export class Ghost {
   program: Program<GhostlineMxe>
+  /** Checks and executions are permissionless: a separate in-browser keeper key pays for them, so a real wallet is never prompted. */
+  keeper: Program<GhostlineMxe>
   provider: AnchorProvider
   venue: Venue
-  constructor(provider: AnchorProvider, venue: Venue) {
+  constructor(provider: AnchorProvider, venue: Venue, keeperProvider: AnchorProvider = provider) {
     this.provider = provider
     this.venue = venue
     this.program = new Program<GhostlineMxe>(idl as GhostlineMxe, provider)
+    this.keeper = new Program<GhostlineMxe>(idl as GhostlineMxe, keeperProvider)
   }
   get trader() { return this.venue.trader }
   get stop() { return stopPda(this.trader) }
@@ -66,31 +69,37 @@ export class Ghost {
     return all.map(({ publicKey, account }) => toState(publicKey, account))
   }
 
-  /** Encrypt the level in this browser for the Arcium MXE, then delegate + create in one transaction. */
-  async arm(priceMicro: number, isTp: boolean, slippageBps: number) {
+  /**
+   * Encrypt the level in this browser for the Arcium MXE and return the instructions that
+   * make Ghostline the close-only signer and store the ciphertext. `save` keeps the private
+   * receipt; call it once the transaction lands.
+   */
+  async armIxs(priceMicro: number, isTp: boolean, slippageBps: number): Promise<{ ixs: TransactionInstruction[]; save: () => void }> {
     const mxePub = await getMXEPublicKey(this.provider, GHOSTLINE_ID)
-    if (!mxePub) throw new Error('The Arcium MXE key is not available yet on devnet. Try again in a minute.')
+    if (!mxePub) throw new Error('The Arcium MXE key is not available on devnet right now. Try again in a minute.')
     const secret = x25519.utils.randomSecretKey()
     const pub = x25519.getPublicKey(secret)
     const cipher = new RescueCipher(x25519.getSharedSecret(secret, mxePub))
     const nonce = crypto.getRandomValues(new Uint8Array(16))
     const [ctPrice, ctIsTp] = cipher.encrypt([BigInt(Math.round(priceMicro)), isTp ? 1n : 0n], nonce)
-    const delegateIx = await this.venue.delegateIx(this.delegate)
-    const sig = await this.program.methods
+    const create = await this.program.methods
       .createStop(Array.from(ctPrice), Array.from(ctIsTp), Array.from(pub), new BN(deserializeLE(nonce).toString()), slippageBps)
       .accountsPartial({ owner: this.provider.wallet.publicKey, config: configPda(), trader: this.trader, delegate: this.delegate, stop: this.stop })
-      .preInstructions([delegateIx])
-      .rpc()
-    saveReceipt({ stop: this.stop.toBase58(), price: priceMicro, isTp, secret: Array.from(secret), createdAt: Date.now() })
-    return sig
+      .instruction()
+    const stop = this.stop.toBase58()
+    return {
+      ixs: [await this.venue.delegateIx(this.delegate), create],
+      save: () => saveReceipt({ stop, price: priceMicro, isTp, secret: Array.from(secret), createdAt: Date.now() }),
+    }
   }
+  async cancelIx() { return this.program.methods.cancelStop().accountsPartial({ owner: this.provider.wallet.publicKey, stop: this.stop }).instruction() }
 
   /** Anyone may call this. The program reads the mark itself; the caller supplies no price. */
   async check(trader = this.trader) {
     const offset = randomOffset()
     const c = ARCIUM_CLUSTER_OFFSET
-    return this.program.methods.checkStop(offset).accountsPartial({
-      payer: this.provider.wallet.publicKey,
+    return this.keeper.methods.checkStop(offset).accountsPartial({
+      payer: this.keeper.provider.publicKey!,
       config: configPda(), market: this.venue.market, trader, stop: stopPda(trader),
       mxeAccount: getMXEAccAddress(GHOSTLINE_ID), mempoolAccount: getMempoolAccAddress(c), executingPool: getExecutingPoolAccAddress(c),
       computationAccount: getComputationAccAddress(c, offset), compDefAccount: getCompDefAccAddress(GHOSTLINE_ID, compDefOffset()),
@@ -100,7 +109,7 @@ export class Ghost {
 
   /** Anyone may call this once the stop has fired. Reduce-only, bounded, must leave the position flat. */
   async execute(trader = this.trader) {
-    return this.program.methods.executeFired().accountsPartial({
+    return this.keeper.methods.executeFired().accountsPartial({
       config: configPda(), market: this.venue.market, trader, delegate: delegatePda(trader), stop: stopPda(trader), venueProgram: PAPER_PERPS_ID,
     }).rpc()
   }

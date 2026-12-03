@@ -1,5 +1,6 @@
-import { Connection, Keypair, LAMPORTS_PER_SOL, Transaction, VersionedTransaction } from '@solana/web3.js'
+import { Connection, Keypair, Transaction, VersionedTransaction } from '@solana/web3.js'
 import { AnchorProvider } from '@anchor-lang/core'
+import type { AnchorWallet } from '@solana/wallet-adapter-react'
 import { RPC_URL } from './config'
 
 /**
@@ -18,10 +19,6 @@ export function loadBurner(): Keypair {
   return kp
 }
 
-export function resetBurner() {
-  try { localStorage.removeItem(KEY) } catch { /* ignore */ }
-}
-
 export function burnerWallet(kp: Keypair) {
   const sign = <T extends Transaction | VersionedTransaction>(tx: T): T => {
     if (tx instanceof VersionedTransaction) tx.sign([kp])
@@ -36,18 +33,13 @@ export function burnerWallet(kp: Keypair) {
   }
 }
 
-export const connection = new Connection(RPC_URL, 'confirmed')
+export const connection = new Connection(RPC_URL, { commitment: 'confirmed', disableRetryOnRateLimit: true })
 
+const OPTS = { commitment: 'confirmed', preflightCommitment: 'confirmed', skipPreflight: false } as const
 export function makeProvider(kp: Keypair) {
-  return new AnchorProvider(connection, burnerWallet(kp), { commitment: 'confirmed', skipPreflight: false })
+  return new AnchorProvider(connection, burnerWallet(kp), OPTS)
 }
-
-/** The whole demo costs well under this: two small accounts plus ~20k lamports per MPC check. */
-export const MIN_SOL = 0.05
-
-/** Ask the devnet faucet for 1 SOL. It is often rate-limited; the UI then asks for a manual transfer. */
-export async function requestDevnetSol(kp: Keypair) {
-  const sig = await connection.requestAirdrop(kp.publicKey, LAMPORTS_PER_SOL)
-  await connection.confirmTransaction(sig, 'confirmed')
-  return connection.getBalance(kp.publicKey)
+/** Provider for a connected browser wallet (Phantom, Solflare, Backpack, Jupiter…). */
+export function makeWalletProvider(w: AnchorWallet) {
+  return new AnchorProvider(connection, w, OPTS)
 }

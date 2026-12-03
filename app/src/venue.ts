@@ -54,6 +54,19 @@ export class Venue {
     return all.map(({ publicKey, account }) => toTrader(publicKey, account))
   }
 
+  async registerIxs(usdc: number) {
+    return [
+      await this.program.methods.registerTrader(0).accountsPartial({ market: this.market, trader: this.trader, authority: this.me, systemProgram: SystemProgram.programId }).instruction(),
+      await this.program.methods.demoDeposit(new BN(usdc * 1_000_000)).accountsPartial({ trader: this.trader, authority: this.me }).instruction(),
+    ]
+  }
+  /** Market order with a limit 2% through the mark so it always fills in the demo. */
+  async orderIx(side: 0 | 1, lots: number, mark: number, reduceOnly = false) {
+    const limit = side === 0 ? Math.floor(mark * 1.02) : Math.floor(mark * 0.98)
+    return this.program.methods.placeMarketOrder(side, new BN(lots), new BN(limit), reduceOnly)
+      .accountsPartial({ market: this.market, trader: this.trader, signer: this.me }).instruction()
+  }
+
   /** Register a trader account and credit mock collateral, in one transaction. */
   async onboard(usdc: number) {
     return this.program.methods.registerTrader(0)

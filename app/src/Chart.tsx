@@ -1,72 +1,185 @@
-import { useEffect, useRef, useState } from 'react'
+import { useLayoutEffect, useRef } from 'react'
+import {
+  LineSeries,
+  LineType,
+  ColorType,
+  CrosshairMode,
+  createChart,
+  LineStyle,
+  type AutoscaleInfo,
+  type IChartApi,
+  type ISeriesApi,
+} from 'lightweight-charts'
+import { chartPoints } from './chartData'
+import { MARKET_SYMBOL, MICRO } from './config'
+import type { Band, Level, Point } from './types'
 
-export type Level = { price: number; label: string; short: string; kind: 'public' | 'private' | 'exposed' | 'muted' }
-export type Band = { top: number; bottom: number; label: string } | null
-export type Point = { slot: number; price: number }
-export type Mark = { price: number; fired: boolean }
+type ChartProps = { history: Point[]; levels: Level[]; band: Band; mark: number; observedAt: number | null }
 
-/** Price chart: mark path, horizontal levels, an optional inference band and check marks. Pure SVG, sized to its box. */
-export function Chart({ history, levels, band, checks }: { history: Point[]; levels: Level[]; band: Band; checks: Mark[] }) {
-  const box = useRef<HTMLDivElement>(null)
-  const [size, setSize] = useState({ w: 0, h: 0 })
-  useEffect(() => {
-    if (!box.current) return
-    const ro = new ResizeObserver(([e]) => setSize({ w: e.contentRect.width, h: e.contentRect.height }))
-    ro.observe(box.current)
-    return () => ro.disconnect()
+const LEVEL_COLORS = { entry: '--sub', liq: '--liq', ghost: '--ghost', exposed: '--short', preview: '--ghost' }
+const FONT = 'IBM Plex Sans, sans-serif'
+
+export function Chart(props: ChartProps) {
+  const { history, levels, band, mark, observedAt } = props
+  const host = useRef<HTMLDivElement>(null)
+  const overlay = useRef<HTMLDivElement>(null)
+  const chart = useRef<IChartApi | null>(null)
+  const series = useRef<ISeriesApi<'Line'> | null>(null)
+  const latest = useRef(props)
+  const reposition = useRef<() => void>(() => {})
+  const fitted = useRef<{ first: number; count: number } | null>(null)
+
+  useLayoutEffect(() => { latest.current = props })
+
+  useLayoutEffect(() => {
+    const container = host.current
+    if (!container) return
+    const styles = getComputedStyle(container)
+    const token = (name: string) => styles.getPropertyValue(name).trim()
+    const crosshairLine = { color: token('--sub'), style: LineStyle.Dotted, labelBackgroundColor: token('--raise') }
+    const gridLine = { color: token('--rule'), style: LineStyle.Dotted }
+    const instance = createChart(container, {
+      width: container.clientWidth,
+      height: container.clientHeight,
+      layout: {
+        background: { type: ColorType.Solid, color: token('--ground') },
+        textColor: token('--sub'),
+        fontFamily: FONT,
+        fontSize: 11.5,
+        attributionLogo: false,
+      },
+      grid: { vertLines: gridLine, horzLines: gridLine },
+      rightPriceScale: { borderColor: token('--rule'), minimumWidth: 74, scaleMargins: { top: 0.14, bottom: 0.16 } },
+      timeScale: { borderColor: token('--rule'), timeVisible: true, secondsVisible: true, rightOffsetPixels: 10, fixLeftEdge: true },
+      crosshair: { mode: CrosshairMode.Normal, vertLine: crosshairLine, horzLine: crosshairLine },
+      localization: { priceFormatter: (value: number) => '$' + value.toFixed(2) },
+      handleScroll: { mouseWheel: true, pressedMouseMove: true, horzTouchDrag: true, vertTouchDrag: false },
+    })
+    // The mock mark moves in discrete jumps, so draw it as a stepped line with no fill.
+    const path = instance.addSeries(LineSeries, {
+      color: token('--text'),
+      lineWidth: 2,
+      lineType: LineType.WithSteps,
+      priceLineColor: token('--text'),
+      priceLineStyle: LineStyle.Dotted,
+      priceLineWidth: 1,
+      crosshairMarkerBackgroundColor: token('--text'),
+      crosshairMarkerBorderColor: token('--ground'),
+      priceFormat: { type: 'price', precision: 2, minMove: 0.01 },
+      autoscaleInfoProvider: (original: () => AutoscaleInfo | null) => {
+        const base = original()
+        if (!base?.priceRange) return null
+        const { levels, band, mark } = latest.current
+        const values = [base.priceRange.minValue, base.priceRange.maxValue, ...levels.map((level) => level.price / MICRO)]
+        if (band?.top) values.push(band.top / MICRO)
+        if (band?.bottom) values.push(band.bottom / MICRO)
+        const center = mark > 0 ? mark / MICRO : base.priceRange.maxValue
+        return { ...base, priceRange: { minValue: Math.min(...values, center * 0.988), maxValue: Math.max(...values, center * 1.012) } }
+      },
+    })
+    chart.current = instance
+    series.current = path
+    fitted.current = null
+
+    let frame: number | null = null
+    const positionBand = () => {
+      frame = null
+      const element = overlay.current
+      if (!element) return
+      const band = latest.current.band
+      const height = Math.max(0, container.clientHeight - instance.timeScale().height())
+      const top = band?.top ? path.priceToCoordinate(band.top / MICRO) : 0
+      const bottom = band?.bottom ? path.priceToCoordinate(band.bottom / MICRO) : height
+      if (!band || top === null || bottom === null || Math.min(height, bottom) <= Math.max(0, top)) {
+        element.style.display = 'none'
+        return
+      }
+      const start = Math.max(0, top)
+      element.style.display = 'flex'
+      element.style.top = `${start}px`
+      element.style.height = `${Math.min(height, bottom) - start}px`
+      element.style.right = `${instance.priceScale('right').width()}px`
+    }
+    const schedule = () => { frame ??= requestAnimationFrame(positionBand) }
+    reposition.current = schedule
+
+    // Series primitives receive chart updates from both scales, including vertical price-scale dragging.
+    const viewport = { updateAllViews: schedule }
+    path.attachPrimitive(viewport)
+    const observer = new ResizeObserver(() => {
+      instance.resize(container.clientWidth, container.clientHeight)
+      schedule()
+    })
+    observer.observe(container)
+    instance.timeScale().subscribeSizeChange(schedule)
+    void document.fonts?.ready.then(() => {
+      if (chart.current === instance) {
+        instance.applyOptions({ layout: { fontFamily: FONT } })
+        schedule()
+      }
+    })
+    return () => {
+      if (frame !== null) cancelAnimationFrame(frame)
+      observer.disconnect()
+      instance.timeScale().unsubscribeSizeChange(schedule)
+      path.detachPrimitive(viewport)
+      reposition.current = () => {}
+      instance.remove()
+      chart.current = null
+      series.current = null
+    }
   }, [])
 
-  const { w: W, h: H } = size
-  const prices = [...history.map((p) => p.price), ...levels.map((l) => l.price), ...(band ? [band.top, band.bottom] : [])].filter((p) => p > 0)
-  let lo = Math.min(...prices), hi = Math.max(...prices)
-  if (!isFinite(lo)) { lo = 100; hi = 200 }
-  const padv = Math.max((hi - lo) * 0.08, hi * 0.004)
-  lo -= padv; hi += padv
-  const sm = W < 520, pr = sm ? 50 : 64
-  const x = (i: number) => 8 + (W - pr - 8) * (history.length > 1 ? i / (history.length - 1) : 1)
-  const y = (p: number) => 12 + (H - 24) * (hi - p) / (hi - lo)
-  const step = niceStep((hi - lo) / 5)
-  const ticks: number[] = []
-  for (let t = Math.ceil(lo / step) * step; t <= hi; t += step) ticks.push(t)
-  const col = (k: Level['kind']) => (k === 'public' ? 'var(--mute)' : k === 'private' ? 'var(--ghost)' : k === 'exposed' ? 'var(--coral)' : 'var(--line)')
-  const pts = history.map((h, i) => `${x(i).toFixed(1)},${y(h.price).toFixed(1)}`).join(' ')
-  const last = history[history.length - 1]
+  useLayoutEffect(() => {
+    const path = series.current
+    if (!path) return
+    const points = chartPoints(history, mark, observedAt)
+    path.setData(points)
+    const singlePoint = points.length === 1
+    if (path.options().pointMarkersVisible !== singlePoint) path.applyOptions({ pointMarkersVisible: singlePoint })
+    const first = points[0]?.time
+    const prior = fitted.current
+    if (first && (!prior || first < prior.first || (prior.count === 1 && !singlePoint))) chart.current?.timeScale().fitContent()
+    fitted.current = first ? { first, count: points.length } : null
+    reposition.current()
+  }, [history, mark, observedAt])
+
+  useLayoutEffect(() => {
+    const path = series.current
+    if (!path || !host.current) return
+    const style = getComputedStyle(host.current)
+    const lines = levels.filter((level) => level.price > 0).map((level) => {
+      const isPrivate = level.kind === 'ghost' || level.kind === 'preview'
+      return path.createPriceLine({
+        price: level.price / MICRO,
+        color: style.getPropertyValue(LEVEL_COLORS[level.kind]).trim(),
+        lineWidth: level.kind === 'ghost' ? 2 : 1,
+        lineStyle: isPrivate ? LineStyle.Dashed : level.kind === 'liq' ? LineStyle.Dotted : LineStyle.Solid,
+        axisLabelVisible: true,
+        axisLabelTextColor: style.getPropertyValue('--ground').trim(),
+        title: level.label,
+      })
+    })
+    return () => { if (series.current === path) lines.forEach((line) => path.removePriceLine(line)) }
+  }, [levels])
+
+  useLayoutEffect(() => {
+    const path = series.current
+    if (!path) return
+    path.applyOptions({ autoscaleInfoProvider: path.options().autoscaleInfoProvider })
+    reposition.current()
+  }, [band, levels])
 
   return (
-    <div className="fig" ref={box}>
-      {W > 0 && (
-        <svg role="img" aria-label="Mark price with stop levels">
-          {ticks.map((t) => (
-            <g key={t}>
-              <line x1={0} x2={W - pr} y1={y(t)} y2={y(t)} stroke="var(--line)" opacity={0.5} />
-              <text x={W - 4} y={y(t) + 4} textAnchor="end" fontSize={12} fill="var(--mute)">{'$' + (t / 1e6).toFixed(step < 1e6 ? 2 : 0)}</text>
-            </g>
-          ))}
-          {band && (
-            <g>
-              <rect x={0} y={y(band.top)} width={W - pr} height={Math.max(0, y(band.bottom) - y(band.top))} fill="var(--ghost)" opacity={0.12} />
-              <text x={(W - pr) / 2} y={(y(band.top) + y(band.bottom)) / 2 + 5} textAnchor="middle" fontSize={sm ? 12.5 : 14} fill="var(--ink)">{band.label}</text>
-            </g>
-          )}
-          {levels.map((l, i) => (
-            <g key={i}>
-              <line x1={0} x2={W - pr} y1={y(l.price)} y2={y(l.price)} stroke={col(l.kind)} strokeWidth={1.6} strokeDasharray={l.kind === 'private' ? '7 6' : undefined} />
-              <text x={8} y={y(l.price) - 7} fontSize={13} fill={col(l.kind)}>{sm ? l.short : l.label}</text>
-            </g>
-          ))}
-          <polyline points={pts} fill="none" stroke="var(--ink)" strokeWidth={2} strokeLinejoin="round" />
-          {checks.map((c, i) => (
-            <line key={i} x1={W - pr - 4} x2={W - pr + 2} y1={y(c.price)} y2={y(c.price)} stroke={c.fired ? 'var(--coral)' : 'var(--ink)'} strokeWidth={2} />
-          ))}
-          {last && <circle cx={x(history.length - 1)} cy={y(last.price)} r={5} fill="var(--ink)" />}
-        </svg>
+    <div className="chart-frame">
+      <div className="chart-canvas" ref={host} role="img" aria-label={`${MARKET_SYMBOL} mark history and price levels`} />
+      {band && <div className="inference-band" ref={overlay}><span>{band.label}</span></div>}
+      {!history.length && !mark && (
+        <div className="chart-empty">
+          <strong>Waiting for the first mark</strong>
+          <span>Mark history appears once the devnet market responds.</span>
+        </div>
       )}
     </div>
   )
-}
-
-function niceStep(raw: number) {
-  const p = Math.pow(10, Math.floor(Math.log10(raw)))
-  const n = raw / p
-  return (n < 1.5 ? 1 : n < 3.5 ? 2 : n < 7.5 ? 5 : 10) * p
 }
