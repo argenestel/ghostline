@@ -256,11 +256,8 @@ export function useShroudEngine() {
   const withdraw = (usdc: number) => run(`Withdrew ${usdc.toLocaleString()} dUSDC`, async () => send([await venue.withdrawIx(usdc)]))
   /** Orders need a mark newer than the market's staleness window; the relayer keeps it fresh. */
   const markStale = !!market && slot > 0 && slot - market.markSlot > market.maxStalenessSlots
-  const airdropOwner = () => run('Requested 1 devnet SOL', async () => {
-    const signature = await connection.requestAirdrop(owner, LAMPORTS_PER_SOL)
-    await connection.confirmTransaction(signature, 'confirmed')
-    return signature
-  })
+  /** Devnet closed RPC airdrops (HTTP 410), so send people to the official faucet. */
+  const airdropOwner = () => { window.open('https://faucet.solana.com', '_blank', 'noopener'); return Promise.resolve() }
   const fundKeeper = () => run(`Funded the in-tab keeper with ${KEEPER_TOPUP} SOL`, () => send([SystemProgram.transfer({ fromPubkey: owner, toPubkey: burner.publicKey, lamports: KEEPER_TOPUP * LAMPORTS_PER_SOL })]))
   const checkNow = () => {
     if (!stop || keeperBusy.current) return

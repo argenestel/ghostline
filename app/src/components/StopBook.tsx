@@ -1,52 +1,43 @@
 import type { CSSProperties, ReactNode } from 'react'
-import { Box, Group, ScrollArea, Skeleton, Stack, Table, Text } from '@mantine/core'
+import { Badge, Box, Flex, Heading, ScrollArea, Skeleton, Table, Text } from '@radix-ui/themes'
+import { Eye, LockKeyhole } from 'lucide-react'
 import { sol, usd } from '../config'
 import { short } from '../format'
 import type { Shroud } from '../hooks/useShroud'
 import { LIVE } from '../hooks/useShroudEngine'
-import styles from './StopBook.module.css'
+import { Help } from './Controls'
 
-type StopRowsProps = {
-  label: string
-  side: 'public' | 'private'
-  count: number
-  scanned: boolean
-  empty: string
-  children: ReactNode
-}
-
-function StopRows({ label, side, count, scanned, empty, children }: StopRowsProps) {
+function StopRows({ label, encrypted, count, scanned, children }: {
+  label: string; encrypted?: boolean; count: number; scanned: boolean; children: ReactNode
+}) {
+  const Icon = encrypted ? LockKeyhole : Eye
   return (
-    <Box component="section" className={styles.stopGroup} data-side={side} aria-label={label}>
-      <Group justify="space-between" className={styles.groupHeading}>
-        <Text component="h3" className={styles.groupTitle}>{label}</Text>
-        {scanned && <Text className={styles.count}>{count}</Text>}
-      </Group>
+    <section className="book-group" data-private={encrypted || undefined} aria-label={label}>
+      <Flex className="book-group-heading" justify="between" align="center">
+        <Flex align="center" gap="2"><Icon size={15} aria-hidden="true" /><Heading as="h3" size="2">{label}</Heading></Flex>
+        <Badge color={encrypted ? 'cyan' : 'gray'} variant="soft" radius="full"><Skeleton loading={!scanned}>{count}</Skeleton></Badge>
+      </Flex>
       {count > 0 ? (
-        <Table aria-label={label} className={styles.table} highlightOnHover withRowBorders={false}>
-          <Table.Thead>
-            <Table.Tr>
-              <Table.Th scope="col">Trader</Table.Th>
-              <Table.Th scope="col">Trigger</Table.Th>
-              <Table.Th scope="col">Size (SOL)</Table.Th>
-            </Table.Tr>
-          </Table.Thead>
-          <Table.Tbody>{children}</Table.Tbody>
-        </Table>
+        <Table.Root size="1" className="book-table" aria-label={label}>
+          <Table.Header><Table.Row>
+            <Table.ColumnHeaderCell>Trader</Table.ColumnHeaderCell>
+            <Table.ColumnHeaderCell justify="end">Trigger</Table.ColumnHeaderCell>
+            <Table.ColumnHeaderCell justify="end">SOL</Table.ColumnHeaderCell>
+          </Table.Row></Table.Header>
+          <Table.Body>{children}</Table.Body>
+        </Table.Root>
       ) : scanned ? (
-        <Text className={styles.empty}>{empty}</Text>
+        <Text as="div" className="book-empty muted">{encrypted ? 'No private stops' : 'No public stops'}</Text>
       ) : (
-        <Group className={styles.scanning} justify="space-between" role="status" aria-label={`Reading ${label.toLowerCase()} from devnet`}>
-          <Skeleton width={34} height={7} animate={false} />
-          <Skeleton width={46} height={7} animate={false} />
-          <Skeleton width={28} height={7} animate={false} />
-        </Group>
+        <Flex justify="between" gap="3" className="book-empty" role="status" aria-label={`Reading ${label.toLowerCase()}`}>
+          <Skeleton width="34px" height="8px" /><Skeleton width="45px" height="8px" /><Skeleton width="29px" height="8px" />
+        </Flex>
       )}
-    </Box>
+    </section>
   )
 }
 
-function depthStyle(size: number | undefined, largest: number): CSSProperties {
+function depth(size: number | undefined, largest: number): CSSProperties {
   return { '--depth-width': `${(size ?? 0) / largest * 100}%` } as CSSProperties
 }
 
@@ -54,77 +45,68 @@ export function StopBook({ app, embedded = false }: { app: Shroud; embedded?: bo
   const { market, allTraders, allPrivateStops, natives, venue, receipt, watcher, scanned } = app
   const publicStops = natives.filter((stop) => stop.active).sort((a, b) => b.trigger - a.trigger)
   const privateStops = allPrivateStops.filter((stop) => LIVE.includes(stop.status))
-  const trader = venue.trader
   const sizes = new Map(allTraders.map((row) => [row.address.toBase58(), Math.abs(row.baseLots)]))
   const largest = Math.max(1, ...sizes.values())
   const ask = market ? Math.floor(market.mark * (10_000 + market.halfSpreadBps) / 10_000) : null
   const bid = market ? Math.floor(market.mark * (10_000 - market.halfSpreadBps) / 10_000) : null
   const quotes = [
-    { label: 'Bid', price: bid, colorClass: 'long' },
-    { label: 'Mark', price: market?.mark ?? null, colorClass: styles.mark },
-    { label: 'Ask', price: ask, colorClass: 'short' },
+    { label: 'Ask', price: ask, tone: 'short' },
+    { label: 'Mark', price: market?.mark ?? null, tone: undefined },
+    { label: 'Bid', price: bid, tone: 'long' },
   ]
-
   const content = (
-    <Box className={embedded ? styles.embedded : undefined}>
-      <Stack component="dl" gap={0} className={styles.quotes}>
-        {quotes.map(({ label, price, colorClass }) => (
-          <Group key={label} justify="space-between" className={styles.quote}>
-            <Text component="dt" className={styles.quoteLabel}>{label}</Text>
-            <Text component="dd" className={colorClass}>{price === null ? '—' : usd(price)}</Text>
-          </Group>
+    <>
+      <dl className="book-quotes">
+        {quotes.map(({ label, price, tone }) => (
+          <div key={label} className="book-quote" data-mark={label === 'Mark' || undefined}>
+            <dt>{label}</dt><dd className={tone}>{price === null ? '—' : usd(price)}</dd>
+          </div>
         ))}
-      </Stack>
-      <StopRows label="Public stops" side="public" count={publicStops.length} scanned={scanned.natives} empty="Place a public stop from What watchers see to show its trigger here.">
+      </dl>
+      <StopRows label="Public stops" count={publicStops.length} scanned={scanned.natives}>
         {publicStops.map((stop) => {
           const size = sizes.get(stop.trader.toBase58())
-          const owner = stop.trader.equals(trader) ? 'Yours' : short(stop.trader)
+          const owner = stop.trader.equals(venue.trader) ? 'Yours' : short(stop.trader)
           const kind = stop.kind === 1 ? 'SL' : 'TP'
           return (
-            <Table.Tr key={stop.address.toBase58()} className={styles.depth} style={depthStyle(size, largest)}>
-              <Table.Td className={styles.owner} title={`${owner} · ${kind}`}>{owner} <span>{kind}</span></Table.Td>
-              <Table.Td className="short">{usd(stop.trigger)}</Table.Td>
-              <Table.Td className="short">{size === undefined ? '—' : sol(size)}</Table.Td>
-            </Table.Tr>
+            <Table.Row key={stop.address.toBase58()} className="book-depth" style={depth(size, largest)}>
+              <Table.Cell>{owner}</Table.Cell>
+              <Table.Cell justify="end" className="short"><Text className="label">{kind}</Text> {usd(stop.trigger)}</Table.Cell>
+              <Table.Cell justify="end">{size === undefined ? '—' : size === 0 ? <Text className="muted">flat</Text> : sol(size)}</Table.Cell>
+            </Table.Row>
           )
         })}
       </StopRows>
-      <StopRows label="Private stops" side="private" count={privateStops.length} scanned={scanned.privateStops} empty="Open a position with a private stop to add an encrypted row.">
+      <StopRows label="Private stops" encrypted count={privateStops.length} scanned={scanned.privateStops}>
         {privateStops.map((stop) => {
           const address = stop.address.toBase58()
-          const mine = stop.trader.equals(trader)
-          const privatePrice = mine && !watcher && receipt?.stop === address ? receipt.price : null
+          const yours = stop.trader.equals(venue.trader) && !watcher
+          const price = yours && receipt?.stop === address ? receipt.price : null
           const size = sizes.get(stop.trader.toBase58())
           return (
-            <Table.Tr key={address} className={styles.depth} style={depthStyle(size, largest)}>
-              <Table.Td className={styles.owner}>{mine ? 'Yours' : short(stop.trader)}</Table.Td>
-              <Table.Td className="private">
-                {privatePrice !== null ? (
-                  <Text component="span" inherit className={styles.revealed}>{usd(privatePrice)}</Text>
-                ) : (
-                  <Box component="span" className={styles.redacted} role="img" aria-label="Encrypted trigger" />
-                )}
-              </Table.Td>
-              <Table.Td>{size === undefined ? '—' : sol(size)}</Table.Td>
-            </Table.Tr>
+            <Table.Row key={address} className="book-depth" style={depth(size, largest)}>
+              <Table.Cell>{yours ? 'Yours' : short(stop.trader)}</Table.Cell>
+              <Table.Cell justify="end" className="private">
+                {price !== null ? usd(price) : <Box asChild><span className="redacted" role="img" aria-label="Encrypted trigger" /></Box>}
+              </Table.Cell>
+              <Table.Cell justify="end">{size === undefined ? '—' : size === 0 ? <Text className="muted">flat</Text> : sol(size)}</Table.Cell>
+            </Table.Row>
           )
         })}
       </StopRows>
-    </Box>
+    </>
   )
-
   return (
-    <Stack component="section" gap={0} className={styles.root} aria-label="Stop book">
+    <section className="stop-book" aria-label="Stop book">
       {embedded ? content : (
         <>
-          <Group className={styles.heading}>
-            <Text component="h2" className={styles.title}>Stop book</Text>
-          </Group>
-          <ScrollArea className={styles.scrollArea} type="auto" scrollbarSize={5}>
-            {content}
-          </ScrollArea>
+          <Flex className="book-top" justify="between" align="center">
+            <Heading as="h2" size="3">Stop book</Heading>
+            <Help label="About the stop book" text="Public triggers are visible on-chain. Only Your view can reveal your private trigger, using its local receipt." />
+          </Flex>
+          <ScrollArea className="book-scroll" type="auto" scrollbars="vertical">{content}</ScrollArea>
         </>
       )}
-    </Stack>
+    </section>
   )
 }

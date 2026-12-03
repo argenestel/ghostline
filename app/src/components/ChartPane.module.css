@@ -1,155 +1,27 @@
-.root {
-  position: relative;
-  min-width: 0;
-  min-height: 0;
-  height: 100%;
-  background: var(--ground);
+.root { grid-area: chart; min-height: 0; min-width: 0; display: flex; flex-direction: column; }
+.toolbar { display: flex; gap: 10px; align-items: center; padding: 10px 16px; border-bottom: 1px solid var(--rule); }
+.heading { margin-right: auto; }
+.frame { flex: 1; position: relative; min-width: 0; min-height: 0; }
+.canvas, .empty { position: absolute; inset: 0; }
+.empty { pointer-events: none; }
+.band { position: absolute; left: 0; display: none; align-items: center; padding-left: 12px; pointer-events: none; border-block: 1px dashed var(--cyan-8); background: var(--cyan-a3); }
+.bandLabel { color: var(--private); font-weight: 550; }
+.legend { display: flex; align-items: center; flex-wrap: wrap; gap: 6px 18px; min-height: 34px; padding: 5px 16px; border-top: 1px solid var(--rule); color: var(--muted); font-size: 13px; }
+.legend span { display: inline-flex; align-items: center; gap: 7px; }
+.legend span::before { content: ''; width: 14px; border-top: 2px solid var(--text); }
+.legend .entryKey::before { border-color: var(--muted); }
+.legend .liquidationKey::before { border-color: var(--liquidation); border-top-style: dotted; }
+.legend .publicKey::before { border-color: var(--short); }
+.legend .privateKey::before { border-color: var(--private); border-top-style: dashed; }
+@media (820px <= width < 980px), (width < 550px) {
+  .toolbar { display: grid; grid-template-columns: 1fr auto; }
+  .heading { grid-column: 1 / -1; }
 }
-
-.toolbar {
-  min-height: 46px;
-  padding: 6px 12px;
-  flex-shrink: 0;
-  border-bottom: 1px solid var(--rule);
-  background: var(--panel);
+@media (width < 820px) {
+  .frame { flex: none; height: 270px; }
 }
-
-.menuHint {
-  padding: 6px 8px;
-  color: var(--muted);
-  font-size: 13px;
-  line-height: 1.4;
+@media (width < 365px) {
+  .toolbar { gap: 6px; padding-inline: 10px; }
+  .toolbar :global(.rt-SegmentedControlItemLabel) { padding-inline: 6px; }
+  .toolbar :global(.rt-Button) { padding-inline: 6px; gap: 3px; }
 }
-
-.frame {
-  position: relative;
-  flex: 1;
-  min-height: 0;
-  overflow: hidden;
-}
-
-.canvas {
-  position: absolute;
-  inset: 0;
-}
-
-.band {
-  position: absolute;
-  display: none;
-  left: 0;
-  pointer-events: none;
-  z-index: 2;
-  align-items: center;
-  padding: 4px 12px;
-  background: color-mix(in srgb, var(--private) 9%, transparent);
-  border-block: 1px dashed color-mix(in srgb, var(--private) 50%, transparent);
-  color: var(--private);
-}
-
-.bandLabel {
-  padding: 3px 6px;
-  background: var(--ground);
-  font-size: 13px;
-}
-
-.empty {
-  position: absolute;
-  inset: 0 74px 24px 0;
-  padding: 12px;
-  text-align: center;
-  pointer-events: none;
-}
-
-.emptyTitle {
-  font-weight: 600;
-}
-
-.emptyCopy,
-.caption :where(.attribution, .watcherNote, .legend span) {
-  color: var(--muted);
-  font-size: 13px;
-}
-
-.caption {
-  min-height: 27px;
-  padding: 4px 12px;
-  flex-shrink: 0;
-  border-top: 1px solid var(--rule);
-  background: var(--panel);
-}
-
-.attribution {
-  margin-inline-start: auto;
-  white-space: nowrap;
-}
-
-.watcherNote {
-  flex-basis: 100%;
-}
-
-.legend span {
-  display: inline-flex;
-  gap: 5px;
-  align-items: center;
-  white-space: nowrap;
-}
-
-.legend span::before {
-  width: 13px;
-  border-top: 1px solid currentColor;
-  content: '';
-}
-
-.legend .markKey::before {
-  color: var(--text);
-}
-
-.legend .liquidationKey {
-  color: var(--liquidation);
-}
-
-.legend .liquidationKey::before {
-  border-top-style: dotted;
-}
-
-.legend .publicKey {
-  color: var(--short);
-}
-
-.legend .privateKey {
-  color: var(--private);
-}
-
-.legend .privateKey::before {
-  border-top-style: dashed;
-}
-
-@media (max-width: 819px) {
-  .root {
-    height: auto;
-  }
-
-  .frame {
-    flex: none;
-    height: 300px;
-  }
-}
-
-.feedLive,
-.feedStale {
-  font-size: 14px;
-  display: inline-flex;
-  align-items: center;
-  gap: 6px;
-}
-.feedLive { color: var(--muted); }
-.feedStale { color: var(--liquidation); }
-.feedLive::before,
-.feedStale::before {
-  content: '';
-  width: 7px;
-  height: 7px;
-  border-radius: 50%;
-  background: currentColor;
-}
-.feedLive::before { background: var(--long); }

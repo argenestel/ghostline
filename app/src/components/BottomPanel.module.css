@@ -1,175 +1,39 @@
-/* Bottom panel: positions, private stop, watcher record, activity. Dense, flush, order-book-like. */
-.root {
-  display: flex;
-  flex-direction: column;
-  height: 100%;
-  min-height: 0;
-  background: var(--panel);
-  font-variant-numeric: tabular-nums;
+.bottom { grid-area: bottom; min-width: 0; min-height: 0; border-top: 1px solid var(--rule); }
+.tabs { display: flex; flex-direction: column; height: 100%; min-height: 0; }
+.strip { overflow-x: auto; scrollbar-width: thin; background: var(--panel); }
+.strip :global(.rt-TabsList) { min-width: max-content; padding: 0 7px; }
+.strip :global(.rt-TabsTrigger) { min-height: 40px; }
+.strip :global(.rt-TabsTrigger[data-state='active']) { font-weight: 650; }
+.panel, .scroll { flex: 1; min-height: 0; }
+.panel { display: flex; flex-direction: column; }
+.live { position: relative; display: inline-block; width: 6px; height: 6px; margin-left: 4px; border-radius: 50%; background: var(--cyan-9); }
+.summary { display: flex; flex-wrap: wrap; gap: 6px 20px; padding: 10px 15px; border-bottom: 1px solid var(--rule); }
+.summary > div { display: flex; align-items: baseline; gap: 6px; }
+.summary dt, .detailsGrid dt, .ciphers dt { color: var(--muted); }
+.positions, .records { white-space: nowrap; }
+.positions th, .records th { font-weight: 500; color: var(--muted); }
+.positions :is(td, th):first-child, .records :is(td, th):first-child { padding-inline-start: 16px; }
+.positions :is(td, th):last-child, .records :is(td, th):last-child { padding-inline-end: 16px; }
+.positions td[colspan] { box-shadow: none; }
+.empty, .emptyCompact { display: flex; align-items: center; gap: 8px; flex-wrap: wrap; padding: 16px; color: var(--muted); }
+.positions .empty { padding: 12px 0; }
+.details, .publicStop { display: grid; gap: 10px; padding: 12px 16px; }
+.detailsGrid { display: grid; grid-template-columns: repeat(auto-fit, minmax(255px, 1fr)); gap: 0 22px; }
+.detailsGrid > div { display: flex; align-items: center; justify-content: space-between; gap: 10px; padding: 5px 0; border-bottom: 1px solid var(--rule); }
+.detailsGrid dd { text-align: right; }
+.lifecycle { display: flex; flex-wrap: wrap; gap: 6px 16px; list-style: none; padding: 0 0 8px; margin: 0; border-bottom: 1px solid var(--rule); }
+.lifecycle li { display: flex; gap: 4px; align-items: center; }
+.lifecycle li[aria-current] { font-weight: 700; }
+.ciphers { display: grid; gap: 6px; }
+.ciphers code { overflow-wrap: anywhere; }
+.watchHead { padding: 8px 16px; }
+.publicStop { border-top: 1px solid var(--rule); }
+.publicForm { display: flex; flex-wrap: wrap; align-items: end; gap: 8px; }
+.publicForm > div { flex: 0 1 126px; }
+.publicForm .publicError { flex-basis: 100%; }
+.activity { margin: 0; padding: 0; list-style: none; }
+.activity li { padding: 9px 16px; border-bottom: 1px solid var(--rule); }
+@media (width < 820px) {
+  .tabs { min-height: 160px; }
+  .strip :global(.rt-TabsList) { padding-inline: 0; }
 }
-
-.tabStrip {
-  flex: none;
-  border-bottom: 1px solid var(--rule);
-}
-
-.tabList {
-  flex-wrap: nowrap;
-  overflow-x: auto;
-  scrollbar-width: none;
-  --tab-border-color: transparent;
-}
-
-.tab {
-  color: var(--muted);
-  white-space: nowrap;
-}
-
-.tab:hover { background: var(--raised); color: var(--text); }
-.tab[data-active] { color: var(--text); border-color: var(--text); }
-
-.liveDot {
-  display: inline-block;
-  width: 6px;
-  height: 6px;
-  border-radius: 50%;
-  background: var(--private);
-}
-
-.panel {
-  flex: 1;
-  min-height: 0;
-}
-
-.panelScroll { height: 100%; }
-
-.empty {
-  padding: 28px 16px;
-  max-width: 460px;
-  margin: 0 auto;
-  text-align: center;
-}
-
-.emptyCompact { padding: 16px; }
-
-.link {
-  color: var(--text);
-  font-size: var(--mantine-font-size-xs);
-  text-decoration: underline;
-  text-decoration-color: var(--muted);
-  text-underline-offset: 3px;
-}
-
-.link:hover { text-decoration-color: var(--text); }
-
-/* Positions */
-.summary {
-  padding: 8px 12px;
-  border-bottom: 1px solid var(--rule);
-}
-
-.summary dt { line-height: 1.2; }
-.summary dd { margin: 0; font-weight: 500; }
-
-.table th,
-.table td {
-  white-space: nowrap;
-  text-align: right;
-}
-
-.table th:first-child,
-.table td:first-child { text-align: left; }
-
-.table tbody tr:hover { background: var(--raised); }
-
-.tableButton { height: 24px; padding: 0 10px; }
-
-.stopButton {
-  height: 22px;
-  padding: 0 8px;
-  border: 1px dashed var(--private);
-  border-radius: 999px;
-}
-
-.tooltipButton {
-  height: auto;
-  padding: 0;
-  color: var(--muted);
-  font-size: var(--mantine-font-size-xs);
-  font-weight: 500;
-  text-decoration: underline dotted;
-  text-underline-offset: 3px;
-  background: transparent;
-}
-
-.tooltipButton:hover { background: transparent; color: var(--text); }
-
-.tableNote { padding: 8px 12px; }
-
-/* Private stop details */
-.details { padding: 12px; }
-
-.lifecycle {
-  margin: 0;
-  padding: 0;
-  list-style: none;
-}
-
-.step {
-  padding-top: 6px;
-  border-top: 2px dashed var(--rule);
-  color: var(--muted);
-}
-
-.step[data-complete] { border-top-style: solid; border-color: var(--private); color: var(--text); }
-.step[aria-current='step'] { color: var(--private); font-weight: 600; }
-
-.detailsGrid {
-  margin: 0;
-  column-gap: 24px;
-}
-
-.detailsGrid > div {
-  display: flex;
-  justify-content: space-between;
-  gap: 12px;
-  padding: 4px 0;
-  border-bottom: 1px solid var(--rule);
-}
-
-.detailsGrid dt { color: var(--muted); }
-.detailsGrid dd { margin: 0; text-align: right; }
-
-.cipherList {
-  display: grid;
-  grid-template-columns: max-content 1fr;
-  gap: 4px 16px;
-  margin: 0;
-  align-items: baseline;
-}
-
-.cipherList dt { color: var(--muted); font-size: var(--mantine-font-size-xs); }
-.cipherList dd { margin: 0; min-width: 0; }
-
-.cipher {
-  background: transparent;
-  padding: 0;
-  color: var(--private);
-  font-size: 13px;
-  overflow-wrap: anywhere;
-}
-
-/* What watchers see */
-.publicStop { padding: 0 12px 12px; }
-.publicInput { width: 150px; }
-.publicError { color: var(--short); }
-
-.activity { padding: 4px 0; margin: 0; }
-
-.activityItem {
-  padding: 6px 12px;
-  border-bottom: 1px solid var(--rule);
-}
-
-.activityLabel { font-size: var(--mantine-font-size-sm); }
-.time { margin-left: auto; }

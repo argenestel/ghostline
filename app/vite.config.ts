@@ -18,7 +18,13 @@ function anchorDefaultForArcium(): Plugin {
 }
 
 export default defineConfig({
-  resolve: { alias: { '@': fileURLToPath(new URL('./src', import.meta.url)) } },
+  resolve: {
+    alias: {
+      '@': fileURLToPath(new URL('./src', import.meta.url)),
+      // Keep the engine's notification calls intact without shipping Mantine.
+      '@mantine/notifications': fileURLToPath(new URL('./src/notifications.tsx', import.meta.url)),
+    },
+  },
   plugins: [anchorDefaultForArcium(), react(), nodePolyfills({ include: ['buffer', 'crypto', 'stream', 'util', 'events', 'vm'], globals: { Buffer: true, process: true } })],
   optimizeDeps: { exclude: ['@arcium-hq/client'] },
 })

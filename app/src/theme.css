@@ -1,0 +1,51 @@
+.radix-themes {
+  --default-font-family: 'Instrument Sans Variable', system-ui, sans-serif;
+  --heading-font-family: var(--default-font-family);
+  --font-size-1: 0.8125rem;
+  --ground: var(--sand-1);
+  --panel: var(--sand-2);
+  --raised: var(--sand-3);
+  --rule: var(--sand-6);
+  --text: var(--sand-12);
+  --muted: var(--sand-11);
+  --long: var(--jade-11);
+  --short: var(--tomato-11);
+  --liquidation: var(--amber-9);
+  --private: var(--cyan-11);
+  --color-background: var(--ground);
+  color: var(--text);
+  font-variant-numeric: tabular-nums;
+  font-size: var(--font-size-2);
+}
+
+.muted { color: var(--muted); }
+.long { color: var(--long); }
+.short { color: var(--short); }
+.private { color: var(--private); }
+.liquidation { color: var(--liquidation); }
+
+.radix-themes :is(button, a, [role='slider']):focus-visible, .wallet-adapter-modal :is(button, a):focus-visible {
+  outline: 2px solid var(--sand-11, #b5b3ad);
+  outline-offset: 2px;
+}
+.radix-themes :is(.rt-Button, .rt-IconButton):active:not(:disabled) { filter: brightness(.86); }
+.radix-themes .rt-Skeleton { animation: none; background: var(--raised); }
+.radix-themes .rt-TooltipContent { font-size: 14px; }
+
+[data-sonner-toaster] {
+  --normal-bg: var(--raised);
+  --normal-text: var(--text);
+  --normal-border: var(--rule);
+  font-family: var(--default-font-family);
+}
+.transaction-toast { width: 100%; padding: 12px 15px; background: var(--raised); border: 1px solid var(--rule); border-radius: 8px; font-size: 14px; overflow-wrap: anywhere; }
+
+/* The Wallet Standard adapter owns the wallet picker and its controls. */
+.wallet-adapter-modal { font-family: 'Instrument Sans Variable', system-ui, sans-serif; }
+.wallet-adapter-modal-wrapper { background: #191918; border: 1px solid #3b3a37; border-radius: 10px; }
+.wallet-adapter-modal .wallet-adapter-button { font-family: inherit; }
+.wallet-adapter-modal-button-close,
+.wallet-adapter-modal .wallet-adapter-button:not([disabled]):hover { background: #222221; }
+.wallet-adapter-modal .wallet-adapter-button:not([disabled]):active { background: #2a2a28; }
+.wallet-adapter-modal .wallet-adapter-button-trigger { background: #343432; color: #eeeeec; }
+.wallet-adapter-modal-overlay { background: rgb(17 17 16 / 85%); }

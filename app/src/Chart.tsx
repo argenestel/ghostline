@@ -1,5 +1,5 @@
 import { useLayoutEffect, useRef } from 'react'
-import { Box, Skeleton, Stack, Text } from '@mantine/core'
+import { Box, Flex, Skeleton, Text } from '@radix-ui/themes'
 import {
   LineSeries,
   LineType,
@@ -14,12 +14,11 @@ import {
 import { chartPoints } from './chartData'
 import { MARKET_SYMBOL, MICRO } from './config'
 import type { Band, Level, Point } from './types'
-import styles from './components/ChartPane.module.css'
 
 type ChartProps = { history: Point[]; levels: Level[]; band: Band; mark: number; observedAt: number | null; loading: boolean }
 
 const LEVEL_COLORS = { entry: '--muted', liq: '--liquidation', private: '--private', exposed: '--short', preview: '--private' }
-const FONT = 'IBM Plex Sans, sans-serif'
+const FONT = 'Instrument Sans Variable, system-ui, sans-serif'
 
 export function Chart(props: ChartProps) {
   const { history, levels, band, mark, observedAt, loading } = props
@@ -47,12 +46,12 @@ export function Chart(props: ChartProps) {
         background: { type: ColorType.Solid, color: token('--ground') },
         textColor: token('--muted'),
         fontFamily: FONT,
-        fontSize: 11.5,
+        fontSize: 13,
         attributionLogo: false,
       },
       grid: { vertLines: gridLine, horzLines: gridLine },
-      rightPriceScale: { borderColor: token('--rule'), minimumWidth: 74, scaleMargins: { top: 0.14, bottom: 0.16 } },
-      timeScale: { borderColor: token('--rule'), timeVisible: true, secondsVisible: true, rightOffsetPixels: 10, fixLeftEdge: true },
+      rightPriceScale: { borderColor: token('--rule'), minimumWidth: 78, scaleMargins: { top: 0.14, bottom: 0.16 } },
+      timeScale: { borderColor: token('--rule'), timeVisible: true, secondsVisible: true, rightOffsetPixels: 24, fixLeftEdge: true },
       crosshair: { mode: CrosshairMode.Normal, vertLine: crosshairLine, horzLine: crosshairLine },
       localization: { priceFormatter: (value: number) => '$' + value.toFixed(2) },
       handleScroll: { mouseWheel: true, pressedMouseMove: true, horzTouchDrag: true, vertTouchDrag: false },
@@ -173,19 +172,18 @@ export function Chart(props: ChartProps) {
   }, [band, levels])
 
   return (
-    <Box className={styles.frame}>
-      <Box className={styles.canvas} ref={host} role="img" aria-label={`${MARKET_SYMBOL} mark history and price levels`} />
+    <Box className="chart-frame">
+      <Box className="chart-canvas" ref={host} role="img" aria-label={`${MARKET_SYMBOL} mark history and price levels`} />
       {band && (
-        <Box className={styles.band} ref={overlay}>
-          <Text component="span" className={styles.bandLabel}>{band.label}</Text>
+        <Box className="chart-band" ref={overlay}>
+          <Text className="chart-band-label">{band.label}</Text>
         </Box>
       )}
       {!history.length && !mark && (
-        <Stack className={styles.empty} align="center" justify="center" gap="xs" role="status">
-          {loading && <Skeleton width={84} height={4} animate={false} aria-hidden="true" />}
-          <Text className={styles.emptyTitle}>Waiting for the first mark</Text>
-          <Text className={styles.emptyCopy}>Mark history appears once the devnet market responds.</Text>
-        </Stack>
+        <Flex className="chart-empty muted" direction="column" align="center" justify="center" gap="3" role="status">
+          {loading && <Skeleton width="84px" height="5px" aria-hidden="true" />}
+          <Text>Waiting for market data</Text>
+        </Flex>
       )}
     </Box>
   )

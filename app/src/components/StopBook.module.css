@@ -1,142 +1,24 @@
-.root {
-  min-width: 0;
-  min-height: 0;
-  height: 100%;
-  background: var(--panel);
-  font-variant-numeric: tabular-nums;
-}
-
-.heading {
-  min-height: 46px;
-  padding: 6px 12px;
-  flex-shrink: 0;
-  border-bottom: 1px solid var(--rule);
-}
-
-.title,
-.groupTitle {
-  font-weight: 600;
-}
-
-.scrollArea {
-  flex: 1;
-  min-height: 0;
-}
-
-.quotes {
-  margin: 0;
-}
-
-.quote,
-.groupHeading {
-  min-height: 28px;
-  padding-inline: 12px;
-}
-
-.quoteLabel,
-.count,
-.owner,
-.empty {
-  color: var(--muted);
-  font-size: 13px;
-}
-
-.quote dd {
-  margin: 0;
-}
-
-.mark {
-  font-weight: 600;
-}
-
-.stopGroup {
-  border-top: 1px solid var(--rule);
-}
-
-.stopGroup[data-side='public'] {
-  --depth-color: var(--short);
-}
-
-.stopGroup[data-side='private'] {
-  --depth-color: var(--private);
-}
-
-.groupTitle {
-  color: var(--depth-color);
-}
-
-.table {
-  table-layout: fixed;
-}
-
-.table :is(th, td) {
-  height: 28px;
-  padding: 0 8px;
-  text-align: right;
-  white-space: nowrap;
-}
-
-.table :is(th, td):first-child {
-  width: 40%;
-  padding-left: 12px;
-  text-align: left;
-}
-
-.table :is(th, td):last-child {
-  width: 28%;
-  padding-right: 12px;
-}
-
-.table th {
-  color: var(--muted);
-  font-size: 13px;
-  font-weight: 400;
-}
-
-.owner {
-  overflow: hidden;
-  text-overflow: ellipsis;
-}
-
-.depth {
-  /* Depth bar as a row background: a ::before on <tr> would become an extra table cell. */
-  background: linear-gradient(to left, color-mix(in srgb, var(--depth-color) 9%, transparent) var(--depth-width), transparent var(--depth-width));
-}
-
-.redacted {
-  display: inline-block;
-  width: 40px;
-  height: 6px;
-  border-radius: 2px;
-  background: color-mix(in srgb, var(--private) 55%, transparent);
-  filter: blur(1px);
-  vertical-align: 1px;
-}
-
-.revealed {
-  border-bottom: 1px dashed color-mix(in srgb, var(--private) 55%, transparent);
-}
-
-.empty,
-.scanning {
-  padding: 5px 12px 10px;
-}
-
-@media (min-width: 560px) {
-  .embedded {
-    display: grid;
-    grid-template-columns: repeat(2, minmax(0, 1fr));
-    align-items: start;
-  }
-
-  .embedded .quotes {
-    display: grid;
-    grid-column: 1 / -1;
-    grid-template-columns: repeat(3, minmax(0, 1fr));
-  }
-
-  .embedded .quote + .quote,
-  .embedded .stopGroup + .stopGroup {
-    border-left: 1px solid var(--rule);
-  }
-}
+.root { display: flex; flex-direction: column; height: 100%; min-height: 0; background: var(--panel); }
+.heading { display: flex; align-items: center; gap: 9px; min-height: 53px; padding: 8px 14px; border-bottom: 1px solid var(--rule); }
+.scroll { flex: 1; min-height: 0; }
+.quotes { display: grid; padding: 8px 0; border-bottom: 1px solid var(--rule); }
+.quotes > div { display: flex; align-items: center; justify-content: space-between; gap: 8px; padding: 4px 14px; min-height: 29px; }
+.quotes dt { color: var(--muted); }
+.quotes dd { font-weight: 625; }
+.markRow { background: var(--raised); border-block: 1px solid var(--rule); }
+.mark { color: var(--text); font-size: 17px; }
+.group { padding-bottom: 7px; }
+.group + .group { border-top: 1px solid var(--rule); }
+.groupHead { min-height: 38px; display: flex; align-items: center; gap: 7px; padding: 5px 14px; }
+.groupHead > :last-child:not(h3) { margin-left: auto; }
+.rows :is(th, td) { white-space: nowrap; padding-inline: 5px; font-size: 14px; }
+.rows :is(th, td):first-child { padding-inline-start: 14px; }
+.rows :is(th, td):last-child { padding-inline-end: 14px; }
+.rows :is(th, td):not(:first-child) { text-align: right; }
+.rows th { color: var(--muted); font-weight: 500; }
+.rows .empty { color: var(--muted); text-align: left; }
+.scanning { display: flex; justify-content: space-between; gap: 8px; padding: 12px 14px; }
+.depthRow { position: relative; isolation: isolate; }
+.depthRow::before { position: absolute; inset: 1px 0 1px auto; z-index: -1; width: var(--depth); content: ''; background: var(--tomato-a3); }
+.group[data-privacy='private'] .depthRow::before { background: var(--cyan-a3); }
+.redacted { display: inline-block; width: 40px; height: 9px; vertical-align: 1px; border-radius: 2px; border: 1px dashed var(--cyan-9); background: var(--cyan-a5); }

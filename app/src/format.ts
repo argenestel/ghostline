@@ -21,3 +21,4 @@ export function errText(error: unknown): string {
   if (/429/.test(message)) return 'Devnet is rate limiting requests. Try again in a few seconds.'
   return message.length > 200 ? message.slice(0, 200) + '…' : message
 }
+export const compactUsd = (value: number) => '$' + new Intl.NumberFormat(undefined, { notation: 'compact', maximumFractionDigits: 1 }).format(value)
