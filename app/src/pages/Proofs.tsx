@@ -1,4 +1,4 @@
-import { useEffect, useMemo, useState } from 'react'
+import { useMemo, useState } from 'react'
 import { Anchor, Badge, Button, Group, Loader, Table, Text } from '@mantine/core'
 import { explorerAddr, explorerTx, sol, usd } from '../config'
 import { money, short } from '../format'
@@ -102,7 +102,6 @@ const contains = (haystack: Uint8Array, needle: Uint8Array) => {
 export function ProofDetail({ app, index }: { app: Shroud; index: number }) {
   const proof = app.proofs.find((item) => item.index === index)
   const [scan, setScan] = useState<Scan>({ state: 'idle' })
-  useEffect(() => setScan({ state: 'idle' }), [index])
 
   if (!app.scanned.proofs) return <section className={styles.page}><Text className={styles.empty}>Loading proof…</Text></section>
   if (!proof) return (

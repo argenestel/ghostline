@@ -29,7 +29,7 @@ export default function App() {
         <main id="main" tabIndex={-1} className={styles.pageMain}>
           {route.page === 'leaderboard' && <Leaderboard app={app} />}
           {route.page === 'proofs' && <Proofs app={app} trader={route.trader} />}
-          {route.page === 'proof' && <ProofDetail app={app} index={route.index} />}
+          {route.page === 'proof' && <ProofDetail key={route.index} app={app} index={route.index} />}
         </main>
       )}
       <footer className={styles.footer}>

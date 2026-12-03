@@ -42,13 +42,25 @@ cd ghostline_mxe && arcium deploy --skip-deploy --cluster-offset 456 --recovery-
 
 ```sh
 export RPC_URL=https://api.devnet.solana.com KEYPAIR=~/.config/solana/id.json CLUSTER_OFFSET=456
-yarn ts-node scripts/setup.ts 150000000   # idempotent: market, config, comp def, circuit upload (resumes after 429s)
-yarn ts-node scripts/smoke-devnet.ts      # full round trip with fresh wallets: arm, safe check, fire, execute
-yarn ts-node scripts/keeper.ts            # standalone keeper
-yarn ts-node scripts/inspect.ts           # dump every private stop and any stuck computation
+# Idempotent: v2 market + dUSDC mint/vault + house liquidity, config_v2, check_stop_reveal comp def and circuit upload.
+yarn ts-node scripts/setup.ts <initial-mark-micro-usd> <oracle-pubkey>
+# Relayer, keeper and labelled bots in one process. Keys come from the gitignored repo-root .keys/ folder.
+yarn ts-node scripts/operator.ts                          # ROLES=relayer,keeper,bots BOTS=8 PACE=3
+yarn ts-node scripts/status.ts                            # mark age, private stops, proof count
 ```
 
-The public devnet RPC rate-limits (429). Setup and the app retry, but a dedicated devnet RPC is smoother.
+`operator.ts` roles:
+- **relayer** posts the median SOL/USD of Coinbase, Binance and Kraken as the mark (oracle authority `.keys/oracle.json`).
+  Orders need a mark newer than 150 slots, so the venue stops trading if the relayer stops.
+- **keeper** (`.keys/keeper.json`, permissionless) runs MPC checks when the mark leaves a stop's checked range
+  (10 min heartbeat otherwise), executes fired stops (writing a `Proof`), liquidates, and cranks public stops.
+  Budget roughly 0.25 SOL/hour of fees on devnet.
+- **bots** (`.keys/bots/`) trade with private and public stops. They are listed in `app/public/bots.json`
+  and labelled "Bot" in the app; their PnL is real on-chain PnL against the venue.
+
+`PACE` slows every loop; it defaults to 3 on the public RPC, which rate-limits hard (429). Use a dedicated devnet RPC
+(`RPC_URL` here, `VITE_RPC_URL` in `app/.env.local`) and `PACE=1` for a livelier market.
+RPC airdrops are closed on devnet (HTTP 410); fund wallets from https://faucet.solana.com.
 
 ## Measured on devnet (2026-12-03)
 

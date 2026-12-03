@@ -18,7 +18,12 @@ import {
   getGhostlineProgram,
   getMarketAddress,
   getPaperPerpsProgram,
+  getAtaAddress,
+  getMintAddress,
+  getProofAddress,
   getStopAddress,
+  getTraderAddress,
+  getVaultAddress,
   HALF_SPREAD_BPS,
   initCheckStopCompDef,
   initMarket,
@@ -37,7 +42,7 @@ const options = {
   preflightCommitment: "confirmed",
 } as const;
 
-describe("Ghostline encrypted stop-loss", () => {
+describe("Shroud private stop (reveal-on-fire, proofs)", () => {
   const provider = anchor.AnchorProvider.env();
   const program = getGhostlineProgram(provider);
   const venue = getPaperPerpsProgram(provider);
@@ -53,32 +58,42 @@ describe("Ghostline encrypted stop-loss", () => {
   );
   const keeperProgram = getGhostlineProgram(keeperProvider);
   const traderIndex = 0;
-  const [trader] = anchor.web3.PublicKey.findProgramAddressSync(
-    [Buffer.from("trader"), owner.toBuffer(), Buffer.from([traderIndex])],
-    venue.programId
-  );
+  const trader = getTraderAddress(venue.programId, market, owner, traderIndex);
+  const mint = getMintAddress(venue.programId, market);
+  const vault = getVaultAddress(venue.programId, market);
+  let publishTs = Math.floor(Date.now() / 1000);
   const stop = getStopAddress(program.programId, trader);
   const delegate = getDelegateAddress(program.programId, trader);
   const eventParser = new anchor.EventParser(program.programId, program.coder);
-  const executeAccounts = {
+  const executeAccounts = async () => ({
+    payer: keeper.publicKey,
     config,
     market,
     trader,
     delegate,
     stop,
+    proof: getProofAddress(program.programId, (await program.account.config.fetch(config, "confirmed")).proofCount),
     venueProgram: venue.programId,
-  };
+  });
   let mxePublicKey: Uint8Array;
 
   before(async () => {
-    await initMarket(venue, market, owner, new anchor.BN(INITIAL_MARK));
+    // The test wallet is also the oracle authority, so it can move the mark like the relayer does.
+    await initMarket(venue, market, owner, new anchor.BN(INITIAL_MARK), owner);
+    await venue.methods
+      .seedHouse(new anchor.BN(1_000_000_000_000))
+      .accountsPartial({ market, admin: owner, collateralMint: mint, vault })
+      .rpc(options);
     await venue.methods
       .registerTrader(traderIndex)
       .accountsPartial({ market, trader, authority: owner })
       .rpc(options);
+    const amount = new anchor.BN(1_000_000_000);
+    const ata = getAtaAddress(owner, mint);
     await venue.methods
-      .demoDeposit(new anchor.BN(1_000_000_000))
-      .accountsPartial({ trader, authority: owner })
+      .deposit(amount)
+      .accountsPartial({ market, trader, authority: owner, collateralMint: mint, vault, ata })
+      .preInstructions([await venue.methods.faucet(amount).accountsPartial({ market, collateralMint: mint, ata, wallet: owner }).instruction()])
       .rpc(options);
     await openLong();
 
@@ -133,7 +148,7 @@ describe("Ghostline encrypted stop-loss", () => {
     await expectProgramError(
       keeperProgram.methods
         .executeFired()
-        .accountsPartial(executeAccounts)
+        .accountsPartial(await executeAccounts())
         .rpc(options),
       "StopNotFired"
     );
@@ -148,13 +163,10 @@ describe("Ghostline encrypted stop-loss", () => {
     expect(armed.lastCheckMark.toNumber()).to.equal(INITIAL_MARK);
     expect(armed.lowCheckedMark.toNumber()).to.equal(INITIAL_MARK);
     expect(armed.highCheckedMark.toNumber()).to.equal(INITIAL_MARK);
+    // A safe check reveals nothing about the level.
+    expect(armed.revealedPrice.toNumber()).to.equal(0);
 
-    for (const mark of [148_000_000, 146_000_000, TRIGGER_MARK]) {
-      await venue.methods
-        .demoMoveMark(new anchor.BN(mark))
-        .accountsPartial({ market })
-        .rpc(options);
-    }
+    for (const mark of [148_000_000, 146_000_000, TRIGGER_MARK]) await postMark(mark);
     const settings = await program.account.config.fetch(config, "confirmed");
     await waitForSlot(
       armed.lastCheckSlot.add(settings.checkCooldownSlots).toNumber()
@@ -173,13 +185,17 @@ describe("Ghostline encrypted stop-loss", () => {
     expect(firedEvent.data.stop.toBase58()).to.equal(stop.toBase58());
     expect(firedEvent.data.trader.toBase58()).to.equal(trader.toBase58());
     expect(firedEvent.data.mark.toString()).to.equal(String(TRIGGER_MARK));
+    expect(firedEvent.data.triggerPrice.toString()).to.equal(String(TRIGGER_MARK));
+    expect(firedEvent.data.isTp).to.equal(false);
+    expect(fired.revealedPrice.toNumber()).to.equal(TRIGGER_MARK);
     expect(firedEvent.data.slot.toString()).to.equal(
       fired.firedSlot.toString()
     );
 
+    const accounts = await executeAccounts();
     const executeSignature = await keeperProgram.methods
       .executeFired()
-      .accountsPartial(executeAccounts)
+      .accountsPartial(accounts)
       .rpc(options);
     const executed = await program.account.ghostStop.fetch(stop, "confirmed");
     const position = await venue.account.trader.fetch(trader, "confirmed");
@@ -190,6 +206,14 @@ describe("Ghostline encrypted stop-loss", () => {
     expect(position.baseLots.isZero()).to.equal(true);
     expect(executed.status).to.equal(EXECUTED);
     expect(executed.execPrice.toNumber()).to.equal(expectedFill);
+
+    // The permanent public record matches the stop's ciphertext fingerprint and revealed level.
+    const proof = await program.account.proof.fetch(accounts.proof, "confirmed");
+    expect(proof.triggerPrice.toNumber()).to.equal(TRIGGER_MARK);
+    expect(proof.fillPrice.toNumber()).to.equal(expectedFill);
+    expect(proof.isLong).to.equal(true);
+    expect(Buffer.from(proof.ctHash).equals(Buffer.from(armed.ctHash))).to.equal(true);
+    expect(proof.firedSlot.toString()).to.equal(fired.firedSlot.toString());
     const executeEvents = await transactionEvents(
       executeSignature,
       "ExecuteFired"
@@ -265,28 +289,39 @@ describe("Ghostline encrypted stop-loss", () => {
 
   async function armStop() {
     const delegateTrader = await venue.methods
-      .delegateTrader(delegate)
-      .accountsPartial({ trader, authority: owner })
+      .delegateTrader()
+      .accountsPartial({ trader, authority: owner, newPositionAuthority: delegate })
       .instruction();
     await createStop(program, owner)
       .preInstructions([delegateTrader])
       .rpc(options);
   }
 
+  /** Posts a mark as the oracle authority (strictly increasing publish time, within the 10% bound). */
+  async function postMark(mark: number) {
+    publishTs += 1;
+    await venue.methods
+      .updateMark(new anchor.BN(mark), new anchor.BN(publishTs))
+      .accountsPartial({ market, oracleAuthority: owner })
+      .rpc(options);
+  }
+
   async function openLong() {
+    // Orders need a fresh mark; refresh it at the current price first.
+    await postMark((await venue.account.market.fetch(market, "confirmed")).markPrice.toNumber());
     await venue.methods
       .placeMarketOrder(
         0,
         new anchor.BN(POSITION_LOTS),
         new anchor.BN(200_000_000),
-        false
+        0
       )
       .accountsPartial({ market, trader, signer: owner })
       .rpc(options);
   }
 
   function checkStop(client: typeof program, offset: anchor.BN) {
-    return client.methods.checkStop(offset).accountsPartial({
+    return client.methods.checkStopReveal(offset).accountsPartial({
       ...getCheckStopAccounts(
         program.programId,
         clusterOffset,
@@ -320,7 +355,7 @@ describe("Ghostline encrypted stop-loss", () => {
         const logs = metadata?.logMessages;
         if (
           metadata?.err === null &&
-          logs?.includes("Program log: Instruction: CheckStopCallback")
+          logs?.includes("Program log: Instruction: CheckStopRevealCallback")
         ) {
           return [...eventParser.parseLogs(logs)];
         }
