@@ -10,10 +10,16 @@ pub enum ErrorCode {
     InvalidPrice,
     #[msg("The spread and maintenance margin must be below 10,000 bps")]
     InvalidMarketConfig,
-    #[msg("The mark move exceeds the market's per-call bound")]
+    #[msg("The mark update moves more than the per-update sanity bound")]
     MarkMoveTooLarge,
-    #[msg("A deposit cannot exceed 100,000 USDC")]
-    DepositTooLarge,
+    #[msg("Mark updates must have a strictly increasing publish time")]
+    StalePublishTime,
+    #[msg("The mark price is stale; wait for the price relayer")]
+    StaleMark,
+    #[msg("A faucet claim cannot exceed 10,000 dUSDC")]
+    FaucetTooLarge,
+    #[msg("This wallet claimed from the faucet recently")]
+    FaucetCooldown,
     #[msg("Insufficient collateral")]
     InsufficientCollateral,
     #[msg("Equity is below the initial margin requirement")]
@@ -30,6 +36,8 @@ pub enum ErrorCode {
     InvalidStopKind,
     #[msg("The native stop is inactive, flat, or has not reached its trigger")]
     NotTriggered,
+    #[msg("The trader is above maintenance margin")]
+    NotLiquidatable,
     #[msg("The arithmetic result is out of range")]
     MathOverflow,
 }

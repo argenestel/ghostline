@@ -2,6 +2,8 @@ use anchor_lang::prelude::*;
 
 use crate::{error::ErrorCode, math, state::*};
 
+pub(crate) const LIQUIDATION_PENALTY_BPS: i128 = 50;
+
 #[derive(Clone, Copy)]
 pub(crate) enum Side {
     Buy = 0,
@@ -133,10 +135,12 @@ pub(crate) fn execute_trade(
         require_initial_margin(collateral, new_lots, entry_price, market.mark_price)?;
     }
 
-    trader.sequence = trader
-        .sequence
-        .checked_add(1)
-        .ok_or(ErrorCode::MathOverflow)?;
+    let fill_pnl = i64::try_from(realized_pnl.checked_sub(trader.realized_pnl).ok_or(ErrorCode::MathOverflow)?)
+        .map_err(|_| ErrorCode::MathOverflow)?;
+    record_fill(trader, lots, fill_price)?;
+    if old_lots == 0 {
+        trader.position_epoch = trader.position_epoch.checked_add(1).ok_or(ErrorCode::MathOverflow)?;
+    }
     trader.collateral = collateral;
     trader.realized_pnl = realized_pnl;
     trader.base_lots = new_lots;
@@ -147,6 +151,67 @@ pub(crate) fn execute_trade(
         lots,
         price: fill_price,
         remaining_base_lots: new_lots,
+        realized_pnl: fill_pnl,
     });
+    Ok(())
+}
+
+/// Leaderboard counters shared by every fill path.
+pub(crate) fn record_fill(trader: &mut Trader, lots: u64, fill_price: u64) -> Result<()> {
+    let notional = u128::from(lots)
+        .checked_mul(u128::from(fill_price))
+        .and_then(|value| value.checked_div(math::LOTS_PER_SOL as u128))
+        .and_then(|value| u64::try_from(value).ok())
+        .ok_or(ErrorCode::MathOverflow)?;
+    trader.volume_quote = trader.volume_quote.saturating_add(notional);
+    trader.trade_count = trader.trade_count.saturating_add(1);
+    trader.last_fill_price = fill_price;
+    trader.sequence = trader.sequence.checked_add(1).ok_or(ErrorCode::MathOverflow)?;
+    Ok(())
+}
+
+/// Close a position below maintenance margin at the touch, charge the penalty to insurance,
+/// and record any shortfall as bad debt. Collateral never goes negative.
+pub(crate) fn liquidate_position(market: &mut Account<Market>, trader: &mut Account<Trader>) -> Result<()> {
+    let lots = trader.base_lots;
+    require!(lots != 0, ErrorCode::NotLiquidatable);
+    let healthy = math::has_margin(trader.collateral, lots, trader.entry_price, market.mark_price, market.maintenance_margin_bps)
+        .ok_or(ErrorCode::MathOverflow)?;
+    require!(!healthy, ErrorCode::NotLiquidatable);
+
+    let side = if lots > 0 { Side::Sell } else { Side::Buy };
+    let fill_price = side.fill_price(market)?;
+    let size = lots.unsigned_abs();
+    let pnl = math::pnl(lots, trader.entry_price, fill_price).ok_or(ErrorCode::MathOverflow)?;
+    let notional = i128::from(size)
+        .checked_mul(i128::from(fill_price))
+        .and_then(|value| value.checked_div(math::LOTS_PER_SOL))
+        .ok_or(ErrorCode::MathOverflow)?;
+    let penalty = notional.checked_mul(LIQUIDATION_PENALTY_BPS).and_then(|v| v.checked_div(i128::from(math::BPS_DENOMINATOR)))
+        .ok_or(ErrorCode::MathOverflow)?;
+
+    let mut remaining = i128::from(trader.collateral).checked_add(pnl).ok_or(ErrorCode::MathOverflow)?;
+    let collected = penalty.min(remaining.max(0));
+    remaining -= collected;
+    let shortfall = (-remaining).max(0);
+    let remaining = u64::try_from(remaining.max(0)).map_err(|_| ErrorCode::MathOverflow)?;
+    let collected = u64::try_from(collected).map_err(|_| ErrorCode::MathOverflow)?;
+    let shortfall = u64::try_from(shortfall).map_err(|_| ErrorCode::MathOverflow)?;
+
+    market.insurance = market.insurance.saturating_add(collected);
+    market.bad_debt = market.bad_debt.saturating_add(shortfall);
+    market.total_collateral = market.total_collateral
+        .saturating_sub(trader.collateral)
+        .saturating_add(remaining);
+
+    let fill_pnl = i64::try_from(pnl).map_err(|_| ErrorCode::MathOverflow)?;
+    record_fill(trader, size, fill_price)?;
+    trader.realized_pnl = trader.realized_pnl.saturating_add(fill_pnl);
+    trader.collateral = remaining;
+    trader.base_lots = 0;
+    trader.entry_price = 0;
+    trader.liquidations = trader.liquidations.saturating_add(1);
+    emit!(Fill { trader: trader.key(), side: side as u8, lots: size, price: fill_price, remaining_base_lots: 0, realized_pnl: fill_pnl });
+    emit!(Liquidation { market: market.key(), trader: trader.key(), penalty: collected, insurance_collected: collected, bad_debt: shortfall });
     Ok(())
 }

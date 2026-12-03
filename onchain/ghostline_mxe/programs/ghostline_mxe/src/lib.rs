@@ -1,9 +1,14 @@
 use anchor_lang::prelude::*;
 use arcium_anchor::prelude::*;
 use arcium_client::idl::arcium::types::CallbackAccount;
+use solana_nostd_sha256::hashv;
 use paper_perps::{self as venue, program::PaperPerps, Market, Trader};
 
-const COMP_DEF_OFFSET_CHECK_STOP: u32 = comp_def_offset("check_stop");
+const COMP_DEF_OFFSET_CHECK_STOP: u32 = comp_def_offset("check_stop_reveal");
+/// v2 config: points at the v2 venue market (oracle-fed mark, SPL collateral) and counts proofs.
+const CONFIG_SEED: &[u8] = b"config_v2";
+/// Phoenix `OrderFlags::ReduceOnly`, as implemented by the venue.
+const REDUCE_ONLY: u8 = venue::REDUCE_ONLY;
 const DEFAULT_CHECK_COOLDOWN_SLOTS: u64 = 2;
 const DEFAULT_PENDING_TIMEOUT_SLOTS: u64 = 150;
 const DEFAULT_MAX_SLIPPAGE_BPS: u16 = 200;
@@ -29,12 +34,13 @@ pub mod ghostline_mxe {
             check_cooldown_slots: DEFAULT_CHECK_COOLDOWN_SLOTS,
             pending_timeout_slots: DEFAULT_PENDING_TIMEOUT_SLOTS,
             max_slippage_bps: DEFAULT_MAX_SLIPPAGE_BPS,
+            proof_count: 0,
             bump: ctx.bumps.config,
         });
         Ok(())
     }
 
-    pub fn init_check_stop_comp_def(ctx: Context<InitCheckStopCompDef>) -> Result<()> {
+    pub fn init_check_stop_reveal_comp_def(ctx: Context<InitCheckStopCompDef>) -> Result<()> {
         init_computation_def(ctx.accounts, None)?;
         Ok(())
     }
@@ -58,6 +64,7 @@ pub mod ghostline_mxe {
             ErrorCode::SlippageTooHigh
         );
 
+        let ct_hash = hashv(&[&ct_price, &ct_is_tp, &nonce.to_le_bytes()]);
         stop.set_inner(GhostStop {
             owner: ctx.accounts.owner.key(),
             trader: ctx.accounts.trader.key(),
@@ -82,12 +89,15 @@ pub mod ghostline_mxe {
             fired_slot: 0,
             exec_price: 0,
             exec_slot: 0,
+            revealed_price: 0,
+            revealed_is_tp: false,
+            ct_hash,
             bump: ctx.bumps.stop,
         });
         Ok(())
     }
 
-    pub fn check_stop(ctx: Context<CheckStop>, computation_offset: u64) -> Result<()> {
+    pub fn check_stop_reveal(ctx: Context<CheckStop>, computation_offset: u64) -> Result<()> {
         let now = Clock::get()?.slot;
         let config = &ctx.accounts.config;
         let stop = &mut ctx.accounts.stop;
@@ -139,7 +149,7 @@ pub mod ghostline_mxe {
             ctx.accounts,
             computation_offset,
             args,
-            vec![CheckStopCallback::callback_ix(
+            vec![CheckStopRevealCallback::callback_ix(
                 computation_offset,
                 &ctx.accounts.mxe_account,
                 &callback_accounts,
@@ -151,10 +161,10 @@ pub mod ghostline_mxe {
         Ok(())
     }
 
-    #[arcium_callback(encrypted_ix = "check_stop")]
-    pub fn check_stop_callback(
-        ctx: Context<CheckStopCallback>,
-        output: SignedComputationOutputs<CheckStopOutput>,
+    #[arcium_callback(encrypted_ix = "check_stop_reveal")]
+    pub fn check_stop_reveal_callback(
+        ctx: Context<CheckStopRevealCallback>,
+        output: SignedComputationOutputs<CheckStopRevealOutput>,
     ) -> Result<()> {
         let output = output.verify_output(
             &ctx.accounts.cluster_account,
@@ -182,18 +192,23 @@ pub mod ghostline_mxe {
         .map_err(|_| ErrorCode::InvalidStop)?;
         require_keys_eq!(stop_account.key(), stop_key, ErrorCode::InvalidStop);
 
-        let CheckStopOutput { field_0: fired } =
-            output.map_err(|_| ErrorCode::AbortedComputation)?;
+        let CheckStopRevealOutput {
+            field_0: CheckStopRevealOutputStruct0 { field_0: fired, field_1: revealed_price, field_2: revealed_is_tp },
+        } = output.map_err(|_| ErrorCode::AbortedComputation)?;
         let now = Clock::get()?.slot;
         if fired {
             stop.status = FIRED;
             stop.fired_mark = stop.pending_mark;
             stop.fired_slot = now;
+            stop.revealed_price = revealed_price;
+            stop.revealed_is_tp = revealed_is_tp;
             emit!(StopFired {
                 stop: stop_key,
                 trader: stop.trader,
                 mark: stop.fired_mark,
                 slot: now,
+                trigger_price: revealed_price,
+                is_tp: revealed_is_tp,
             });
         } else {
             stop.status = ARMED;
@@ -237,6 +252,8 @@ pub mod ghostline_mxe {
             venue::math::price_with_bps(market.mark_price, market.half_spread_bps, buy_to_close)
                 .ok_or(ErrorCode::MathOverflow)?;
         let trader_key = trader.key();
+        let base_lots_closed = trader.base_lots.unsigned_abs();
+        let pnl_before = trader.realized_pnl;
         let delegate_bump = [ctx.bumps.delegate];
         let delegate_seeds = &[b"delegate".as_ref(), trader_key.as_ref(), &delegate_bump];
         let signer_seeds = &[delegate_seeds.as_slice()];
@@ -254,7 +271,7 @@ pub mod ghostline_mxe {
             order_side,
             trader.base_lots.unsigned_abs(),
             limit_price,
-            true,
+            REDUCE_ONLY,
         )?;
 
         ctx.accounts.trader.reload()?;
@@ -265,12 +282,39 @@ pub mod ghostline_mxe {
         stop.status = EXECUTED;
         stop.exec_price = fill_price;
         stop.exec_slot = Clock::get()?.slot;
+        let realized_pnl = ctx.accounts.trader.realized_pnl.saturating_sub(pnl_before);
         emit!(StopExecuted {
             stop: stop.key(),
             trader: trader_key,
             price: stop.exec_price,
             slot: stop.exec_slot,
         });
+
+        // Permanent public record: armed as ciphertext `ct_hash`, revealed only at `fired_slot`.
+        let config = &mut ctx.accounts.config;
+        let index = config.proof_count;
+        config.proof_count = index.checked_add(1).ok_or(ErrorCode::MathOverflow)?;
+        ctx.accounts.proof.set_inner(Proof {
+            index,
+            owner: stop.owner,
+            trader: trader_key,
+            stop: stop.key(),
+            is_long,
+            trigger_price: stop.revealed_price,
+            is_tp: stop.revealed_is_tp,
+            armed_slot: stop.created_slot,
+            fired_slot: stop.fired_slot,
+            executed_slot: stop.exec_slot,
+            fired_mark: stop.fired_mark,
+            fill_price: stop.exec_price,
+            base_lots: base_lots_closed,
+            checks: stop.checks,
+            slippage_bps: stop.slippage_bps,
+            ct_hash: stop.ct_hash,
+            realized_pnl,
+            bump: ctx.bumps.proof,
+        });
+        emit!(ProofRecorded { index, proof: ctx.accounts.proof.key(), stop: stop.key(), trader: trader_key });
         Ok(())
     }
 
@@ -299,6 +343,7 @@ pub struct Config {
     pub check_cooldown_slots: u64,
     pub pending_timeout_slots: u64,
     pub max_slippage_bps: u16,
+    pub proof_count: u64,
     pub bump: u8,
 }
 
@@ -328,7 +373,42 @@ pub struct GhostStop {
     pub fired_slot: u64,
     pub exec_price: u64,
     pub exec_slot: u64,
+    pub revealed_price: u64,
+    pub revealed_is_tp: bool,
+    pub ct_hash: [u8; 32],
     pub bump: u8,
+}
+
+/// Public proof that a private stop was hidden until it fired. Never closed.
+#[account]
+#[derive(InitSpace)]
+pub struct Proof {
+    pub index: u64,
+    pub owner: Pubkey,
+    pub trader: Pubkey,
+    pub stop: Pubkey,
+    pub is_long: bool,
+    pub trigger_price: u64,
+    pub is_tp: bool,
+    pub armed_slot: u64,
+    pub fired_slot: u64,
+    pub executed_slot: u64,
+    pub fired_mark: u64,
+    pub fill_price: u64,
+    pub base_lots: u64,
+    pub checks: u32,
+    pub slippage_bps: u16,
+    pub ct_hash: [u8; 32],
+    pub realized_pnl: i64,
+    pub bump: u8,
+}
+
+#[event]
+pub struct ProofRecorded {
+    pub index: u64,
+    pub proof: Pubkey,
+    pub stop: Pubkey,
+    pub trader: Pubkey,
 }
 
 impl GhostStop {
@@ -341,7 +421,7 @@ impl GhostStop {
 pub struct InitConfig<'info> {
     #[account(mut)]
     pub admin: Signer<'info>,
-    #[account(init, payer = admin, space = 8 + Config::INIT_SPACE, seeds = [b"config"], bump)]
+    #[account(init, payer = admin, space = 8 + Config::INIT_SPACE, seeds = [CONFIG_SEED], bump)]
     pub config: Account<'info, Config>,
     #[account(has_one = admin @ ErrorCode::UnauthorizedAdmin)]
     pub market: Account<'info, Market>,
@@ -353,7 +433,7 @@ pub struct InitConfig<'info> {
 pub struct CreateStop<'info> {
     #[account(mut)]
     pub owner: Signer<'info>,
-    #[account(seeds = [b"config"], bump = config.bump)]
+    #[account(seeds = [CONFIG_SEED], bump = config.bump)]
     pub config: Account<'info, Config>,
     #[account(
         constraint = trader.authority == owner.key() @ ErrorCode::UnauthorizedOwner,
@@ -375,13 +455,13 @@ pub struct CreateStop<'info> {
     pub system_program: Program<'info, System>,
 }
 
-#[queue_computation_accounts("check_stop", payer)]
+#[queue_computation_accounts("check_stop_reveal", payer)]
 #[derive(Accounts)]
 #[instruction(computation_offset: u64)]
 pub struct CheckStop<'info> {
     #[account(mut)]
     pub payer: Signer<'info>,
-    #[account(seeds = [b"config"], bump = config.bump, has_one = market @ ErrorCode::WrongMarket)]
+    #[account(seeds = [CONFIG_SEED], bump = config.bump, has_one = market @ ErrorCode::WrongMarket)]
     pub config: Box<Account<'info, Config>>,
     pub market: Box<Account<'info, Market>>,
     #[account(has_one = market @ ErrorCode::WrongMarket)]
@@ -426,9 +506,9 @@ pub struct CheckStop<'info> {
     pub arcium_program: Program<'info, Arcium>,
 }
 
-#[callback_accounts("check_stop")]
+#[callback_accounts("check_stop_reveal")]
 #[derive(Accounts)]
-pub struct CheckStopCallback<'info> {
+pub struct CheckStopRevealCallback<'info> {
     pub arcium_program: Program<'info, Arcium>,
     #[account(address = derive_comp_def_pda!(COMP_DEF_OFFSET_CHECK_STOP))]
     pub comp_def_account: Account<'info, ComputationDefinitionAccount>,
@@ -448,7 +528,7 @@ pub struct CheckStopCallback<'info> {
     pub stop: UncheckedAccount<'info>,
 }
 
-#[init_computation_definition_accounts("check_stop", payer)]
+#[init_computation_definition_accounts("check_stop_reveal", payer)]
 #[derive(Accounts)]
 pub struct InitCheckStopCompDef<'info> {
     #[account(mut)]
@@ -470,8 +550,11 @@ pub struct InitCheckStopCompDef<'info> {
 
 #[derive(Accounts)]
 pub struct ExecuteFired<'info> {
+    #[account(mut)]
+    pub payer: Signer<'info>,
     #[account(
-        seeds = [b"config"],
+        mut,
+        seeds = [CONFIG_SEED],
         bump = config.bump,
         has_one = venue_program,
         has_one = market @ ErrorCode::WrongMarket,
@@ -491,7 +574,11 @@ pub struct ExecuteFired<'info> {
         has_one = market @ ErrorCode::WrongMarket,
     )]
     pub stop: Account<'info, GhostStop>,
+    #[account(init, payer = payer, space = 8 + Proof::INIT_SPACE,
+        seeds = [b"proof", config.proof_count.to_le_bytes().as_ref()], bump)]
+    pub proof: Account<'info, Proof>,
     pub venue_program: Program<'info, PaperPerps>,
+    pub system_program: Program<'info, System>,
 }
 
 #[derive(Accounts)]
@@ -526,6 +613,8 @@ pub struct StopFired {
     pub trader: Pubkey,
     pub mark: u64,
     pub slot: u64,
+    pub trigger_price: u64,
+    pub is_tp: bool,
 }
 
 #[event]
@@ -546,7 +635,7 @@ pub enum ErrorCode {
     WrongMarket,
     #[msg("The stop refers to a different venue trader")]
     WrongTrader,
-    #[msg("The venue trader must delegate to the Ghostline PDA")]
+    #[msg("The venue trader must delegate to the Shroud PDA")]
     InvalidDelegate,
     #[msg("This trader already has an active stop")]
     StopAlreadyActive,
