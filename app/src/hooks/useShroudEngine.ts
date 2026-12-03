@@ -4,11 +4,14 @@ import { useAnchorWallet, useWallet } from '@solana/wallet-adapter-react'
 import { notifications } from '@mantine/notifications'
 import { connection, loadBurner, makeProvider, makeWalletProvider } from '../wallet'
 import { Venue, liqPrice, type MarketState, type NativeStopState, type TraderState } from '../venue'
-import { Ghost, loadReceipt, delegatePda, configPda, type GhostStopState } from '../ghost'
+import { Ghost, loadReceipt, delegatePda, configPda, type GhostStopState, type ProofState } from '../ghost'
 import { explorerTx, LOTS_PER_SOL, MICRO, sol, usd } from '../config'
-import { appendHistory, loadHistory, mergeHistory, saveHistory, seedHistory } from '../history'
+import { appendHistory, loadHistory, mergeHistory, saveHistory, seedHistory, seedReference } from '../history'
 import { errText } from '../format'
 import type { LogItem, Tab } from '../types'
+
+/** Devnet trading bots, published by the operator so the app can label them. */
+export type BotInfo = { owner: string; trader: string; name: string; strategy: string }
 
 export const LIVE = [1, 2, 3]
 export const KEEPER_MIN = 0.005
@@ -39,7 +42,10 @@ export function useShroudEngine() {
   const [traders, setTraders] = useState<TraderState[]>([])
   const [natives, setNatives] = useState<NativeStopState[]>([])
   const [privateStops, setPrivateStops] = useState<GhostStopState[]>([])
-  const [scanned, setScanned] = useState({ traders: false, privateStops: false, natives: false })
+  const [proofs, setProofs] = useState<ProofState[]>([])
+  const [bots, setBots] = useState<Map<string, BotInfo>>(new Map())
+  const [walletUsdc, setWalletUsdc] = useState(0)
+  const [scanned, setScanned] = useState({ traders: false, privateStops: false, natives: false, proofs: false })
   const [history, setHistory] = useState(loadHistory)
   const [rpcErr, setRpcErr] = useState<string | null>(null)
   const [slot, setSlot] = useState(0)
@@ -75,7 +81,7 @@ export function useShroudEngine() {
     const scan = async () => {
       if (document.hidden || scanning.current) return
       scanning.current = true
-      const source = scanSource.current++ % 3
+      const source = scanSource.current++ % 4
       try {
         // These scans are market-wide and remain valid if the selected wallet changes.
         if (source === 0) {
@@ -84,9 +90,13 @@ export function useShroudEngine() {
         } else if (source === 1) {
           setPrivateStops(await ghost.fetchAllStops())
           setScanned((state) => state.privateStops ? state : { ...state, privateStops: true })
-        } else {
+        } else if (source === 2) {
           setNatives(await venue.fetchAllNativeStops())
           setScanned((state) => state.natives ? state : { ...state, natives: true })
+        } else {
+          setProofs(await ghost.fetchAllProofs())
+          setScanned((state) => state.proofs ? state : { ...state, proofs: true })
+          setWalletUsdc(await venue.walletBalance())
         }
       } catch { /* A later scheduled scan retries. */ }
       finally { scanning.current = false }
@@ -117,7 +127,7 @@ export function useShroudEngine() {
         }
 
         const tick = scanTick.current++
-        if (tick < 3 || tick % 6 === 0) void scan()
+        if (tick < 4 || tick % 5 === 0) void scan()
       } catch (error) {
         if (!disposed && ++failures >= 3) setRpcErr(errText(error))
       } finally { polling.current = false }
@@ -127,6 +137,15 @@ export function useShroudEngine() {
     const clock = setInterval(() => { if (!document.hidden) setNow(Date.now()) }, 1000)
     return () => { disposed = true; clearTimeout(initialPoll); clearInterval(interval); clearInterval(clock) }
   }, [venue, ghost, owner, burner])
+
+  useEffect(() => {
+    let disposed = false
+    void seedReference().then((seed) => { if (!disposed && seed.length) setHistory((points) => saveHistory(mergeHistory(seed, points))) })
+    void fetch('/bots.json').then((response) => response.ok ? response.json() : { bots: [] }).then((data: { bots: BotInfo[] }) => {
+      if (!disposed) setBots(new Map(data.bots.map((bot) => [bot.trader, bot])))
+    }).catch(() => { /* No registry: nobody is labelled a bot. */ })
+    return () => { disposed = true }
+  }, [])
 
   useEffect(() => {
     let disposed = false
@@ -232,13 +251,11 @@ export function useShroudEngine() {
     instructions.push(await venue.orderIx(pos > 0 ? 1 : 0, Math.abs(pos), mark, true))
     return send(instructions)
   })
-  const walkToStop = () => {
-    if (!receipt || !mark || !pos || !live || stopReached) return
-    const target = Math.round(receipt.price * (stopBelow ? 0.997 : 1.003))
-    const next = stopBelow ? Math.max(target, Math.ceil(mark * 0.981)) : Math.min(target, Math.floor(mark * 1.019))
-    return run(next === target ? 'Moved the devnet demo price through your private stop' : 'Moved the devnet demo price toward your private stop', () => venue.moveMark(next))
-  }
-  const movePrice = (percent: number) => run(`Moved the devnet demo price ${percent > 0 ? '+' : '−'}${Math.abs(percent)}%`, () => venue.moveMark(mark * (1 + percent / 100)))
+  /** Devnet faucet: 10,000 dUSDC straight into collateral (registers the account first if needed). */
+  const getFunds = () => run('Added 10,000 dUSDC', async () => send([...(me ? [] : [await venue.registerIx()]), ...await venue.faucetDepositIxs()]))
+  const withdraw = (usdc: number) => run(`Withdrew ${usdc.toLocaleString()} dUSDC`, async () => send([await venue.withdrawIx(usdc)]))
+  /** Orders need a mark newer than the market's staleness window; the relayer keeps it fresh. */
+  const markStale = !!market && slot > 0 && slot - market.markSlot > market.maxStalenessSlots
   const airdropOwner = () => run('Requested 1 devnet SOL', async () => {
     const signature = await connection.requestAirdrop(owner, LAMPORTS_PER_SOL)
     await connection.confirmTransaction(signature, 'confirmed')
@@ -265,10 +282,10 @@ export function useShroudEngine() {
 
   return {
     wallet, disconnect, connecting, mode, owner, venue, ghost, provider,
-    tab, setTab, watcher, setWatcher, balance, keeperBal, market, marketObservedAt, configured, me, stop, natives,
+    tab, setTab, watcher, setWatcher, balance, keeperBal, market, marketObservedAt, configured, me, stop, natives, proofs, bots, walletUsdc, markStale,
     allTraders, allPrivateStops, scanned, history, rpcErr, slot, busy, keeperWorking, log, keeperOn, setKeeperOn, pendingAt, now,
     mark, live, receipt, stopReached, pos, liq, upnl, delegated, myNative, oi, livePrivateStops, liveNatives,
-    run, send, keeperTopUp, closePosition, walkToStop, movePrice, airdropOwner, fundKeeper,
+    run, send, keeperTopUp, closePosition, getFunds, withdraw, airdropOwner, fundKeeper,
     checkNow, executeNow, cancelStop, revoke, clearStop, cancelPublicStop, copyAddress,
   }
 }

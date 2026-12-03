@@ -2,21 +2,43 @@ import { BN, Program, type AnchorProvider } from '@anchor-lang/core'
 import { PublicKey, SystemProgram } from '@solana/web3.js'
 import idl from './idl/paper_perps.json'
 import type { PaperPerps } from './idl/paper_perps'
-import { MARKET_SYMBOL, PAPER_PERPS_ID } from './config'
+import { MARKET_SYMBOL, MICRO, PAPER_PERPS_ID } from './config'
 
-/** Client for the paper_perps mock venue (stands in for Phoenix on localnet/devnet). */
-export type MarketState = { address: PublicKey; mark: number; markSlot: number; halfSpreadBps: number; maxMoveBps: number; maintenanceBps: number; admin: PublicKey }
-export type TraderState = { address: PublicKey; authority: PublicKey; positionAuthority: PublicKey; collateral: number; baseLots: number; entry: number; realizedPnl: number; sequence: number }
+/**
+ * Client for the Shroud devnet venue (on-chain name paper_perps). Its interface mirrors Phoenix
+ * perps: DelegateTrader, PlaceMarketOrder with the ReduceOnly flag, an oracle-fed mark.
+ */
+export type MarketState = {
+  address: PublicKey; mark: number; markSlot: number; markPublishTs: number; maxStalenessSlots: number
+  halfSpreadBps: number; maintenanceBps: number; admin: PublicKey; oracle: PublicKey
+  mint: PublicKey; vault: PublicKey; totalCollateral: number; insurance: number; badDebt: number
+}
+export type TraderState = {
+  address: PublicKey; authority: PublicKey; positionAuthority: PublicKey; collateral: number; baseLots: number
+  entry: number; realizedPnl: number; sequence: number; volume: number; trades: number; liquidations: number; createdSlot: number
+}
 export type NativeStopState = { address: PublicKey; trader: PublicKey; trigger: number; kind: number; slippageBps: number; active: boolean }
 
+/** Phoenix `OrderFlags::ReduceOnly`. */
+export const REDUCE_ONLY = 128
+export const FAUCET_AMOUNT = 10_000 // dUSDC per claim (on-chain cap)
+
+const TOKEN_PROGRAM = new PublicKey('TokenkegQfeZyiNwAJbNbGKPFXCWuBvf9Ss623VQ5DA')
+const ATA_PROGRAM = new PublicKey('ATokenGPvbdGVxr1b2hvZbsiqW5xWH25efTNsLJA8knL')
 const enc = new TextEncoder()
 export const symbolBytes = (s: string) => { const b = new Uint8Array(8); b.set(enc.encode(s).slice(0, 8)); return b }
 
-export const marketPda = (symbol = MARKET_SYMBOL) => PublicKey.findProgramAddressSync([enc.encode('market'), symbolBytes(symbol)], PAPER_PERPS_ID)[0]
-export const traderPda = (authority: PublicKey, index = 0) => PublicKey.findProgramAddressSync([enc.encode('trader'), authority.toBytes(), Uint8Array.of(index)], PAPER_PERPS_ID)[0]
+export const marketPda = (symbol = MARKET_SYMBOL) => PublicKey.findProgramAddressSync([enc.encode('market'), enc.encode('v2'), symbolBytes(symbol)], PAPER_PERPS_ID)[0]
+export const traderPda = (authority: PublicKey, index = 0, market = marketPda()) =>
+  PublicKey.findProgramAddressSync([enc.encode('trader'), market.toBytes(), authority.toBytes(), Uint8Array.of(index)], PAPER_PERPS_ID)[0]
 export const nativeStopPda = (trader: PublicKey) => PublicKey.findProgramAddressSync([enc.encode('stop'), trader.toBytes()], PAPER_PERPS_ID)[0]
+export const mintPda = (market = marketPda()) => PublicKey.findProgramAddressSync([enc.encode('mint'), market.toBytes()], PAPER_PERPS_ID)[0]
+export const vaultPda = (market = marketPda()) => PublicKey.findProgramAddressSync([enc.encode('vault'), market.toBytes()], PAPER_PERPS_ID)[0]
+export const ataOf = (owner: PublicKey, mint = mintPda()) =>
+  PublicKey.findProgramAddressSync([owner.toBytes(), TOKEN_PROGRAM.toBytes(), mint.toBytes()], ATA_PROGRAM)[0]
 
-const n = (x: BN | number) => (typeof x === 'number' ? x : x.toNumber())
+const n = (x: BN | number) => (typeof x === 'number' ? x : Number(x.toString()))
+const microBN = (usdc: number) => new BN(Math.round(usdc * MICRO))
 
 export class Venue {
   program: Program<PaperPerps>
@@ -28,6 +50,9 @@ export class Venue {
   get me() { return this.provider.wallet.publicKey }
   get market() { return marketPda() }
   get trader() { return traderPda(this.me) }
+  get mint() { return mintPda() }
+  get vault() { return vaultPda() }
+  get ata() { return ataOf(this.me) }
 
   async fetchMarket(): Promise<MarketState | null> {
     const m = await this.program.account.market.fetchNullable(this.market)
@@ -37,58 +62,59 @@ export class Venue {
     const t = await this.program.account.trader.fetchNullable(addr)
     return t ? toTrader(addr, t) : null
   }
+  /** Wallet dUSDC balance (0 if the token account does not exist yet). */
+  async walletBalance(): Promise<number> {
+    try { return Number((await this.provider.connection.getTokenAccountBalance(this.ata)).value.amount) } catch { return 0 }
+  }
   /** Decode raw account data (from one batched getMultipleAccountsInfo call). */
   decodeMarket(data: Uint8Array | null | undefined) { return data ? this.toMarket(this.program.coder.accounts.decode('market', Buffer.from(data))) : null }
   decodeTrader(addr: PublicKey, data: Uint8Array | null | undefined) { return data ? toTrader(addr, this.program.coder.accounts.decode('trader', Buffer.from(data))) : null }
   // eslint-disable-next-line @typescript-eslint/no-explicit-any
   private toMarket(m: any): MarketState {
-    return { address: this.market, mark: n(m.markPrice), markSlot: n(m.markUpdatedSlot), halfSpreadBps: m.halfSpreadBps, maxMoveBps: m.maxMarkMoveBps, maintenanceBps: m.maintenanceMarginBps, admin: m.admin }
+    return {
+      address: this.market, mark: n(m.markPrice), markSlot: n(m.markUpdatedSlot), markPublishTs: n(m.markPublishTs), maxStalenessSlots: n(m.maxStalenessSlots),
+      halfSpreadBps: m.halfSpreadBps, maintenanceBps: m.maintenanceMarginBps, admin: m.admin, oracle: m.oracleAuthority,
+      mint: m.collateralMint, vault: m.vault, totalCollateral: n(m.totalCollateral), insurance: n(m.insurance), badDebt: n(m.badDebt),
+    }
   }
-  /** Every public native stop on the venue: this is what a watcher can read today. */
+  /** Every public stop on the venue: this is what a watcher can read. */
   async fetchAllNativeStops(): Promise<NativeStopState[]> {
     const all = await this.program.account.nativeStop.all()
     return all.map(({ publicKey, account: s }) => ({ address: publicKey, trader: s.trader, trigger: n(s.triggerPrice), kind: s.kind, slippageBps: s.slippageBps, active: s.active }))
   }
+  /** Every trader on this market (the leaderboard). */
   async fetchAllTraders(): Promise<TraderState[]> {
-    const all = await this.program.account.trader.all()
+    const all = await this.program.account.trader.all([{ memcmp: { offset: 8 + 64, bytes: this.market.toBase58() } }])
     return all.map(({ publicKey, account }) => toTrader(publicKey, account))
   }
 
-  async registerIxs(usdc: number) {
+  /** Devnet faucet (10,000 dUSDC, once per 12 h per wallet) straight into trading collateral. */
+  async faucetDepositIxs(usdc = FAUCET_AMOUNT) {
     return [
-      await this.program.methods.registerTrader(0).accountsPartial({ market: this.market, trader: this.trader, authority: this.me, systemProgram: SystemProgram.programId }).instruction(),
-      await this.program.methods.demoDeposit(new BN(usdc * 1_000_000)).accountsPartial({ trader: this.trader, authority: this.me }).instruction(),
+      await this.program.methods.faucet(microBN(usdc))
+        .accountsPartial({ market: this.market, collateralMint: this.mint, ata: this.ata, wallet: this.me }).instruction(),
+      await this.depositIx(usdc),
     ]
   }
-  /** Market order with a limit 2% through the mark so it always fills in the demo. */
-  async orderIx(side: 0 | 1, lots: number, mark: number, reduceOnly = false) {
-    const limit = side === 0 ? Math.floor(mark * 1.02) : Math.floor(mark * 0.98)
-    return this.program.methods.placeMarketOrder(side, new BN(lots), new BN(limit), reduceOnly)
-      .accountsPartial({ market: this.market, trader: this.trader, signer: this.me }).instruction()
-  }
-
-  /** Register a trader account and credit mock collateral, in one transaction. */
-  async onboard(usdc: number) {
+  async registerIx() {
     return this.program.methods.registerTrader(0)
-      .accountsPartial({ market: this.market, trader: this.trader, authority: this.me, systemProgram: SystemProgram.programId })
-      .postInstructions([await this.program.methods.demoDeposit(new BN(usdc * 1_000_000)).accountsPartial({ trader: this.trader, authority: this.me }).instruction()])
-      .rpc()
+      .accountsPartial({ market: this.market, trader: this.trader, authority: this.me, systemProgram: SystemProgram.programId }).instruction()
   }
-  async deposit(usdc: number) {
-    return this.program.methods.demoDeposit(new BN(usdc * 1_000_000)).accountsPartial({ trader: this.trader, authority: this.me }).rpc()
+  private moveAccounts() {
+    return { market: this.market, trader: this.trader, authority: this.me, collateralMint: this.mint, vault: this.vault, ata: this.ata }
   }
-  /** Market order with a limit 2% through the mark so it always fills in the demo. */
-  async order(side: 0 | 1, lots: number, mark: number, reduceOnly = false) {
-    const limit = side === 0 ? Math.floor(mark * 1.02) : Math.floor(mark * 0.98)
-    return this.program.methods.placeMarketOrder(side, new BN(lots), new BN(limit), reduceOnly)
-      .accountsPartial({ market: this.market, trader: this.trader, signer: this.me }).rpc()
-  }
-  async moveMark(newMark: number) {
-    return this.program.methods.demoMoveMark(new BN(Math.round(newMark))).accountsPartial({ market: this.market }).rpc()
+  async depositIx(usdc: number) { return this.program.methods.deposit(microBN(usdc)).accountsPartial(this.moveAccounts()).instruction() }
+  async withdrawIx(usdc: number) { return this.program.methods.withdraw(microBN(usdc)).accountsPartial(this.moveAccounts()).instruction() }
+
+  /** IOC market order with a price limit `limitBps` through the mark (Phoenix PlaceMarketOrder). */
+  async orderIx(side: 0 | 1, lots: number, mark: number, reduceOnly = false, limitBps = 200) {
+    const limit = side === 0 ? Math.floor(mark * (1 + limitBps / 10_000)) : Math.floor(mark * (1 - limitBps / 10_000))
+    return this.program.methods.placeMarketOrder(side, new BN(lots), new BN(limit), reduceOnly ? REDUCE_ONLY : 0)
+      .accountsPartial({ market: this.market, trader: this.trader, signer: this.me }).instruction()
   }
   async placeNativeStop(trigger: number, kind: 1 | 2, slippageBps: number) {
     return this.program.methods.placeNativeStop(new BN(trigger), kind, slippageBps)
-      .accountsPartial({ trader: this.trader, nativeStop: nativeStopPda(this.trader), signer: this.me, systemProgram: SystemProgram.programId }).rpc()
+      .accountsPartial({ market: this.market, trader: this.trader, nativeStop: nativeStopPda(this.trader), signer: this.me, systemProgram: SystemProgram.programId }).rpc()
   }
   async cancelNativeStop() {
     return this.program.methods.cancelNativeStop().accountsPartial({ trader: this.trader, nativeStop: nativeStopPda(this.trader), signer: this.me }).rpc()
@@ -97,19 +123,26 @@ export class Venue {
     return this.program.methods.crankNativeStop().accountsPartial({ market: this.market, trader, nativeStop: nativeStopPda(trader) }).rpc()
   }
   async delegateIx(to: PublicKey) {
-    return this.program.methods.delegateTrader(to).accountsPartial({ trader: this.trader, authority: this.me }).instruction()
+    return this.program.methods.delegateTrader().accountsPartial({ authority: this.me, trader: this.trader, newPositionAuthority: to }).instruction()
   }
   async revoke() {
-    return this.program.methods.delegateTrader(this.me).accountsPartial({ trader: this.trader, authority: this.me }).rpc()
+    return this.program.methods.delegateTrader().accountsPartial({ authority: this.me, trader: this.trader, newPositionAuthority: this.me }).rpc()
   }
 }
 
 // eslint-disable-next-line @typescript-eslint/no-explicit-any
 function toTrader(address: PublicKey, t: any): TraderState {
-  return { address, authority: t.authority, positionAuthority: t.positionAuthority, collateral: n(t.collateral), baseLots: n(t.baseLots), entry: n(t.entryPrice), realizedPnl: n(t.realizedPnl), sequence: n(t.sequence) }
+  return {
+    address, authority: t.authority, positionAuthority: t.positionAuthority, collateral: n(t.collateral), baseLots: n(t.baseLots),
+    entry: n(t.entryPrice), realizedPnl: n(t.realizedPnl), sequence: n(t.sequence), volume: n(t.volumeQuote), trades: t.tradeCount,
+    liquidations: t.liquidations, createdSlot: n(t.createdSlot),
+  }
 }
 
-/** Long liquidation estimate for display: equity = maintenance margin. */
+/** Unrealized PnL in micro-USD at `mark`. */
+export const unrealized = (t: TraderState, mark: number) => (t.baseLots * (mark - t.entry)) / 1000
+
+/** Liquidation estimate for display: equity = maintenance margin. */
 export function liqPrice(t: TraderState, maintenanceBps: number): number | null {
   if (t.baseLots === 0) return null
   const q = t.baseLots / 1000 // SOL

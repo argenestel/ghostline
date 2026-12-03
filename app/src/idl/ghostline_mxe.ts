@@ -59,16 +59,16 @@ export type GhostlineMxe = {
       "args": []
     },
     {
-      "name": "checkStop",
+      "name": "checkStopReveal",
       "discriminator": [
-        147,
-        8,
-        223,
-        57,
-        189,
-        78,
-        177,
-        98
+        79,
+        121,
+        84,
+        53,
+        4,
+        39,
+        237,
+        231
       ],
       "accounts": [
         {
@@ -88,7 +88,10 @@ export type GhostlineMxe = {
                   110,
                   102,
                   105,
-                  103
+                  103,
+                  95,
+                  118,
+                  50
                 ]
               }
             ]
@@ -210,16 +213,16 @@ export type GhostlineMxe = {
       ]
     },
     {
-      "name": "checkStopCallback",
+      "name": "checkStopRevealCallback",
       "discriminator": [
-        88,
-        107,
-        158,
-        19,
-        234,
-        43,
-        13,
-        68
+        190,
+        236,
+        86,
+        121,
+        21,
+        192,
+        135,
+        106
       ],
       "accounts": [
         {
@@ -261,7 +264,7 @@ export type GhostlineMxe = {
                   "kind": "type",
                   "type": {
                     "defined": {
-                      "name": "checkStopOutput"
+                      "name": "checkStopRevealOutput"
                     }
                   }
                 }
@@ -347,7 +350,10 @@ export type GhostlineMxe = {
                   110,
                   102,
                   105,
-                  103
+                  103,
+                  95,
+                  118,
+                  50
                 ]
               }
             ]
@@ -458,7 +464,13 @@ export type GhostlineMxe = {
       ],
       "accounts": [
         {
+          "name": "payer",
+          "writable": true,
+          "signer": true
+        },
+        {
           "name": "config",
+          "writable": true,
           "pda": {
             "seeds": [
               {
@@ -469,7 +481,10 @@ export type GhostlineMxe = {
                   110,
                   102,
                   105,
-                  103
+                  103,
+                  95,
+                  118,
+                  50
                 ]
               }
             ]
@@ -536,26 +551,53 @@ export type GhostlineMxe = {
           }
         },
         {
+          "name": "proof",
+          "writable": true,
+          "pda": {
+            "seeds": [
+              {
+                "kind": "const",
+                "value": [
+                  112,
+                  114,
+                  111,
+                  111,
+                  102
+                ]
+              },
+              {
+                "kind": "account",
+                "path": "config.proof_count",
+                "account": "config"
+              }
+            ]
+          }
+        },
+        {
           "name": "venueProgram",
           "address": "3YiPvueWE6VSDdyxvqhXmJneNQB8U7omAia4gb2J75Cj",
           "relations": [
             "config"
           ]
+        },
+        {
+          "name": "systemProgram",
+          "address": "11111111111111111111111111111111"
         }
       ],
       "args": []
     },
     {
-      "name": "initCheckStopCompDef",
+      "name": "initCheckStopRevealCompDef",
       "discriminator": [
-        45,
-        51,
-        109,
-        45,
-        82,
-        230,
-        143,
-        163
+        66,
+        221,
+        216,
+        130,
+        31,
+        149,
+        177,
+        57
       ],
       "accounts": [
         {
@@ -624,7 +666,10 @@ export type GhostlineMxe = {
                   110,
                   102,
                   105,
-                  103
+                  103,
+                  95,
+                  118,
+                  50
                 ]
               }
             ]
@@ -684,9 +729,35 @@ export type GhostlineMxe = {
         209,
         164
       ]
+    },
+    {
+      "name": "proof",
+      "discriminator": [
+        163,
+        35,
+        13,
+        71,
+        15,
+        128,
+        63,
+        82
+      ]
     }
   ],
   "events": [
+    {
+      "name": "proofRecorded",
+      "discriminator": [
+        55,
+        159,
+        128,
+        127,
+        158,
+        254,
+        93,
+        145
+      ]
+    },
     {
       "name": "stopExecuted",
       "discriminator": [
@@ -738,7 +809,7 @@ export type GhostlineMxe = {
     {
       "code": 6004,
       "name": "invalidDelegate",
-      "msg": "The venue trader must delegate to the Ghostline PDA"
+      "msg": "The venue trader must delegate to the Shroud PDA"
     },
     {
       "code": 6005,
@@ -858,7 +929,7 @@ export type GhostlineMxe = {
       }
     },
     {
-      "name": "checkStopOutput",
+      "name": "checkStopRevealOutput",
       "docs": [
         "The output of the callback instruction. Provided as a struct with ordered fields",
         "as anchor does not support tuples and tuple structs yet."
@@ -868,6 +939,30 @@ export type GhostlineMxe = {
         "fields": [
           {
             "name": "field0",
+            "type": {
+              "defined": {
+                "name": "checkStopRevealOutputStruct0"
+              }
+            }
+          }
+        ]
+      }
+    },
+    {
+      "name": "checkStopRevealOutputStruct0",
+      "type": {
+        "kind": "struct",
+        "fields": [
+          {
+            "name": "field0",
+            "type": "bool"
+          },
+          {
+            "name": "field1",
+            "type": "u64"
+          },
+          {
+            "name": "field2",
             "type": "bool"
           }
         ]
@@ -1216,6 +1311,10 @@ export type GhostlineMxe = {
             "type": "u16"
           },
           {
+            "name": "proofCount",
+            "type": "u64"
+          },
+          {
             "name": "bump",
             "type": "u8"
           }
@@ -1357,6 +1456,23 @@ export type GhostlineMxe = {
           {
             "name": "execSlot",
             "type": "u64"
+          },
+          {
+            "name": "revealedPrice",
+            "type": "u64"
+          },
+          {
+            "name": "revealedIsTp",
+            "type": "bool"
+          },
+          {
+            "name": "ctHash",
+            "type": {
+              "array": [
+                "u8",
+                32
+              ]
+            }
           },
           {
             "name": "bump",
@@ -1570,6 +1686,14 @@ export type GhostlineMxe = {
             }
           },
           {
+            "name": "oracleAuthority",
+            "type": "pubkey"
+          },
+          {
+            "name": "maxStalenessSlots",
+            "type": "u64"
+          },
+          {
             "name": "markPrice",
             "type": "u64"
           },
@@ -1578,16 +1702,36 @@ export type GhostlineMxe = {
             "type": "u64"
           },
           {
-            "name": "halfSpreadBps",
-            "type": "u16"
+            "name": "markPublishTs",
+            "type": "i64"
           },
           {
-            "name": "maxMarkMoveBps",
+            "name": "halfSpreadBps",
             "type": "u16"
           },
           {
             "name": "maintenanceMarginBps",
             "type": "u16"
+          },
+          {
+            "name": "collateralMint",
+            "type": "pubkey"
+          },
+          {
+            "name": "vault",
+            "type": "pubkey"
+          },
+          {
+            "name": "totalCollateral",
+            "type": "u64"
+          },
+          {
+            "name": "insurance",
+            "type": "u64"
+          },
+          {
+            "name": "badDebt",
+            "type": "u64"
           },
           {
             "name": "bump",
@@ -1843,6 +1987,118 @@ export type GhostlineMxe = {
       }
     },
     {
+      "name": "proof",
+      "docs": [
+        "Public proof that a private stop was hidden until it fired. Never closed."
+      ],
+      "type": {
+        "kind": "struct",
+        "fields": [
+          {
+            "name": "index",
+            "type": "u64"
+          },
+          {
+            "name": "owner",
+            "type": "pubkey"
+          },
+          {
+            "name": "trader",
+            "type": "pubkey"
+          },
+          {
+            "name": "stop",
+            "type": "pubkey"
+          },
+          {
+            "name": "isLong",
+            "type": "bool"
+          },
+          {
+            "name": "triggerPrice",
+            "type": "u64"
+          },
+          {
+            "name": "isTp",
+            "type": "bool"
+          },
+          {
+            "name": "armedSlot",
+            "type": "u64"
+          },
+          {
+            "name": "firedSlot",
+            "type": "u64"
+          },
+          {
+            "name": "executedSlot",
+            "type": "u64"
+          },
+          {
+            "name": "firedMark",
+            "type": "u64"
+          },
+          {
+            "name": "fillPrice",
+            "type": "u64"
+          },
+          {
+            "name": "baseLots",
+            "type": "u64"
+          },
+          {
+            "name": "checks",
+            "type": "u32"
+          },
+          {
+            "name": "slippageBps",
+            "type": "u16"
+          },
+          {
+            "name": "ctHash",
+            "type": {
+              "array": [
+                "u8",
+                32
+              ]
+            }
+          },
+          {
+            "name": "realizedPnl",
+            "type": "i64"
+          },
+          {
+            "name": "bump",
+            "type": "u8"
+          }
+        ]
+      }
+    },
+    {
+      "name": "proofRecorded",
+      "type": {
+        "kind": "struct",
+        "fields": [
+          {
+            "name": "index",
+            "type": "u64"
+          },
+          {
+            "name": "proof",
+            "type": "pubkey"
+          },
+          {
+            "name": "stop",
+            "type": "pubkey"
+          },
+          {
+            "name": "trader",
+            "type": "pubkey"
+          }
+        ]
+      }
+    },
+    {
       "name": "protocolConfig",
       "docs": [
         "Governance-controlled protocol parameters, stored on [`super::ClockAccount`] so every",
@@ -2015,6 +2271,14 @@ export type GhostlineMxe = {
           {
             "name": "slot",
             "type": "u64"
+          },
+          {
+            "name": "triggerPrice",
+            "type": "u64"
+          },
+          {
+            "name": "isTp",
+            "type": "bool"
           }
         ]
       }
@@ -2066,6 +2330,30 @@ export type GhostlineMxe = {
           },
           {
             "name": "sequence",
+            "type": "u64"
+          },
+          {
+            "name": "positionEpoch",
+            "type": "u64"
+          },
+          {
+            "name": "lastFillPrice",
+            "type": "u64"
+          },
+          {
+            "name": "volumeQuote",
+            "type": "u64"
+          },
+          {
+            "name": "tradeCount",
+            "type": "u32"
+          },
+          {
+            "name": "liquidations",
+            "type": "u16"
+          },
+          {
+            "name": "createdSlot",
             "type": "u64"
           },
           {

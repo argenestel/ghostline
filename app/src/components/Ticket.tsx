@@ -38,7 +38,7 @@ export function Ticket({ app }: { app: Shroud }) {
         >
           <Group component="header" justify="space-between" align="baseline" gap="xs">
             <Text component="h2" fw={600}>Market order</Text>
-            <Text className={styles.label}>Mock USDC</Text>
+            <Text className={styles.label}>dUSDC collateral</Text>
           </Group>
           <SegmentedControl
             aria-label="Order side"
@@ -114,7 +114,7 @@ export function Ticket({ app }: { app: Shroud }) {
             </Group>
             <Group justify="space-between">
               <Text className={styles.label} component="dt">Fees</Text>
-              <Text component="dd">None (mock venue)</Text>
+              <Text component="dd">{app.market ? `${(app.market.halfSpreadBps / 100).toFixed(2)}% spread` : "—"}</Text>
             </Group>
           </Stack>
 
@@ -266,7 +266,10 @@ export function Ticket({ app }: { app: Shroud }) {
               <Text className={styles.label}>Account equity</Text>
               <Text fw={600}>{dollars(equity)}</Text>
             </Group>
-            {!app.me && <Text className={styles.label}>Mock collateral is credited with your first order.</Text>}
+            <Button variant="default" fullWidth disabled={!!busy || (app.balance ?? 0) < 0.003} onClick={() => void app.getFunds()}>
+              Get 10,000 dUSDC
+            </Button>
+            <Text className={styles.label}>Devnet test dollars. Once every 12 hours.</Text>
           </Stack>
         </Stack>
       </ScrollArea>

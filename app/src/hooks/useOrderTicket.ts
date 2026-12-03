@@ -7,7 +7,7 @@ import { KEEPER_MIN, KEEPER_TOPUP, type ShroudEngine } from './useShroudEngine'
 const decimal = (value: string) => value.replace(/[^0-9.]/g, '').replace(/(\..*)\./g, '$1')
 
 export function useOrderTicket(engine: ShroudEngine) {
-  const { me, market, mark, pos, upnl, live, configured, balance, busy, mode, keeperBal, venue, ghost, run, send, keeperTopUp } = engine
+  const { me, market, markStale, mark, pos, upnl, live, configured, balance, busy, mode, keeperBal, venue, ghost, run, send, keeperTopUp } = engine
   const [side, setSide] = useState<0 | 1>(0)
   const [size, updateSize] = useState('10')
   const [attach, setAttach] = useState(true)
@@ -18,7 +18,7 @@ export function useOrderTicket(engine: ShroudEngine) {
   const [slip, setSlip] = useState(100)
 
   const lots = Math.round(Number(size) * LOTS_PER_SOL) || 0
-  const collateral = me?.collateral ?? 10_000 * MICRO
+  const collateral = me?.collateral ?? 0
   const equity = collateral / MICRO + upnl
   const fill = market ? Math.floor(mark * (10_000 + (side === 0 ? 1 : -1) * market.halfSpreadBps) / 10_000) : 0
   const notional = lots / LOTS_PER_SOL * fill / MICRO
@@ -70,6 +70,8 @@ export function useOrderTicket(engine: ShroudEngine) {
     : !market ? 'Waiting for the devnet market.'
     : balance === null ? 'Checking your devnet SOL balance.'
     : balance < 0.002 ? 'Get devnet SOL to cover transaction fees.'
+    : !me || me.collateral === 0 ? 'Get 10,000 dUSDC from the faucet first.'
+    : markStale ? 'The price feed is behind. Orders reopen when the next price lands.'
     : !Number.isFinite(Number(size)) || lots <= 0 || !Number.isSafeInteger(lots) ? 'Enter a size of at least 0.001 SOL.'
     : Math.abs(Number(size) * LOTS_PER_SOL - lots) > 0.000001 ? 'Use size increments of 0.001 SOL.'
     : afterCollateral < 0 || (marginUsed > projectedEquity && (sameSide || lots > Math.abs(pos))) ? 'Estimated fill uses more than your available margin. Lower the size.'
@@ -90,7 +92,6 @@ export function useOrderTicket(engine: ShroudEngine) {
     if (submitReason) return
     return run(submitLabel, async () => {
       const instructions: TransactionInstruction[] = []
-      if (!me) instructions.push(...await venue.registerIxs(10_000))
       if (live && !afterLots) instructions.push(await ghost.cancelIx())
       instructions.push(await venue.orderIx(side, lots, mark))
       let save: (() => void) | undefined

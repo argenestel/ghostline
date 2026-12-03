@@ -1,35 +1,10 @@
 import { useMemo } from 'react'
-import { Anchor, Button, Group, Menu, SegmentedControl, Stack, Text, Tooltip } from '@mantine/core'
-import { ChevronDown } from 'lucide-react'
+import { Anchor, Group, SegmentedControl, Stack, Text, Tooltip } from '@mantine/core'
 import { Chart } from '../Chart'
 import { MARKET_SYMBOL } from '../config'
 import type { Shroud } from '../hooks/useShroud'
 import type { Band, Level } from '../types'
 import styles from './ChartPane.module.css'
-
-function PriceSimulator({ app }: { app: Shroud }) {
-  const disabled = !!app.busy || !app.market
-
-  return (
-    <Menu position="bottom-end" width={220}>
-      <Menu.Target>
-        <Button variant="default" rightSection={<ChevronDown size={14} strokeWidth={1.5} aria-hidden="true" />}>
-          Price simulator
-        </Button>
-      </Menu.Target>
-      <Menu.Dropdown>
-        <Menu.Label>Devnet demo controls</Menu.Label>
-        <Menu.Item disabled={disabled} onClick={() => void app.movePrice(-1)}>−1%</Menu.Item>
-        <Menu.Item disabled={disabled} onClick={() => void app.movePrice(1)}>+1%</Menu.Item>
-        <Menu.Divider />
-        <Menu.Item disabled={disabled || !app.live || !app.receipt || app.stopReached || app.stop?.status === 3} onClick={() => void app.walkToStop()}>
-          Hit my stop
-        </Menu.Item>
-        <Text className={styles.menuHint}>Each action sends a transaction. “Hit my stop” moves the mark by up to 1.9% per transaction.</Text>
-      </Menu.Dropdown>
-    </Menu>
-  )
-}
 
 export function ChartPane({ app }: { app: Shroud }) {
   const { pos, me, liq, natives, watcher, live, receipt, attach, trigOk, trig, kind, afterLots, stop, mark } = app
@@ -84,7 +59,11 @@ export function ChartPane({ app }: { app: Shroud }) {
             },
           ]}
         />
-        <PriceSimulator app={app} />
+        <Tooltip label="Median SOL/USD from Coinbase, Binance and Kraken, posted on-chain by the devnet price relayer.">
+          <Text component="span" className={app.markStale ? styles.feedStale : styles.feedLive}>
+            {app.markStale ? 'Price feed behind' : 'Live SOL/USD'}
+          </Text>
+        </Tooltip>
       </Group>
       <Chart history={app.history} levels={levels} band={band} mark={mark} observedAt={app.marketObservedAt} loading={app.market === undefined && !app.rpcErr} />
       <Group justify="space-between" gap="xs" className={styles.caption}>

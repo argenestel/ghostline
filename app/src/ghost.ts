@@ -20,13 +20,26 @@ export type GhostStopState = {
   checks: number; lastCheckSlot: number; lastCheckMark: number; lowChecked: number; highChecked: number
   pendingMark: number; pendingSince: number; pendingIsLong: boolean
   firedMark: number; firedSlot: number; execPrice: number; execSlot: number; createdSlot: number
+  /** Zero until the stop fires: the MPC reveals the level only then. */
+  revealedPrice: number; revealedIsTp: boolean; ctHash: Uint8Array
+}
+
+/** A permanent public record, written when a private stop executes. */
+export type ProofState = {
+  address: PublicKey; index: number; owner: PublicKey; trader: PublicKey; stop: PublicKey; isLong: boolean
+  triggerPrice: number; isTp: boolean; armedSlot: number; firedSlot: number; executedSlot: number
+  firedMark: number; fillPrice: number; baseLots: number; checks: number; slippageBps: number; ctHash: Uint8Array; realizedPnl: number
 }
 
 const enc = new TextEncoder()
-export const configPda = () => PublicKey.findProgramAddressSync([enc.encode('config')], GHOSTLINE_ID)[0]
+export const configPda = () => PublicKey.findProgramAddressSync([enc.encode('config_v2')], GHOSTLINE_ID)[0]
 export const stopPda = (trader: PublicKey) => PublicKey.findProgramAddressSync([enc.encode('stop'), trader.toBytes()], GHOSTLINE_ID)[0]
 export const delegatePda = (trader: PublicKey) => PublicKey.findProgramAddressSync([enc.encode('delegate'), trader.toBytes()], GHOSTLINE_ID)[0]
-const compDefOffset = () => new DataView(Uint8Array.from(getCompDefAccOffset('check_stop')).buffer).getUint32(0, true)
+export const proofPda = (index: number) => {
+  const b = new Uint8Array(8); new DataView(b.buffer).setBigUint64(0, BigInt(index), true)
+  return PublicKey.findProgramAddressSync([enc.encode('proof'), b], GHOSTLINE_ID)[0]
+}
+const compDefOffset = () => new DataView(Uint8Array.from(getCompDefAccOffset('check_stop_reveal')).buffer).getUint32(0, true)
 
 const n = (x: BN | number) => (typeof x === 'number' ? x : Number(x.toString()))
 const randomOffset = () => new BN(crypto.getRandomValues(new Uint8Array(8)), 'le')
@@ -65,8 +78,13 @@ export class Ghost {
   }
   /** Every private stop on chain: what a watcher sees (ciphertext, never the level). */
   async fetchAllStops(): Promise<GhostStopState[]> {
-    const all = await this.program.account.ghostStop.all()
+    const all = await this.program.account.ghostStop.all([{ memcmp: { offset: 8 + 64, bytes: this.venue.market.toBase58() } }])
     return all.map(({ publicKey, account }) => toState(publicKey, account))
+  }
+  /** Every execution proof, newest first. */
+  async fetchAllProofs(): Promise<ProofState[]> {
+    const all = await this.program.account.proof.all()
+    return all.map(({ publicKey, account }) => toProof(publicKey, account)).sort((a, b) => b.index - a.index)
   }
 
   /**
@@ -98,7 +116,7 @@ export class Ghost {
   async check(trader = this.trader) {
     const offset = randomOffset()
     const c = ARCIUM_CLUSTER_OFFSET
-    return this.keeper.methods.checkStop(offset).accountsPartial({
+    return this.keeper.methods.checkStopReveal(offset).accountsPartial({
       payer: this.keeper.provider.publicKey!,
       config: configPda(), market: this.venue.market, trader, stop: stopPda(trader),
       mxeAccount: getMXEAccAddress(GHOSTLINE_ID), mempoolAccount: getMempoolAccAddress(c), executingPool: getExecutingPoolAccAddress(c),
@@ -109,8 +127,10 @@ export class Ghost {
 
   /** Anyone may call this once the stop has fired. Reduce-only, bounded, must leave the position flat. */
   async execute(trader = this.trader) {
+    const { proofCount } = await this.keeper.account.config.fetch(configPda())
     return this.keeper.methods.executeFired().accountsPartial({
-      config: configPda(), market: this.venue.market, trader, delegate: delegatePda(trader), stop: stopPda(trader), venueProgram: PAPER_PERPS_ID,
+      payer: this.keeper.provider.publicKey!, config: configPda(), market: this.venue.market, trader, delegate: delegatePda(trader),
+      stop: stopPda(trader), proof: proofPda(n(proofCount)), venueProgram: PAPER_PERPS_ID,
     }).rpc()
   }
   async cancel() { return this.program.methods.cancelStop().accountsPartial({ owner: this.provider.wallet.publicKey, stop: this.stop }).rpc() }
@@ -125,6 +145,16 @@ function toState(address: PublicKey, s: any): GhostStopState {
     checks: s.checks, lastCheckSlot: n(s.lastCheckSlot), lastCheckMark: n(s.lastCheckMark), lowChecked: n(s.lowCheckedMark), highChecked: n(s.highCheckedMark),
     pendingMark: n(s.pendingMark), pendingSince: n(s.pendingSinceSlot), pendingIsLong: s.pendingIsLong,
     firedMark: n(s.firedMark), firedSlot: n(s.firedSlot), execPrice: n(s.execPrice), execSlot: n(s.execSlot), createdSlot: n(s.createdSlot),
+    revealedPrice: n(s.revealedPrice), revealedIsTp: s.revealedIsTp, ctHash: Uint8Array.from(s.ctHash),
+  }
+}
+
+// eslint-disable-next-line @typescript-eslint/no-explicit-any
+function toProof(address: PublicKey, p: any): ProofState {
+  return {
+    address, index: n(p.index), owner: p.owner, trader: p.trader, stop: p.stop, isLong: p.isLong, triggerPrice: n(p.triggerPrice), isTp: p.isTp,
+    armedSlot: n(p.armedSlot), firedSlot: n(p.firedSlot), executedSlot: n(p.executedSlot), firedMark: n(p.firedMark), fillPrice: n(p.fillPrice),
+    baseLots: n(p.baseLots), checks: p.checks, slippageBps: p.slippageBps, ctHash: Uint8Array.from(p.ctHash), realizedPnl: n(p.realizedPnl),
   }
 }
 

@@ -24,17 +24,19 @@ const GHOSTLINE_IDL =
   require("../target/idl/ghostline_mxe.json") as GhostlineMxe;
 const PAPER_PERPS_IDL =
   require("../../paper-perps/target/idl/paper_perps.json") as PaperPerps;
-const CIRCUIT = "check_stop";
+const CIRCUIT = "check_stop_reveal";
 const COMP_DEF_OFFSET = Buffer.from(
   getCompDefAccOffset(CIRCUIT)
 ).readUInt32LE();
 const MARKET_SYMBOL = Buffer.from("SOL-PERP");
 const COMMITMENT = "confirmed";
-const UPLOAD_BATCH_SIZE = 32;
+const UPLOAD_BATCH_SIZE = Number(process.env.UPLOAD_BATCH_SIZE ?? 8);
 
 export const HALF_SPREAD_BPS = 25;
-export const MAX_MARK_MOVE_BPS = 200;
 const MAINTENANCE_MARGIN_BPS = 500;
+/** Orders need a mark newer than this (~60 s at 400 ms slots). */
+export const MAX_STALENESS_SLOTS = 150;
+export const USDC = 1_000_000;
 
 export function getProvider(): anchor.AnchorProvider {
   const url = process.env.RPC_URL || "http://127.0.0.1:8899";
@@ -62,7 +64,7 @@ export function getPaperPerpsProgram(provider: anchor.AnchorProvider) {
 
 export function getConfigAddress(programId: PublicKey): PublicKey {
   return PublicKey.findProgramAddressSync(
-    [Buffer.from("config")],
+    [Buffer.from("config_v2")],
     programId
   )[0];
 }
@@ -89,8 +91,30 @@ export function getDelegateAddress(
 
 export function getMarketAddress(venueProgramId: PublicKey): PublicKey {
   return PublicKey.findProgramAddressSync(
-    [Buffer.from("market"), MARKET_SYMBOL],
+    [Buffer.from("market"), Buffer.from("v2"), MARKET_SYMBOL],
     venueProgramId
+  )[0];
+}
+
+export function getTraderAddress(venueProgramId: PublicKey, market: PublicKey, owner: PublicKey, index = 0): PublicKey {
+  return PublicKey.findProgramAddressSync(
+    [Buffer.from("trader"), market.toBuffer(), owner.toBuffer(), Buffer.from([index])],
+    venueProgramId
+  )[0];
+}
+
+export function getMintAddress(venueProgramId: PublicKey, market: PublicKey): PublicKey {
+  return PublicKey.findProgramAddressSync([Buffer.from("mint"), market.toBuffer()], venueProgramId)[0];
+}
+
+export function getVaultAddress(venueProgramId: PublicKey, market: PublicKey): PublicKey {
+  return PublicKey.findProgramAddressSync([Buffer.from("vault"), market.toBuffer()], venueProgramId)[0];
+}
+
+export function getProofAddress(programId: PublicKey, index: anchor.BN | number): PublicKey {
+  return PublicKey.findProgramAddressSync(
+    [Buffer.from("proof"), new anchor.BN(index).toArrayLike(Buffer, "le", 8)],
+    programId
   )[0];
 }
 
@@ -122,17 +146,24 @@ export async function initMarket(
   venue: anchor.Program<PaperPerps>,
   market: PublicKey,
   admin: PublicKey,
-  initialMark: anchor.BN
+  initialMark: anchor.BN,
+  oracleAuthority: PublicKey
 ): Promise<string> {
   return venue.methods
     .initMarket(
       Array.from(MARKET_SYMBOL),
       initialMark,
       HALF_SPREAD_BPS,
-      MAX_MARK_MOVE_BPS,
-      MAINTENANCE_MARGIN_BPS
+      MAINTENANCE_MARGIN_BPS,
+      new anchor.BN(MAX_STALENESS_SLOTS),
+      oracleAuthority
     )
-    .accountsPartial({ market, admin })
+    .accountsPartial({
+      market,
+      admin,
+      collateralMint: getMintAddress(venue.programId, market),
+      vault: getVaultAddress(venue.programId, market),
+    })
     .rpc({ commitment: COMMITMENT });
 }
 
@@ -153,7 +184,7 @@ export async function initCheckStopCompDef(
     const mxeAccount = getMXEAccAddress(program.programId);
     const mxe = await arcium.account.mxeAccount.fetch(mxeAccount);
     await program.methods
-      .initCheckStopCompDef()
+      .initCheckStopRevealCompDef()
       .accountsPartial({
         compDefAccount,
         payer: provider.wallet.publicKey,

@@ -4,6 +4,7 @@ import { ChevronDown, Copy, ExternalLink, Droplets, LogOut } from 'lucide-react'
 import { explorerAddr, MARKET_SYMBOL, sol, usd } from '../config'
 import { short } from '../format'
 import type { Shroud } from '../hooks/useShroud'
+import { href, type Route } from '../route'
 import styles from './Header.module.css'
 
 function Stat({ label, value, tone }: { label: string; value: string | number; tone?: 'private' | 'short' }) {
@@ -15,14 +16,19 @@ function Stat({ label, value, tone }: { label: string; value: string | number; t
   )
 }
 
-export function Header({ app }: { app: Shroud }) {
+export function Header({ app, route }: { app: Shroud; route: Route }) {
   const { setVisible } = useWalletModal()
   const first = app.history[0]?.price
   const change = first && app.mark ? (app.mark / first - 1) * 100 : null
 
   return (
     <header className={styles.header}>
-      <a className={styles.wordmark} href="#main" aria-label="Shroud trading terminal">Shroud</a>
+      <a className={styles.wordmark} href={href({ page: 'trade' })} aria-label="Shroud home">Shroud</a>
+      <nav className={styles.nav} aria-label="Pages">
+        <a href={href({ page: 'trade' })} aria-current={route.page === 'trade' ? 'page' : undefined}>Trade</a>
+        <a href={href({ page: 'leaderboard' })} aria-current={route.page === 'leaderboard' ? 'page' : undefined}>Leaderboard</a>
+        <a href={href({ page: 'proofs' })} aria-current={route.page === 'proofs' || route.page === 'proof' ? 'page' : undefined}>Proofs</a>
+      </nav>
       <div className={styles.market}>
         <h1 className={styles.symbol}>{MARKET_SYMBOL}</h1>
         <span className={styles.price}>{app.mark ? usd(app.mark) : '—'}</span>
@@ -35,7 +41,6 @@ export function Header({ app }: { app: Shroud }) {
       <dl className={styles.stats}>
         <Stat label="Spread" value={app.market ? `${(app.market.halfSpreadBps * 2 / 100).toFixed(2)}%` : '—'} />
         <Stat label="Open interest" value={app.scanned.traders ? `${sol(app.oi)} SOL` : '—'} />
-        <Stat label="Max leverage" value="10x" />
         <Stat label="Private stops live" value={app.scanned.privateStops ? app.livePrivateStops : '—'} tone={app.livePrivateStops ? 'private' : undefined} />
         <Stat label="Public stops" value={app.scanned.natives ? app.liveNatives : '—'} tone={app.liveNatives ? 'short' : undefined} />
       </dl>
@@ -58,7 +63,8 @@ export function Header({ app }: { app: Shroud }) {
               <Menu.Divider />
               <Menu.Item leftSection={<Copy size={14} strokeWidth={1.5} />} onClick={() => void app.copyAddress()}>Copy address</Menu.Item>
               <Menu.Item leftSection={<ExternalLink size={14} strokeWidth={1.5} />} component="a" href={explorerAddr(app.owner.toBase58())} target="_blank" rel="noreferrer">View on Explorer</Menu.Item>
-              <Menu.Item leftSection={<Droplets size={14} strokeWidth={1.5} />} disabled={!!app.busy} onClick={() => void app.airdropOwner()}>Get 1 devnet SOL</Menu.Item>
+              <Menu.Item leftSection={<Droplets size={14} strokeWidth={1.5} />} component="a" href="https://faucet.solana.com" target="_blank" rel="noreferrer">Get devnet SOL</Menu.Item>
+              <Menu.Item leftSection={<Droplets size={14} strokeWidth={1.5} />} disabled={!!app.busy} onClick={() => void app.getFunds()}>Get 10,000 dUSDC</Menu.Item>
               <Menu.Item leftSection={<LogOut size={14} strokeWidth={1.5} />} onClick={() => void app.disconnect().catch(() => {})}>Disconnect</Menu.Item>
             </Menu.Dropdown>
           </Menu>
@@ -85,8 +91,7 @@ export function Notices({ app }: { app: Shroud }) {
         <Alert variant="light" color="liquidation" p="xs" radius={0}>
           <Group gap="md" wrap="wrap">
             <span>{app.mode === 'wallet' ? 'Your wallet' : 'Your browser wallet'} needs devnet SOL for fees. Balance {lowBalance.toFixed(4)} SOL.</span>
-            <Anchor component="button" fz="sm" disabled={!!app.busy} onClick={() => void app.airdropOwner()}>Get 1 devnet SOL</Anchor>
-            <Anchor fz="sm" href="https://faucet.solana.com" target="_blank" rel="noreferrer">Open faucet</Anchor>
+            <Anchor fz="sm" href="https://faucet.solana.com" target="_blank" rel="noreferrer">Get devnet SOL</Anchor>
             <Anchor component="button" fz="sm" onClick={() => void app.copyAddress()}>Copy address</Anchor>
           </Group>
         </Alert>

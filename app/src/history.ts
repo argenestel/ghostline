@@ -2,7 +2,7 @@ import { EventParser } from '@anchor-lang/core'
 import type { Venue } from './venue'
 import type { Point } from './types'
 
-const HISTORY_KEY = 'ghostline.history.v2'
+const HISTORY_KEY = 'shroud.history.v3' // v3: real SOL/USD marks only (v2 held simulated demo prices)
 const LIMIT = 1200
 
 export function mergeHistory(...histories: Point[][]): Point[] {
@@ -25,12 +25,26 @@ export function appendHistory(history: Point[], point: Point): Point[] {
   return saveHistory(mergeHistory(history, [point]))
 }
 
-// StrictMode and wallet changes share this single, bounded seed request. Never seed the public RPC.
+// StrictMode and wallet changes share this single, bounded seed request. Never seed from the public RPC.
 let seedRequest: Promise<Point[]> | undefined
 export function seedHistory(venue: Venue): Promise<Point[]> {
   if (!import.meta.env.VITE_RPC_URL) return Promise.resolve([])
   seedRequest ??= readMarkEvents(venue)
   return seedRequest
+}
+
+/**
+ * The devnet relayer posts the median SOL/USD of Coinbase, Binance and Kraken as the mark, so the
+ * last few hours of Coinbase one-minute closes are a faithful backfill for the chart.
+ */
+let referenceRequest: Promise<Point[]> | undefined
+export function seedReference(): Promise<Point[]> {
+  referenceRequest ??= fetch('https://api.exchange.coinbase.com/products/SOL-USD/candles?granularity=60', { signal: AbortSignal.timeout(6000) })
+    .then((response) => response.json())
+    .then((rows: [number, number, number, number, number, number][]) =>
+      mergeHistory(rows.map(([time, , , , close]) => ({ t: time * 1000, price: Math.round(close * 1e6) }))))
+    .catch(() => [])
+  return referenceRequest
 }
 
 async function readMarkEvents(venue: Venue): Promise<Point[]> {

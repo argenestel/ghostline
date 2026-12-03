@@ -53,16 +53,16 @@
       "args": []
     },
     {
-      "name": "check_stop",
+      "name": "check_stop_reveal",
       "discriminator": [
-        147,
-        8,
-        223,
-        57,
-        189,
-        78,
-        177,
-        98
+        79,
+        121,
+        84,
+        53,
+        4,
+        39,
+        237,
+        231
       ],
       "accounts": [
         {
@@ -82,7 +82,10 @@
                   110,
                   102,
                   105,
-                  103
+                  103,
+                  95,
+                  118,
+                  50
                 ]
               }
             ]
@@ -204,16 +207,16 @@
       ]
     },
     {
-      "name": "check_stop_callback",
+      "name": "check_stop_reveal_callback",
       "discriminator": [
-        88,
-        107,
-        158,
-        19,
-        234,
-        43,
-        13,
-        68
+        190,
+        236,
+        86,
+        121,
+        21,
+        192,
+        135,
+        106
       ],
       "accounts": [
         {
@@ -255,7 +258,7 @@
                   "kind": "type",
                   "type": {
                     "defined": {
-                      "name": "CheckStopOutput"
+                      "name": "CheckStopRevealOutput"
                     }
                   }
                 }
@@ -341,7 +344,10 @@
                   110,
                   102,
                   105,
-                  103
+                  103,
+                  95,
+                  118,
+                  50
                 ]
               }
             ]
@@ -452,7 +458,13 @@
       ],
       "accounts": [
         {
+          "name": "payer",
+          "writable": true,
+          "signer": true
+        },
+        {
           "name": "config",
+          "writable": true,
           "pda": {
             "seeds": [
               {
@@ -463,7 +475,10 @@
                   110,
                   102,
                   105,
-                  103
+                  103,
+                  95,
+                  118,
+                  50
                 ]
               }
             ]
@@ -530,26 +545,53 @@
           }
         },
         {
+          "name": "proof",
+          "writable": true,
+          "pda": {
+            "seeds": [
+              {
+                "kind": "const",
+                "value": [
+                  112,
+                  114,
+                  111,
+                  111,
+                  102
+                ]
+              },
+              {
+                "kind": "account",
+                "path": "config.proof_count",
+                "account": "Config"
+              }
+            ]
+          }
+        },
+        {
           "name": "venue_program",
           "address": "3YiPvueWE6VSDdyxvqhXmJneNQB8U7omAia4gb2J75Cj",
           "relations": [
             "config"
           ]
+        },
+        {
+          "name": "system_program",
+          "address": "11111111111111111111111111111111"
         }
       ],
       "args": []
     },
     {
-      "name": "init_check_stop_comp_def",
+      "name": "init_check_stop_reveal_comp_def",
       "discriminator": [
-        45,
-        51,
-        109,
-        45,
-        82,
-        230,
-        143,
-        163
+        66,
+        221,
+        216,
+        130,
+        31,
+        149,
+        177,
+        57
       ],
       "accounts": [
         {
@@ -618,7 +660,10 @@
                   110,
                   102,
                   105,
-                  103
+                  103,
+                  95,
+                  118,
+                  50
                 ]
               }
             ]
@@ -678,9 +723,35 @@
         209,
         164
       ]
+    },
+    {
+      "name": "Proof",
+      "discriminator": [
+        163,
+        35,
+        13,
+        71,
+        15,
+        128,
+        63,
+        82
+      ]
     }
   ],
   "events": [
+    {
+      "name": "ProofRecorded",
+      "discriminator": [
+        55,
+        159,
+        128,
+        127,
+        158,
+        254,
+        93,
+        145
+      ]
+    },
     {
       "name": "StopExecuted",
       "discriminator": [
@@ -732,7 +803,7 @@
     {
       "code": 6004,
       "name": "InvalidDelegate",
-      "msg": "The venue trader must delegate to the Ghostline PDA"
+      "msg": "The venue trader must delegate to the Shroud PDA"
     },
     {
       "code": 6005,
@@ -852,7 +923,7 @@
       }
     },
     {
-      "name": "CheckStopOutput",
+      "name": "CheckStopRevealOutput",
       "docs": [
         "The output of the callback instruction. Provided as a struct with ordered fields",
         "as anchor does not support tuples and tuple structs yet."
@@ -862,6 +933,30 @@
         "fields": [
           {
             "name": "field_0",
+            "type": {
+              "defined": {
+                "name": "CheckStopRevealOutputStruct0"
+              }
+            }
+          }
+        ]
+      }
+    },
+    {
+      "name": "CheckStopRevealOutputStruct0",
+      "type": {
+        "kind": "struct",
+        "fields": [
+          {
+            "name": "field_0",
+            "type": "bool"
+          },
+          {
+            "name": "field_1",
+            "type": "u64"
+          },
+          {
+            "name": "field_2",
             "type": "bool"
           }
         ]
@@ -1210,6 +1305,10 @@
             "type": "u16"
           },
           {
+            "name": "proof_count",
+            "type": "u64"
+          },
+          {
             "name": "bump",
             "type": "u8"
           }
@@ -1351,6 +1450,23 @@
           {
             "name": "exec_slot",
             "type": "u64"
+          },
+          {
+            "name": "revealed_price",
+            "type": "u64"
+          },
+          {
+            "name": "revealed_is_tp",
+            "type": "bool"
+          },
+          {
+            "name": "ct_hash",
+            "type": {
+              "array": [
+                "u8",
+                32
+              ]
+            }
           },
           {
             "name": "bump",
@@ -1564,6 +1680,14 @@
             }
           },
           {
+            "name": "oracle_authority",
+            "type": "pubkey"
+          },
+          {
+            "name": "max_staleness_slots",
+            "type": "u64"
+          },
+          {
             "name": "mark_price",
             "type": "u64"
           },
@@ -1572,16 +1696,36 @@
             "type": "u64"
           },
           {
-            "name": "half_spread_bps",
-            "type": "u16"
+            "name": "mark_publish_ts",
+            "type": "i64"
           },
           {
-            "name": "max_mark_move_bps",
+            "name": "half_spread_bps",
             "type": "u16"
           },
           {
             "name": "maintenance_margin_bps",
             "type": "u16"
+          },
+          {
+            "name": "collateral_mint",
+            "type": "pubkey"
+          },
+          {
+            "name": "vault",
+            "type": "pubkey"
+          },
+          {
+            "name": "total_collateral",
+            "type": "u64"
+          },
+          {
+            "name": "insurance",
+            "type": "u64"
+          },
+          {
+            "name": "bad_debt",
+            "type": "u64"
           },
           {
             "name": "bump",
@@ -1837,6 +1981,118 @@
       }
     },
     {
+      "name": "Proof",
+      "docs": [
+        "Public proof that a private stop was hidden until it fired. Never closed."
+      ],
+      "type": {
+        "kind": "struct",
+        "fields": [
+          {
+            "name": "index",
+            "type": "u64"
+          },
+          {
+            "name": "owner",
+            "type": "pubkey"
+          },
+          {
+            "name": "trader",
+            "type": "pubkey"
+          },
+          {
+            "name": "stop",
+            "type": "pubkey"
+          },
+          {
+            "name": "is_long",
+            "type": "bool"
+          },
+          {
+            "name": "trigger_price",
+            "type": "u64"
+          },
+          {
+            "name": "is_tp",
+            "type": "bool"
+          },
+          {
+            "name": "armed_slot",
+            "type": "u64"
+          },
+          {
+            "name": "fired_slot",
+            "type": "u64"
+          },
+          {
+            "name": "executed_slot",
+            "type": "u64"
+          },
+          {
+            "name": "fired_mark",
+            "type": "u64"
+          },
+          {
+            "name": "fill_price",
+            "type": "u64"
+          },
+          {
+            "name": "base_lots",
+            "type": "u64"
+          },
+          {
+            "name": "checks",
+            "type": "u32"
+          },
+          {
+            "name": "slippage_bps",
+            "type": "u16"
+          },
+          {
+            "name": "ct_hash",
+            "type": {
+              "array": [
+                "u8",
+                32
+              ]
+            }
+          },
+          {
+            "name": "realized_pnl",
+            "type": "i64"
+          },
+          {
+            "name": "bump",
+            "type": "u8"
+          }
+        ]
+      }
+    },
+    {
+      "name": "ProofRecorded",
+      "type": {
+        "kind": "struct",
+        "fields": [
+          {
+            "name": "index",
+            "type": "u64"
+          },
+          {
+            "name": "proof",
+            "type": "pubkey"
+          },
+          {
+            "name": "stop",
+            "type": "pubkey"
+          },
+          {
+            "name": "trader",
+            "type": "pubkey"
+          }
+        ]
+      }
+    },
+    {
       "name": "ProtocolConfig",
       "docs": [
         "Governance-controlled protocol parameters, stored on [`super::ClockAccount`] so every",
@@ -2009,6 +2265,14 @@
           {
             "name": "slot",
             "type": "u64"
+          },
+          {
+            "name": "trigger_price",
+            "type": "u64"
+          },
+          {
+            "name": "is_tp",
+            "type": "bool"
           }
         ]
       }
@@ -2060,6 +2324,30 @@
           },
           {
             "name": "sequence",
+            "type": "u64"
+          },
+          {
+            "name": "position_epoch",
+            "type": "u64"
+          },
+          {
+            "name": "last_fill_price",
+            "type": "u64"
+          },
+          {
+            "name": "volume_quote",
+            "type": "u64"
+          },
+          {
+            "name": "trade_count",
+            "type": "u32"
+          },
+          {
+            "name": "liquidations",
+            "type": "u16"
+          },
+          {
+            "name": "created_slot",
             "type": "u64"
           },
           {

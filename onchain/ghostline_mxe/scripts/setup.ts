@@ -1,48 +1,53 @@
 import { BN } from "@anchor-lang/core";
+import { PublicKey } from "@solana/web3.js";
 import {
+  USDC,
   getConfigAddress,
   getGhostlineProgram,
   getMarketAddress,
+  getMintAddress,
   getPaperPerpsProgram,
   getProvider,
+  getVaultAddress,
   initCheckStopCompDef,
   initMarket,
 } from "./client";
 
+/**
+ * Idempotent devnet setup for the v2 venue and the reveal-on-fire circuit.
+ * Usage: yarn ts-node scripts/setup.ts <initial-mark-micro-usd> [oracle-authority] [house-dusdc]
+ */
 async function main() {
-  const mark = process.argv[2];
-  if (process.argv.length !== 3 || !/^\d+$/.test(mark)) {
-    throw new Error(
-      "Usage: yarn ts-node scripts/setup.ts <initial-mark-in-micro-USD>"
-    );
+  const [mark, oracleArg, houseArg] = process.argv.slice(2);
+  if (!mark || !/^\d+$/.test(mark)) {
+    throw new Error("Usage: yarn ts-node scripts/setup.ts <initial-mark-micro-usd> [oracle-authority] [house-dusdc]");
   }
-  const initialMark = new BN(mark);
-  if (initialMark.isZero() || initialMark.bitLength() > 64) {
-    throw new Error("The initial mark must be a positive u64 in micro-USD");
-  }
-
   const provider = getProvider();
   const ghostline = getGhostlineProgram(provider);
   const venue = getPaperPerpsProgram(provider);
   const admin = provider.wallet.publicKey;
+  const oracle = oracleArg ? new PublicKey(oracleArg) : admin;
   const market = getMarketAddress(venue.programId);
   const config = getConfigAddress(ghostline.programId);
   const [existingMarket, existingConfig] = await Promise.all([
     venue.account.market.fetchNullable(market),
     ghostline.account.config.fetchNullable(config),
   ]);
-
-  if (
-    existingConfig &&
-    (!existingConfig.market.equals(market) ||
-      !existingConfig.venueProgram.equals(venue.programId))
-  ) {
-    throw new Error(
-      "The existing Ghostline config serves a different venue or market"
-    );
+  if (existingConfig && !existingConfig.market.equals(market)) {
+    throw new Error("The existing Shroud config serves a different market");
   }
 
-  if (!existingMarket) await initMarket(venue, market, admin, initialMark);
+  if (!existingMarket) {
+    await initMarket(venue, market, admin, new BN(mark), oracle);
+    // The venue is the counterparty, so its vault needs liquidity to pay winning traders.
+    const house = new BN(houseArg || "5000000").mul(new BN(USDC));
+    await venue.methods
+      .seedHouse(house)
+      .accountsPartial({ market, admin, collateralMint: getMintAddress(venue.programId, market), vault: getVaultAddress(venue.programId, market) })
+      .rpc({ commitment: "confirmed" });
+  } else if (!existingMarket.oracleAuthority.equals(oracle) && oracleArg) {
+    await venue.methods.setOracleAuthority(oracle).accountsPartial({ market, admin }).rpc({ commitment: "confirmed" });
+  }
   if (!existingConfig) {
     await ghostline.methods
       .initConfig()
@@ -51,9 +56,11 @@ async function main() {
   }
 
   await initCheckStopCompDef(ghostline, provider);
-  console.log(`SOL-PERP market ${market.toBase58()}`);
-  console.log(`Ghostline config ${config.toBase58()}`);
-  console.log("check_stop circuit ready");
+  console.log(`SOL-PERP v2 market ${market.toBase58()}`);
+  console.log(`dUSDC mint ${getMintAddress(venue.programId, market).toBase58()}`);
+  console.log(`Oracle authority ${oracle.toBase58()}`);
+  console.log(`Shroud config ${config.toBase58()}`);
+  console.log("check_stop_reveal circuit ready");
 }
 
 main().catch((error) => {

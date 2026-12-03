@@ -1,0 +1,53 @@
+{
+  "note": "Shroud devnet trading bots. Activity is automated and labelled in the app.",
+  "bots": [
+    {
+      "owner": "8hUe8aqAToouYtDW6Z54VNDAJFnFzWGFxWZP7pyMVFSA",
+      "trader": "5iYnSXsK9u9x2YCUkMAzUy2aL5cqWG9dME8n9BA6RtyR",
+      "name": "Momentum 1",
+      "strategy": "momentum"
+    },
+    {
+      "owner": "CZ6yeFbCS32HUkNT3ie8Xyc97hVgyKJdiZGj4aMnV5Bc",
+      "trader": "AgkK9SUfBzpQ8mV2NdqsQbTuohJUWPP29qpisFpPy4Rz",
+      "name": "Contrarian 1",
+      "strategy": "contrarian"
+    },
+    {
+      "owner": "CprLHc2HWpFtbYiMhDWRwypgxT3Gp7u7kQHStvkm8HnP",
+      "trader": "Hn3SDVgFCB4Jw9KNQPZYGEYrKAcPNWqG78cWpsuRcK1w",
+      "name": "Scalper 1",
+      "strategy": "scalper"
+    },
+    {
+      "owner": "Gg27ZM3zyEuxUKNTCUqsc9P7jTftyobnrVMofeaiu3vN",
+      "trader": "Fjoq51UnqJFFcTNqTebkAooczTgTXdProyRbkbLup4aK",
+      "name": "Swing 1",
+      "strategy": "swing"
+    },
+    {
+      "owner": "ANBTFKSjb586ynF1hDWeFr4qrk5fkVeU26YxByCG9scs",
+      "trader": "EKmivF4zQFXcFo8EQuBF9gZwcJSEpBaSuWcRVEKkDYmr",
+      "name": "Momentum 2",
+      "strategy": "momentum"
+    },
+    {
+      "owner": "6L7jtUjsXBSezzuF98f2PdP9fAX8Zss216u9ctvQXaCT",
+      "trader": "HcBbhY8B1CtHJmf3m7T5x7tzAKqu1X5H9NJVgbsSHfd4",
+      "name": "Contrarian 2",
+      "strategy": "contrarian"
+    },
+    {
+      "owner": "2fZvMoc4vCoJEd1wqpTjmyPGpfS1ZvPpGzzW8c8Pqbop",
+      "trader": "9HjPJ5h96wc6MPH7RsjjtsSYZvmCPLZ9XPdDXX4RoYHw",
+      "name": "Scalper 2",
+      "strategy": "scalper"
+    },
+    {
+      "owner": "Hrm8QmPmyw2ZBkQctsfwcs2SAUAdU7viCynAUV6YxpB6",
+      "trader": "CJEJEGMVgKHmHFXdA69JsEQiJVRn6xBr4JUcWLLqFQD",
+      "name": "Swing 2",
+      "strategy": "swing"
+    }
+  ]
+}

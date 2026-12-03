@@ -134,3 +134,22 @@
     height: 300px;
   }
 }
+
+.feedLive,
+.feedStale {
+  font-size: 14px;
+  display: inline-flex;
+  align-items: center;
+  gap: 6px;
+}
+.feedLive { color: var(--muted); }
+.feedStale { color: var(--liquidation); }
+.feedLive::before,
+.feedStale::before {
+  content: '';
+  width: 7px;
+  height: 7px;
+  border-radius: 50%;
+  background: currentColor;
+}
+.feedLive::before { background: var(--long); }

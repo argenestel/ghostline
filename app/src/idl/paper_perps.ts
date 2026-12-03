@@ -14,38 +14,6 @@ export type PaperPerps = {
   },
   "instructions": [
     {
-      "name": "adminSetMark",
-      "discriminator": [
-        225,
-        76,
-        243,
-        198,
-        229,
-        137,
-        51,
-        237
-      ],
-      "accounts": [
-        {
-          "name": "market",
-          "writable": true
-        },
-        {
-          "name": "admin",
-          "signer": true,
-          "relations": [
-            "market"
-          ]
-        }
-      ],
-      "args": [
-        {
-          "name": "newMark",
-          "type": "u64"
-        }
-      ]
-    },
-    {
       "name": "cancelNativeStop",
       "discriminator": [
         163,
@@ -150,38 +118,43 @@ export type PaperPerps = {
       ],
       "accounts": [
         {
-          "name": "trader",
-          "writable": true
-        },
-        {
           "name": "authority",
           "signer": true,
           "relations": [
             "trader"
           ]
+        },
+        {
+          "name": "trader",
+          "writable": true
+        },
+        {
+          "name": "newPositionAuthority"
         }
       ],
-      "args": [
-        {
-          "name": "newPositionAuthority",
-          "type": "pubkey"
-        }
-      ]
+      "args": []
     },
     {
-      "name": "demoDeposit",
+      "name": "deposit",
       "discriminator": [
-        168,
-        89,
-        210,
-        127,
-        32,
-        79,
-        246,
-        190
+        242,
+        35,
+        198,
+        137,
+        82,
+        225,
+        242,
+        182
       ],
       "accounts": [
         {
+          "name": "market",
+          "writable": true,
+          "relations": [
+            "trader"
+          ]
+        },
+        {
           "name": "trader",
           "writable": true
         },
@@ -191,6 +164,113 @@ export type PaperPerps = {
           "relations": [
             "trader"
           ]
+        },
+        {
+          "name": "collateralMint",
+          "relations": [
+            "market"
+          ]
+        },
+        {
+          "name": "vault",
+          "writable": true,
+          "relations": [
+            "market"
+          ]
+        },
+        {
+          "name": "ata",
+          "writable": true,
+          "pda": {
+            "seeds": [
+              {
+                "kind": "account",
+                "path": "authority"
+              },
+              {
+                "kind": "const",
+                "value": [
+                  6,
+                  221,
+                  246,
+                  225,
+                  215,
+                  101,
+                  161,
+                  147,
+                  217,
+                  203,
+                  225,
+                  70,
+                  206,
+                  235,
+                  121,
+                  172,
+                  28,
+                  180,
+                  133,
+                  237,
+                  95,
+                  91,
+                  55,
+                  145,
+                  58,
+                  140,
+                  245,
+                  133,
+                  126,
+                  255,
+                  0,
+                  169
+                ]
+              },
+              {
+                "kind": "account",
+                "path": "collateralMint"
+              }
+            ],
+            "program": {
+              "kind": "const",
+              "value": [
+                140,
+                151,
+                37,
+                143,
+                78,
+                36,
+                137,
+                241,
+                187,
+                61,
+                16,
+                41,
+                20,
+                142,
+                13,
+                131,
+                11,
+                90,
+                19,
+                153,
+                218,
+                255,
+                16,
+                132,
+                4,
+                142,
+                123,
+                216,
+                219,
+                233,
+                248,
+                89
+              ]
+            }
+          }
+        },
+        {
+          "name": "tokenProgram",
+          "address": "TokenkegQfeZyiNwAJbNbGKPFXCWuBvf9Ss623VQ5DA"
         }
       ],
       "args": [
@@ -201,26 +281,169 @@ export type PaperPerps = {
       ]
     },
     {
-      "name": "demoMoveMark",
+      "name": "faucet",
+      "docs": [
+        "Devnet only. Mints test collateral (dUSDC) to the caller, at most once per 12 hours."
+      ],
       "discriminator": [
-        87,
-        186,
-        229,
-        100,
-        61,
-        169,
-        43,
-        192
+        0,
+        98,
+        59,
+        30,
+        144,
+        142,
+        113,
+        12
       ],
       "accounts": [
         {
-          "name": "market",
-          "writable": true
+          "name": "market"
+        },
+        {
+          "name": "collateralMint",
+          "writable": true,
+          "relations": [
+            "market"
+          ]
+        },
+        {
+          "name": "claim",
+          "writable": true,
+          "pda": {
+            "seeds": [
+              {
+                "kind": "const",
+                "value": [
+                  102,
+                  97,
+                  117,
+                  99,
+                  101,
+                  116
+                ]
+              },
+              {
+                "kind": "account",
+                "path": "market"
+              },
+              {
+                "kind": "account",
+                "path": "wallet"
+              }
+            ]
+          }
+        },
+        {
+          "name": "ata",
+          "writable": true,
+          "pda": {
+            "seeds": [
+              {
+                "kind": "account",
+                "path": "wallet"
+              },
+              {
+                "kind": "const",
+                "value": [
+                  6,
+                  221,
+                  246,
+                  225,
+                  215,
+                  101,
+                  161,
+                  147,
+                  217,
+                  203,
+                  225,
+                  70,
+                  206,
+                  235,
+                  121,
+                  172,
+                  28,
+                  180,
+                  133,
+                  237,
+                  95,
+                  91,
+                  55,
+                  145,
+                  58,
+                  140,
+                  245,
+                  133,
+                  126,
+                  255,
+                  0,
+                  169
+                ]
+              },
+              {
+                "kind": "account",
+                "path": "collateralMint"
+              }
+            ],
+            "program": {
+              "kind": "const",
+              "value": [
+                140,
+                151,
+                37,
+                143,
+                78,
+                36,
+                137,
+                241,
+                187,
+                61,
+                16,
+                41,
+                20,
+                142,
+                13,
+                131,
+                11,
+                90,
+                19,
+                153,
+                218,
+                255,
+                16,
+                132,
+                4,
+                142,
+                123,
+                216,
+                219,
+                233,
+                248,
+                89
+              ]
+            }
+          }
+        },
+        {
+          "name": "wallet",
+          "writable": true,
+          "signer": true
+        },
+        {
+          "name": "tokenProgram",
+          "address": "TokenkegQfeZyiNwAJbNbGKPFXCWuBvf9Ss623VQ5DA"
+        },
+        {
+          "name": "associatedTokenProgram",
+          "address": "ATokenGPvbdGVxr1b2hvZbsiqW5xWH25efTNsLJA8knL"
+        },
+        {
+          "name": "systemProgram",
+          "address": "11111111111111111111111111111111"
         }
       ],
       "args": [
         {
-          "name": "newMark",
+          "name": "amount",
           "type": "u64"
         }
       ]
@@ -255,6 +478,13 @@ export type PaperPerps = {
                 ]
               },
               {
+                "kind": "const",
+                "value": [
+                  118,
+                  50
+                ]
+              },
+              {
                 "kind": "arg",
                 "path": "symbol"
               }
@@ -265,6 +495,53 @@ export type PaperPerps = {
           "name": "admin",
           "writable": true,
           "signer": true
+        },
+        {
+          "name": "collateralMint",
+          "writable": true,
+          "pda": {
+            "seeds": [
+              {
+                "kind": "const",
+                "value": [
+                  109,
+                  105,
+                  110,
+                  116
+                ]
+              },
+              {
+                "kind": "account",
+                "path": "market"
+              }
+            ]
+          }
+        },
+        {
+          "name": "vault",
+          "writable": true,
+          "pda": {
+            "seeds": [
+              {
+                "kind": "const",
+                "value": [
+                  118,
+                  97,
+                  117,
+                  108,
+                  116
+                ]
+              },
+              {
+                "kind": "account",
+                "path": "market"
+              }
+            ]
+          }
+        },
+        {
+          "name": "tokenProgram",
+          "address": "TokenkegQfeZyiNwAJbNbGKPFXCWuBvf9Ss623VQ5DA"
         },
         {
           "name": "systemProgram",
@@ -290,17 +567,54 @@ export type PaperPerps = {
           "type": "u16"
         },
         {
-          "name": "maxMarkMoveBps",
+          "name": "maintenanceMarginBps",
           "type": "u16"
         },
         {
-          "name": "maintenanceMarginBps",
-          "type": "u16"
+          "name": "maxStalenessSlots",
+          "type": "u64"
+        },
+        {
+          "name": "oracleAuthority",
+          "type": "pubkey"
         }
       ]
     },
     {
+      "name": "liquidate",
+      "docs": [
+        "Permissionless: closes a position whose equity is below maintenance margin."
+      ],
+      "discriminator": [
+        223,
+        179,
+        226,
+        125,
+        48,
+        46,
+        39,
+        74
+      ],
+      "accounts": [
+        {
+          "name": "market",
+          "writable": true,
+          "relations": [
+            "trader"
+          ]
+        },
+        {
+          "name": "trader",
+          "writable": true
+        }
+      ],
+      "args": []
+    },
+    {
       "name": "placeMarketOrder",
+      "docs": [
+        "Immediate-or-cancel market order. `flags & REDUCE_ONLY` makes it reduce-only."
+      ],
       "discriminator": [
         90,
         118,
@@ -337,17 +651,20 @@ export type PaperPerps = {
           "type": "u64"
         },
         {
-          "name": "limitPrice",
+          "name": "priceLimit",
           "type": "u64"
         },
         {
-          "name": "reduceOnly",
-          "type": "bool"
+          "name": "flags",
+          "type": "u8"
         }
       ]
     },
     {
       "name": "placeNativeStop",
+      "docs": [
+        "A public stop, like Phoenix's native stop-loss: anyone can read its trigger."
+      ],
       "discriminator": [
         173,
         220,
@@ -359,6 +676,12 @@ export type PaperPerps = {
         143
       ],
       "accounts": [
+        {
+          "name": "market",
+          "relations": [
+            "trader"
+          ]
+        },
         {
           "name": "trader"
         },
@@ -426,30 +749,7 @@ export type PaperPerps = {
         },
         {
           "name": "trader",
-          "writable": true,
-          "pda": {
-            "seeds": [
-              {
-                "kind": "const",
-                "value": [
-                  116,
-                  114,
-                  97,
-                  100,
-                  101,
-                  114
-                ]
-              },
-              {
-                "kind": "account",
-                "path": "authority"
-              },
-              {
-                "kind": "arg",
-                "path": "index"
-              }
-            ]
-          }
+          "writable": true
         },
         {
           "name": "authority",
@@ -469,6 +769,130 @@ export type PaperPerps = {
       ]
     },
     {
+      "name": "seedHouse",
+      "docs": [
+        "Devnet only. Funds the vault that pays winning traders (the venue is the counterparty)."
+      ],
+      "discriminator": [
+        229,
+        47,
+        19,
+        196,
+        159,
+        230,
+        135,
+        101
+      ],
+      "accounts": [
+        {
+          "name": "market",
+          "writable": true
+        },
+        {
+          "name": "admin",
+          "signer": true,
+          "relations": [
+            "market"
+          ]
+        },
+        {
+          "name": "collateralMint",
+          "writable": true,
+          "relations": [
+            "market"
+          ]
+        },
+        {
+          "name": "vault",
+          "writable": true,
+          "relations": [
+            "market"
+          ]
+        },
+        {
+          "name": "tokenProgram",
+          "address": "TokenkegQfeZyiNwAJbNbGKPFXCWuBvf9Ss623VQ5DA"
+        }
+      ],
+      "args": [
+        {
+          "name": "amount",
+          "type": "u64"
+        }
+      ]
+    },
+    {
+      "name": "setOracleAuthority",
+      "discriminator": [
+        39,
+        155,
+        66,
+        106,
+        213,
+        226,
+        114,
+        174
+      ],
+      "accounts": [
+        {
+          "name": "market",
+          "writable": true
+        },
+        {
+          "name": "admin",
+          "signer": true,
+          "relations": [
+            "market"
+          ]
+        }
+      ],
+      "args": [
+        {
+          "name": "oracleAuthority",
+          "type": "pubkey"
+        }
+      ]
+    },
+    {
+      "name": "updateMark",
+      "docs": [
+        "Posted by the price relayer. `publish_ts` is the source timestamp of the price."
+      ],
+      "discriminator": [
+        98,
+        230,
+        25,
+        119,
+        192,
+        144,
+        30,
+        147
+      ],
+      "accounts": [
+        {
+          "name": "market",
+          "writable": true
+        },
+        {
+          "name": "oracleAuthority",
+          "signer": true,
+          "relations": [
+            "market"
+          ]
+        }
+      ],
+      "args": [
+        {
+          "name": "price",
+          "type": "u64"
+        },
+        {
+          "name": "publishTs",
+          "type": "i64"
+        }
+      ]
+    },
+    {
       "name": "withdraw",
       "discriminator": [
         183,
@@ -483,6 +907,7 @@ export type PaperPerps = {
       "accounts": [
         {
           "name": "market",
+          "writable": true,
           "relations": [
             "trader"
           ]
@@ -497,6 +922,113 @@ export type PaperPerps = {
           "relations": [
             "trader"
           ]
+        },
+        {
+          "name": "collateralMint",
+          "relations": [
+            "market"
+          ]
+        },
+        {
+          "name": "vault",
+          "writable": true,
+          "relations": [
+            "market"
+          ]
+        },
+        {
+          "name": "ata",
+          "writable": true,
+          "pda": {
+            "seeds": [
+              {
+                "kind": "account",
+                "path": "authority"
+              },
+              {
+                "kind": "const",
+                "value": [
+                  6,
+                  221,
+                  246,
+                  225,
+                  215,
+                  101,
+                  161,
+                  147,
+                  217,
+                  203,
+                  225,
+                  70,
+                  206,
+                  235,
+                  121,
+                  172,
+                  28,
+                  180,
+                  133,
+                  237,
+                  95,
+                  91,
+                  55,
+                  145,
+                  58,
+                  140,
+                  245,
+                  133,
+                  126,
+                  255,
+                  0,
+                  169
+                ]
+              },
+              {
+                "kind": "account",
+                "path": "collateralMint"
+              }
+            ],
+            "program": {
+              "kind": "const",
+              "value": [
+                140,
+                151,
+                37,
+                143,
+                78,
+                36,
+                137,
+                241,
+                187,
+                61,
+                16,
+                41,
+                20,
+                142,
+                13,
+                131,
+                11,
+                90,
+                19,
+                153,
+                218,
+                255,
+                16,
+                132,
+                4,
+                142,
+                123,
+                216,
+                219,
+                233,
+                248,
+                89
+              ]
+            }
+          }
+        },
+        {
+          "name": "tokenProgram",
+          "address": "TokenkegQfeZyiNwAJbNbGKPFXCWuBvf9Ss623VQ5DA"
         }
       ],
       "args": [
@@ -508,6 +1040,19 @@ export type PaperPerps = {
     }
   ],
   "accounts": [
+    {
+      "name": "faucetClaim",
+      "discriminator": [
+        88,
+        39,
+        189,
+        221,
+        15,
+        215,
+        24,
+        248
+      ]
+    },
     {
       "name": "market",
       "discriminator": [
@@ -563,6 +1108,19 @@ export type PaperPerps = {
       ]
     },
     {
+      "name": "liquidation",
+      "discriminator": [
+        253,
+        18,
+        85,
+        107,
+        192,
+        175,
+        171,
+        172
+      ]
+    },
+    {
       "name": "markUpdated",
       "discriminator": [
         71,
@@ -600,60 +1158,92 @@ export type PaperPerps = {
     {
       "code": 6004,
       "name": "markMoveTooLarge",
-      "msg": "The mark move exceeds the market's per-call bound"
+      "msg": "The mark update moves more than the per-update sanity bound"
     },
     {
       "code": 6005,
-      "name": "depositTooLarge",
-      "msg": "A deposit cannot exceed 100,000 USDC"
+      "name": "stalePublishTime",
+      "msg": "Mark updates must have a strictly increasing publish time"
     },
     {
       "code": 6006,
+      "name": "staleMark",
+      "msg": "The mark price is stale; wait for the price relayer"
+    },
+    {
+      "code": 6007,
+      "name": "faucetTooLarge",
+      "msg": "A faucet claim cannot exceed 10,000 dUSDC"
+    },
+    {
+      "code": 6008,
+      "name": "faucetCooldown",
+      "msg": "This wallet claimed from the faucet recently"
+    },
+    {
+      "code": 6009,
       "name": "insufficientCollateral",
       "msg": "Insufficient collateral"
     },
     {
-      "code": 6007,
+      "code": 6010,
       "name": "insufficientMargin",
       "msg": "Equity is below the initial margin requirement"
     },
     {
-      "code": 6008,
+      "code": 6011,
       "name": "invalidSide",
       "msg": "Order side must be 0 (buy) or 1 (sell)"
     },
     {
-      "code": 6009,
+      "code": 6012,
       "name": "invalidSize",
       "msg": "Order size must be positive"
     },
     {
-      "code": 6010,
+      "code": 6013,
       "name": "invalidReduceOnly",
       "msg": "Reduce-only orders must oppose the position and fit within its size"
     },
     {
-      "code": 6011,
+      "code": 6014,
       "name": "limitPriceExceeded",
       "msg": "The fill price is worse than the order's limit"
     },
     {
-      "code": 6012,
+      "code": 6015,
       "name": "invalidStopKind",
       "msg": "Stop kind must be 1 (stop-loss) or 2 (take-profit)"
     },
     {
-      "code": 6013,
+      "code": 6016,
       "name": "notTriggered",
       "msg": "The native stop is inactive, flat, or has not reached its trigger"
     },
     {
-      "code": 6014,
+      "code": 6017,
+      "name": "notLiquidatable",
+      "msg": "The trader is above maintenance margin"
+    },
+    {
+      "code": 6018,
       "name": "mathOverflow",
       "msg": "The arithmetic result is out of range"
     }
   ],
   "types": [
+    {
+      "name": "faucetClaim",
+      "type": {
+        "kind": "struct",
+        "fields": [
+          {
+            "name": "nextClaimTs",
+            "type": "i64"
+          }
+        ]
+      }
+    },
     {
       "name": "fill",
       "type": {
@@ -678,6 +1268,38 @@ export type PaperPerps = {
           {
             "name": "remainingBaseLots",
             "type": "i64"
+          },
+          {
+            "name": "realizedPnl",
+            "type": "i64"
+          }
+        ]
+      }
+    },
+    {
+      "name": "liquidation",
+      "type": {
+        "kind": "struct",
+        "fields": [
+          {
+            "name": "market",
+            "type": "pubkey"
+          },
+          {
+            "name": "trader",
+            "type": "pubkey"
+          },
+          {
+            "name": "penalty",
+            "type": "u64"
+          },
+          {
+            "name": "insuranceCollected",
+            "type": "u64"
+          },
+          {
+            "name": "badDebt",
+            "type": "u64"
           }
         ]
       }
@@ -702,6 +1324,10 @@ export type PaperPerps = {
           {
             "name": "slot",
             "type": "u64"
+          },
+          {
+            "name": "publishTs",
+            "type": "i64"
           }
         ]
       }
@@ -725,6 +1351,14 @@ export type PaperPerps = {
             }
           },
           {
+            "name": "oracleAuthority",
+            "type": "pubkey"
+          },
+          {
+            "name": "maxStalenessSlots",
+            "type": "u64"
+          },
+          {
             "name": "markPrice",
             "type": "u64"
           },
@@ -733,16 +1367,36 @@ export type PaperPerps = {
             "type": "u64"
           },
           {
-            "name": "halfSpreadBps",
-            "type": "u16"
+            "name": "markPublishTs",
+            "type": "i64"
           },
           {
-            "name": "maxMarkMoveBps",
+            "name": "halfSpreadBps",
             "type": "u16"
           },
           {
             "name": "maintenanceMarginBps",
             "type": "u16"
+          },
+          {
+            "name": "collateralMint",
+            "type": "pubkey"
+          },
+          {
+            "name": "vault",
+            "type": "pubkey"
+          },
+          {
+            "name": "totalCollateral",
+            "type": "u64"
+          },
+          {
+            "name": "insurance",
+            "type": "u64"
+          },
+          {
+            "name": "badDebt",
+            "type": "u64"
           },
           {
             "name": "bump",
@@ -818,6 +1472,30 @@ export type PaperPerps = {
           },
           {
             "name": "sequence",
+            "type": "u64"
+          },
+          {
+            "name": "positionEpoch",
+            "type": "u64"
+          },
+          {
+            "name": "lastFillPrice",
+            "type": "u64"
+          },
+          {
+            "name": "volumeQuote",
+            "type": "u64"
+          },
+          {
+            "name": "tradeCount",
+            "type": "u32"
+          },
+          {
+            "name": "liquidations",
+            "type": "u16"
+          },
+          {
+            "name": "createdSlot",
             "type": "u64"
           },
           {

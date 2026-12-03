@@ -57,7 +57,7 @@ export function Chart(props: ChartProps) {
       localization: { priceFormatter: (value: number) => '$' + value.toFixed(2) },
       handleScroll: { mouseWheel: true, pressedMouseMove: true, horzTouchDrag: true, vertTouchDrag: false },
     })
-    // The mock mark moves in discrete jumps, so draw it as a stepped line with no fill.
+    // The oracle mark moves in discrete updates, so draw it as a stepped line with no fill.
     const path = instance.addSeries(LineSeries, {
       color: token('--text'),
       lineWidth: 2,

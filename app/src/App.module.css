@@ -44,6 +44,11 @@
   background: var(--panel);
 }
 
+.pageMain {
+  flex: 1;
+  overflow-y: auto;
+}
+
 .footer {
   display: flex;
   justify-content: space-between;
@@ -54,7 +59,7 @@
   padding: 3px 14px;
   border-top: 1px solid var(--rule);
   color: var(--muted);
-  font-size: var(--mantine-font-size-xs);
+  font-size: 13px;
 }
 
 .skipLink {
