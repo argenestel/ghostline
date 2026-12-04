@@ -53,7 +53,7 @@ export function LeaderboardView({ app }: { app: Shroud }) {
           <SegmentedControl.Item value="people">People only</SegmentedControl.Item>
         </SegmentedControl.Root>}
       </div>
-      {!app.scanned.traders ? <p className={s.empty} role="status">Loading traders…</p>
+      {!app.scanned.traders ? <p className={s.empty} role="status">{app.scanErrors.traders ? 'Could not reach the RPC. Retrying…' : 'Loading traders…'}</p>
         : rows.length === 0 ? <p className={s.empty}>No trades yet.</p>
         : (
           <Table.Root size="1" className={s.table}>
@@ -72,8 +72,8 @@ export function LeaderboardView({ app }: { app: Shroud }) {
                   <Table.RowHeaderCell>
                     <span className={s.who}>
                       {(isDevnet && row.bot?.name) || short(row.trader.authority)}
-                      {isDevnet && row.bot && <Badge color="gray" variant="outline">Bot</Badge>}
-                      {row.you && <Badge color="cyan">You</Badge>}
+                      {isDevnet && row.bot && <span className={s.tag}>bot</span>}
+                      {row.you && <Badge color="gray" variant="soft">You</Badge>}
                     </span>
                   </Table.RowHeaderCell>
                   <Table.Cell justify="end" data-tone={tone(row.pnl)}>{money(row.pnl)}</Table.Cell>
@@ -121,7 +121,7 @@ export function ProofsView({ app, route }: { app: Shroud; route: ReturnType<type
         </div>
         {trader && <Button size="1" color="gray" variant="surface" asChild><a href="#proofs">Show all proofs</a></Button>}
       </div>
-      {!app.scanned.proofs ? <p className={s.empty} role="status">Loading proofs…</p>
+      {!app.scanned.proofs ? <p className={s.empty} role="status">{app.scanErrors.proofs ? 'Could not reach the RPC. Retrying…' : 'Loading proofs…'}</p>
         : proofs.length === 0 ? <p className={s.empty}>No private stops filled.</p>
         : (
           <Table.Root size="1" className={s.table}>
@@ -143,7 +143,7 @@ export function ProofsView({ app, route }: { app: Shroud; route: ReturnType<type
                     <Table.RowHeaderCell>
                       <Link href={proofHref(proof.index)} underline="always" className={s.rowAction} aria-label={`Open proof ${proof.index + 1}`}>#{proof.index + 1}</Link>
                     </Table.RowHeaderCell>
-                    <Table.Cell><span className={s.who}>{(isDevnet && bot) || short(proof.owner)}{isDevnet && bot && <Badge color="gray" variant="outline">Bot</Badge>}</span></Table.Cell>
+                    <Table.Cell><span className={s.who}>{(isDevnet && bot) || short(proof.owner)}{isDevnet && bot && <span className={s.tag}>bot</span>}</span></Table.Cell>
                     <Table.Cell>{kind(proof)} on {proof.isLong ? 'long' : 'short'}</Table.Cell>
                     <Table.Cell justify="end">{usd(proof.triggerPrice)}</Table.Cell>
                     <Table.Cell justify="end">{usd(proof.fillPrice)}</Table.Cell>

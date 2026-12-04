@@ -1,5 +1,5 @@
 import { useMemo, useState } from 'react'
-import { Heading, Link, SegmentedControl } from '@radix-ui/themes'
+import { Link, SegmentedControl } from '@radix-ui/themes'
 import { Chart, type ChartStyle } from '../Chart'
 import { chartBars } from '../chartData'
 import { useCandles, type Timeframe } from '../marketApi'
@@ -22,7 +22,9 @@ export function ChartPane({ app }: { app: Shroud }) {
   const setChartStyle = (value: ChartStyle) => { localStorage.setItem('shroud.chart.style', value); setStyleState(value) }
   const { candles } = useCandles(tf)
   const { mode, pos, me, liq, natives, live, stopTrigger, attachStop, orderStop, mark, marketObservedAt } = app
-  const { valid, price, kind } = orderStop
+  // Preview whichever stop form is open: protecting the current position, or the stop attached to the order.
+  const draft = pos !== 0 && !live && app.protectOpen ? app.protectStop : attachStop ? orderStop : null
+  const { valid, price, kind } = draft ?? orderStop
   const bars = useMemo(() => {
     const indexed = isDevnet ? candles : candles?.filter((candle) => !candle.ref) ?? null
     return chartBars(indexed, indexed?.length ? [] : app.history, tf, mark, marketObservedAt)
@@ -45,16 +47,12 @@ export function ChartPane({ app }: { app: Shroud }) {
       if (axisLabelVisible) labeledStops.push(trigger)
     }
     if (stopPrice) list.push({ price: stopPrice, label: `${revealed ? 'Revealed' : 'Private'} ${stopKind}`, kind: 'private' })
-    if (mode === 'wallet' && attachStop && valid) list.push({ price, label: `${kind === 'sl' ? 'SL' : 'TP'} preview`, kind: 'preview' })
+    if (mode === 'wallet' && draft && valid) list.push({ price, label: `${kind === 'sl' ? 'SL' : 'TP'} preview`, kind: 'preview' })
     return list
-  }, [entry, liq, natives, mode, stopPrice, stopKind, revealed, attachStop, valid, price, kind, mark])
+  }, [entry, liq, natives, mode, stopPrice, stopKind, revealed, draft, valid, price, kind, mark])
 
   return (
     <section className={styles.root} aria-label={`${MARKET_SYMBOL} chart`}>
-      <div className={styles.toolbar}>
-        <Heading as="h2" size="4" className={styles.heading}>Price chart</Heading>
-        <ChartStatus app={app} />
-      </div>
       <div className={styles.chartBar}>
         <SegmentedControl.Root size="1" radius="small" aria-label="Candle interval" value={String(tf)} onValueChange={(value) => setTf(Number(value) as Timeframe)}>
           {TIMEFRAMES.map(([value, label]) => <SegmentedControl.Item key={value} value={String(value)}>{label}</SegmentedControl.Item>)}
@@ -63,6 +61,7 @@ export function ChartPane({ app }: { app: Shroud }) {
           <SegmentedControl.Item value="candles">Candles</SegmentedControl.Item>
           <SegmentedControl.Item value="line">Line</SegmentedControl.Item>
         </SegmentedControl.Root>
+        <span className={styles.status}><ChartStatus app={app} /></span>
       </div>
       <Chart bars={bars} tf={tf} style={chartStyle} levels={levels} mark={mark} loading={app.market === undefined && !app.rpcErr} />
       <div className={styles.legend} aria-label="Chart legend">

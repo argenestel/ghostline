@@ -48,7 +48,7 @@ export default function App() {
 
   return (
     <div className="app">
-      <Link className="skip-link" color="gray" href="#main">Skip to content</Link>
+      <Link className="skip-link" color="gray" href="#main" onClick={(event) => { event.preventDefault(); document.getElementById('main')?.focus() }}>Skip to content</Link>
       <Header app={app} view={view} views={views} />
       {!deploymentConfigured ? (
         <main id="main" tabIndex={-1} className="secondary-view">

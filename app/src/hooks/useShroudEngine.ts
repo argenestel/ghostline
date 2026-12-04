@@ -61,6 +61,8 @@ export function useShroudEngine() {
   const [proofRefreshing, setProofRefreshing] = useState(false)
   const [bots, setBots] = useState<Map<string, BotInfo>>(new Map())
   const [scanned, setScanned] = useState({ traders: false, privateStops: false, natives: false, proofs: false })
+  // Market-wide scans whose last attempt failed (shown as "retrying" until one succeeds).
+  const [scanErrors, setScanErrors] = useState({ traders: false, privateStops: false, natives: false, proofs: false })
   const [history, setHistory] = useState(loadHistory)
   const [rpcErr, setRpcErr] = useState<string | null>(null)
   const [slot, setSlot] = useState(0)
@@ -105,27 +107,34 @@ export function useShroudEngine() {
       scanning.current = true
       const refreshProofs = proofRefreshPending.current
       proofRefreshPending.current = false
-      const nextSource = () => SCAN_SOURCES[scanSource.current++ % SCAN_SOURCES.length]
-      let source = refreshProofs ? 'proofs' : nextSource()
-      if (!refreshProofs && completedScans.current.size < SCAN_SOURCES.length) {
-        // Round-robin among unfinished sources so one failing RPC can't block the others.
-        while (completedScans.current.has(source)) source = nextSource()
-      }
+      // First load: fetch every unfinished source at once, so no page waits behind the others.
+      // Afterwards, refresh one source per scan in turn.
+      const sources: (typeof SCAN_SOURCES[number])[] = refreshProofs ? ['proofs']
+        : completedScans.current.size < SCAN_SOURCES.length ? SCAN_SOURCES.filter((source) => !completedScans.current.has(source))
+        : [SCAN_SOURCES[scanSource.current++ % SCAN_SOURCES.length]]
       let retryRefresh = false
       try {
         // These scans are market-wide and remain valid if the selected wallet changes.
-        if (source === 'traders') setTraders(await venue.fetchAllTraders())
-        else if (source === 'privateStops') setPrivateStops(await ghost.fetchAllStops())
-        else if (source === 'natives') setNatives(await venue.fetchAllNativeStops())
-        else {
-          setProofs(await ghost.fetchAllProofs())
-          if (refreshProofs && !proofRefreshPending.current) setProofRefreshing(false)
-        }
-        completedScans.current.add(source)
-        setScanned((state) => state[source] ? state : { ...state, [source]: true })
-      } catch {
+        const results = await Promise.allSettled(sources.map(async (source) => {
+          if (source === 'traders') setTraders(await venue.fetchAllTraders())
+          else if (source === 'privateStops') setPrivateStops(await ghost.fetchAllStops())
+          else if (source === 'natives') setNatives(await venue.fetchAllNativeStops())
+          else setProofs(await ghost.fetchAllProofs())
+        }))
+        results.forEach((result, index) => {
+          const source = sources[index]
+          const failed = result.status === 'rejected'
+          if (!failed) {
+            completedScans.current.add(source)
+            setScanned((state) => state[source] ? state : { ...state, [source]: true })
+          }
+          setScanErrors((state) => state[source] === failed ? state : { ...state, [source]: failed })
+        })
         // Retry an execution refresh on the next poll, not in a tight loop.
-        retryRefresh = refreshProofs
+        if (refreshProofs) {
+          if (results[0].status === 'rejected') retryRefresh = true
+          else if (!proofRefreshPending.current) setProofRefreshing(false)
+        }
       } finally {
         scanning.current = false
         // An execution may have arrived while this scan was already in flight.
@@ -401,7 +410,7 @@ export function useShroudEngine() {
   return {
     wallet, disconnect, connecting, mode, owner, venue, ghost, provider,
     tab, setTab, balance, keeperBal, market, marketObservedAt, configured, me, stop, natives, proofs, proofRefreshing, bots, markStale,
-    allTraders, allPrivateStops, scanned, history, rpcErr, slot, busy, keeperWorking, log, keeperOn, setKeeperOn, pendingAt, now,
+    allTraders, allPrivateStops, scanned, scanErrors, history, rpcErr, slot, busy, keeperWorking, log, keeperOn, setKeeperOn, pendingAt, now,
     mark, live, receipt, stopFired, stopTrigger, stopReached, pos, liq, upnl, delegated, oi, livePrivateStops, liveNatives,
     canCheckStop, canExecuteStop, canRetireStop, stopMatchesPosition,
     run, send, keeperTopUp, closePosition, getFunds, withdraw, airdropOwner, fundKeeper,

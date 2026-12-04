@@ -43,6 +43,8 @@ export function useOrderTicket(engine: ShroudEngine) {
   const [side, setSide] = useState<0 | 1>(0)
   const [size, updateSize] = useState('10')
   const [attach, setAttach] = useState(true)
+  // Whether the "Protect existing position" form is open (the chart then previews that stop).
+  const [protectOpen, setProtectOpen] = useState(false)
   const needsWallet = mode === 'readonly'
 
   const lots = Math.round(Number(size) * LOTS_PER_SOL) || 0
@@ -138,6 +140,6 @@ export function useOrderTicket(engine: ShroudEngine) {
     lots, collateral, equity, fill, notional, leverage, setLeverage, afterLots, marginUsed, liqAfter, immediateLiquidation,
     submitReason, protectReason, cancelPrivateStop,
     needsWallet, needsCollateral, canClaimCollateral,
-    submitOrder, protectOnly,
+    submitOrder, protectOnly, protectOpen, setProtectOpen,
   }
 }

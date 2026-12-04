@@ -24,7 +24,7 @@
 .private { color: var(--private); }
 .liquidation { color: var(--liquidation); }
 
-.radix-themes :is(button, a, [role='slider']):focus-visible, .wallet-adapter-modal :is(button, a):focus-visible {
+.radix-themes :is(button, a, summary, [role='slider'], [tabindex]:not([tabindex='-1'])):focus-visible, .wallet-adapter-modal :is(button, a):focus-visible {
   outline: 2px solid var(--sand-11, #b5b3ad);
   outline-offset: 2px;
 }

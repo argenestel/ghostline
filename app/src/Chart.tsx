@@ -95,12 +95,12 @@ export function Chart(props: ChartProps) {
     })
     const line = instance.addSeries(LineSeries, {
       color: token('--text'), lineWidth: 2, priceFormat, autoscaleInfoProvider, visible: false, priceLineStyle: LineStyle.Dotted,
-      lastPriceAnimation: LastPriceAnimationMode.Continuous,
+      lastPriceAnimation: LastPriceAnimationMode.OnDataUpdate,
     })
-    // An invisible close-price line gives candles the same pulsing "live" dot on the latest price.
+    // An invisible close-price line marks the latest price on candles too; it pulses only when the price updates.
     const dot = instance.addSeries(LineSeries, {
       color: token('--text'), lineVisible: false, lastValueVisible: false, priceLineVisible: false, crosshairMarkerVisible: false,
-      lastPriceAnimation: LastPriceAnimationMode.Continuous, priceFormat, autoscaleInfoProvider: () => null,
+      lastPriceAnimation: LastPriceAnimationMode.OnDataUpdate, priceFormat, autoscaleInfoProvider: () => null,
     })
     const vol = instance.addSeries(HistogramSeries, { priceScaleId: 'volume', priceFormat: { type: 'volume' }, lastValueVisible: false, priceLineVisible: false })
     instance.priceScale('volume').applyOptions({ scaleMargins: { top: 0.8, bottom: 0 } })

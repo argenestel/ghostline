@@ -40,7 +40,7 @@ export function Positions({ app }: { app: Shroud }) {
             </Table.Cell>
             <Table.Cell justify="end">
               <Tooltip content={live ? 'Closing also cancels the private stop.' : 'Close this position at market.'}>
-                <Button size="1" variant="surface" color="gray" disabled={!!busy || !market} onClick={() => void closePosition()}>Close</Button>
+                <Button size="1" variant="surface" color="gray" disabled={!!busy || !market || app.markStale} onClick={() => void closePosition()}>Close</Button>
               </Tooltip>
             </Table.Cell>
           </Table.Row></Table.Body>
@@ -48,7 +48,7 @@ export function Positions({ app }: { app: Shroud }) {
       ) : (
         <Text as="div" className="panel-empty">
           No open position
-          <small>{!owner ? 'Connect a wallet to see your positions.' : me?.collateral ? 'Open a position from the order ticket.' : isDevnet ? 'Add dUSDC collateral from the order ticket.' : 'USDC collateral is required to trade.'}</small>
+          <small>{!owner ? 'Connect a wallet to see your positions.' : me?.collateral ? '' : isDevnet ? 'Deposit dUSDC collateral to trade.' : 'Deposit USDC collateral to trade.'}</small>
         </Text>
       )}
     </>

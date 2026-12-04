@@ -159,11 +159,9 @@ export function ChartStatus({ app }: { app: Shroud }) {
   if (app.rpcErr) return <Badge color="amber" variant="soft">RPC offline</Badge>
   if (app.markStale) return <Badge color="amber" variant="outline">Stale</Badge>
   return (
-    <Text size="1" className="chart-live"
-      title={isDevnet ? 'Median SOL/USD from Coinbase, Binance and Kraken, posted on-chain by the devnet price relayer.' : 'The on-chain mark is current.'}
-    >
-      Live
-    </Text>
+    <Tooltip content={isDevnet ? 'Median SOL/USD from Coinbase, Binance and Kraken, posted on-chain by the devnet price relayer.' : 'The on-chain mark is current.'}>
+      <Text size="1" className="chart-live" tabIndex={0}>Live</Text>
+    </Tooltip>
   )
 }
 

@@ -1,5 +1,5 @@
 import type { ReactNode } from 'react'
-import { Flex, Link, ScrollArea, Tabs, Text } from '@radix-ui/themes'
+import { Badge, Flex, Link, ScrollArea, Tabs, Text } from '@radix-ui/themes'
 import { explorerTx } from '../config'
 import { ago } from '../format'
 import type { Shroud } from '../hooks/useShroud'
@@ -20,16 +20,16 @@ export function BottomTabs({ app, compact }: { app: Shroud; compact: boolean }) 
     ...(compact && { book: <StopBook app={app} /> }),
   }
   return (
-    <section className="bottom-panel" id="account-tabs" aria-label="Positions and stops">
+    <section className="bottom-panel" id="account-tabs" aria-label="Positions and stops" data-priority={app.pos !== 0 || app.live || undefined}>
       <Tabs.Root value={selected} onValueChange={(value) => app.setTab(value as Tab)} className="bottom-tabs">
-        <ScrollArea className="tab-strip" scrollbars="horizontal" type="auto">
+        <ScrollArea className="tab-strip" scrollbars="horizontal" type="scroll">
           <Tabs.List color="gray" aria-label="Account and market views">
             <Tabs.Trigger value="positions">Positions <Text className="tab-count">{app.pos ? 1 : 0}</Text></Tabs.Trigger>
             {compact && <Tabs.Trigger value="trades">Trades</Tabs.Trigger>}
             <Tabs.Trigger value="stop">Private stop {app.live && <span role="img" aria-label="Live" className="live-dot" />}</Tabs.Trigger>
             <Tabs.Trigger value="public">Public record</Tabs.Trigger>
             <Tabs.Trigger value="activity">Activity</Tabs.Trigger>
-            {compact && <Tabs.Trigger value="book">Stop book</Tabs.Trigger>}
+            {compact && <Tabs.Trigger value="book">Stop book {app.livePrivateStops > 0 && <Badge color="cyan" variant="soft" ml="1">{app.livePrivateStops}</Badge>}</Tabs.Trigger>}
           </Tabs.List>
         </ScrollArea>
         {Object.entries(panels).map(([id, content]) => <Tabs.Content key={id} value={id} className="tab-content"><ScrollArea type="auto" scrollbars="vertical">{content}</ScrollArea></Tabs.Content>)}

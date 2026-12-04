@@ -1,6 +1,6 @@
 import { Badge, Box, Button, Flex, Heading, SegmentedControl, Slider, Switch, Text } from '@radix-ui/themes'
 import { useWalletModal } from '@solana/wallet-adapter-react-ui'
-import { LockKeyhole, Minus, Plus } from 'lucide-react'
+import { LockKeyhole } from 'lucide-react'
 import { isDevnet, sol, usd } from '../config'
 import { dollars, money } from '../format'
 import { stopStatusLabel } from '../ghost'
@@ -32,10 +32,7 @@ export function Ticket({ app }: { app: Shroud }) {
       <div className="ticket-form">
         <Box className="ticket-scroll">
           <Box className="ticket-content">
-            <Flex justify="between" align="center" gap="2">
-              <Heading as="h2" size="4" id="ticket-heading">Market order</Heading>
-              <Badge color="gray" variant="outline" radius="full">{isDevnet ? 'dUSDC collateral' : 'USDC collateral'}</Badge>
-            </Flex>
+            <Heading as="h2" size="3" id="ticket-heading">Market order</Heading>
             {isDevnet && !needsWallet && needsCollateral && (
               <Box className="ticket-funding">
                 <Flex justify="between" align="center" gap="2" wrap="wrap">
@@ -46,13 +43,13 @@ export function Ticket({ app }: { app: Shroud }) {
               </Box>
             )}
             <SegmentedControl.Root className="trade-side" aria-label="Order side" value={String(side)} onValueChange={(newSide) => setSide(newSide === '0' ? 0 : 1)} size="2" radius="small">
-              <SegmentedControl.Item value="0"><Plus size={15} /> Long</SegmentedControl.Item>
-              <SegmentedControl.Item value="1"><Minus size={15} /> Short</SegmentedControl.Item>
+              <SegmentedControl.Item value="0">Long</SegmentedControl.Item>
+              <SegmentedControl.Item value="1">Short</SegmentedControl.Item>
             </SegmentedControl.Root>
             <div className="ticket-field-row">
               <Flex align="baseline" gap="1" wrap="wrap">
                 <Text as="label" className="label" htmlFor="order-size">Size</Text>
-                <Text className="label" id="size-value">{value}</Text>
+                <Text className="label" id="size-value">{fill ? `≈ ${value}` : ''}</Text>
               </Flex>
               <DecimalField id="order-size" value={size} onChange={setSize} unit="SOL" describedBy="size-value" />
             </div>
@@ -65,7 +62,7 @@ export function Ticket({ app }: { app: Shroud }) {
               <div><dt>Entry (est.)</dt><dd>{fill ? usd(fill) : '—'}</dd></div>
               <div><dt>Position margin</dt><dd className={equity <= 0 ? 'muted' : undefined}>{fill && equity > 0 ? dollars(marginUsed) : '—'}</dd></div>
               <div><dt>Liquidation <Help label="About liquidation" text="Estimated mark where the position falls below maintenance margin." /></dt><dd className={immediateLiquidation ? 'short' : liqAfter !== null ? 'liquidation' : 'muted'}>{liquidationValue}</dd></div>
-              <div><dt>Fees</dt><dd>{app.market ? `${(app.market.halfSpreadBps / 100).toFixed(2)}% spread` : '—'}</dd></div>
+              <div><dt>Spread <Help label="About the spread" text="Market orders fill at the mark plus or minus this spread. There is no separate trading fee." /></dt><dd>{app.market ? `${(app.market.halfSpreadBps / 100).toFixed(2)}%` : '—'}</dd></div>
             </dl>
             <section className="private-ticket" data-active={attach || live || undefined} aria-labelledby="private-ticket-title">
               <Flex justify="between" align="center" gap="2">
@@ -74,7 +71,7 @@ export function Ticket({ app }: { app: Shroud }) {
                   <Heading as="h3" size="3" id="private-ticket-title">{live ? 'Private stop' : <label htmlFor="private-stop-toggle">Private stop</label>}</Heading>
                   <Help label="About private stops" text="Encrypted in your browser. Arcium nodes check the trigger without seeing its price." />
                 </Flex>
-                {live && stop ? <Badge color="cyan" variant="soft" radius="full">{stopStatusLabel(stop, app.slot)}</Badge> : <Switch id="private-stop-toggle" checked={attach} onCheckedChange={setAttach} />}
+                {live && stop ? <Badge color={app.stopMatchesPosition ? 'cyan' : 'amber'} variant="soft">{app.stopMatchesPosition ? stopStatusLabel(stop, app.slot) : 'Ended'}</Badge> : <Switch id="private-stop-toggle" checked={attach} onCheckedChange={setAttach} />}
               </Flex>
               {live && stop ? (
                 <>
@@ -89,11 +86,11 @@ export function Ticket({ app }: { app: Shroud }) {
                 : attach && closing && <Text size="1" className="muted">No stop will be added when closing the position.</Text>}
             </section>
             {pos !== 0 && !live && (
-              <details className="automation">
+              <details className="automation" open={app.protectOpen} onToggle={(event) => app.setProtectOpen(event.currentTarget.open)}>
                 <Text asChild size="2" weight="medium"><summary>Protect existing {pos > 0 ? 'long' : 'short'}</summary></Text>
                 <Flex direction="column" gap="2" pt="2">
                   <StopFields draft={protectStop} prefix="position-stop" referenceLabel="current mark" />
-                  <Button aria-describedby={protectReason ? 'protect-reason' : undefined} variant="outline" color="cyan" type="button" disabled={!!protectReason} onClick={() => void app.protectOnly()}>Add private {protectStop.kind.toUpperCase()}</Button>
+                  <Button aria-describedby={protectReason ? 'protect-reason' : undefined} variant="outline" color="cyan" type="button" disabled={!!protectReason} onClick={() => void app.protectOnly()}>{busy ? 'Transaction pending…' : `Add private ${protectStop.kind.toUpperCase()}`}</Button>
                   {protectReason && <Text className="label" id="protect-reason" aria-live="polite">{protectReason}</Text>}
                 </Flex>
               </details>

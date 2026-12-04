@@ -29,11 +29,12 @@
 }
 .table :global(.rt-TableColumnHeaderCell) { color: var(--muted); font-weight: 550; }
 .table :global(.rt-TableBody) tr:last-child { --table-row-box-shadow: none; }
-.table :global(.rt-TableBody) tr[data-you] { --table-row-background-color: var(--cyan-a2); }
 .table :global(.rt-TableBody) tr:hover,
 .table :global(.rt-TableBody) tr:focus-within { --table-row-background-color: var(--raised); }
 
-.who { display: inline-flex; align-items: center; gap: 6px; }
+.who { display: inline-flex; align-items: baseline; gap: 6px; }
+.tag { color: var(--muted); font-size: 12px; }
+.table :global(.rt-TableBody) tr[data-you] { --table-row-background-color: var(--gray-a3); }
 .proofRow { position: relative; }
 .rowAction { padding: 0; border: 0; background: transparent; font: inherit; cursor: pointer; }
 .rowAction::after { content: ''; position: absolute; inset: 0; }
@@ -108,5 +109,6 @@
 .links { display: flex; flex-wrap: wrap; gap: 12px; margin: 12px 0; }
 
 @media (width < 640px) {
-  .txList li { grid-template-columns: repeat(3, minmax(0, 1fr)); }
+  .txList li { grid-template-columns: minmax(0, 1fr) auto; }
+  .txList li > :last-child { grid-column: 1 / -1; }
 }
