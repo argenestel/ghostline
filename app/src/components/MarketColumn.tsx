@@ -1,3 +1,4 @@
+import './Panels.css'
 import { useState } from 'react'
 import { Badge, ScrollArea, Tabs } from '@radix-ui/themes'
 import type { Shroud } from '../hooks/useShroud'
@@ -15,7 +16,7 @@ export function MarketColumn({ app }: { app: Shroud }) {
   return (
     <Tabs.Root value={pane} onValueChange={(value) => setPane(value as Pane)} className="market-column">
       <div className="market-column-top">
-        <Tabs.List size="2" aria-label="Market activity">
+        <Tabs.List color="gray" size="2" aria-label="Market activity">
           <Tabs.Trigger value="trades">Trades</Tabs.Trigger>
           <Tabs.Trigger value="book">Stop book {app.livePrivateStops > 0 && <Badge color="cyan" variant="soft" radius="full" ml="1">{app.livePrivateStops}</Badge>}</Tabs.Trigger>
         </Tabs.List>

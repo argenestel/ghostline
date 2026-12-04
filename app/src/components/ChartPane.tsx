@@ -1,5 +1,6 @@
 import { useMemo, useState } from 'react'
 import { Link, SegmentedControl } from '@radix-ui/themes'
+import { ChartCandlestick, ChartLine, ChartNoAxesColumnIncreasing } from 'lucide-react'
 import { Chart, type ChartStyle } from '../Chart'
 import { chartBars } from '../chartData'
 import { useCandles, type Timeframe } from '../marketApi'
@@ -55,19 +56,20 @@ export function ChartPane({ app }: { app: Shroud }) {
   return (
     <section className={styles.root} aria-label={`${market().label} chart`}>
       <div className={styles.chartBar}>
-        <SegmentedControl.Root size="1" radius="small" aria-label="Candle interval" value={String(tf)} onValueChange={(value) => setTf(Number(value) as Timeframe)}>
+        <SegmentedControl.Root className={styles.tools} size="1" radius="small" aria-label="Candle interval" value={String(tf)} onValueChange={(value) => setTf(Number(value) as Timeframe)}>
           {TIMEFRAMES.map(([value, label]) => <SegmentedControl.Item key={value} value={String(value)}>{label}</SegmentedControl.Item>)}
         </SegmentedControl.Root>
-        <SegmentedControl.Root size="1" radius="small" aria-label="Chart type" value={chartStyle} onValueChange={(value) => setChartStyle(value as ChartStyle)}>
-          <SegmentedControl.Item value="candles">Candles</SegmentedControl.Item>
-          <SegmentedControl.Item value="line">Line</SegmentedControl.Item>
+        <span className={styles.divider} aria-hidden="true" />
+        <SegmentedControl.Root className={styles.tools} size="1" radius="small" aria-label="Chart type" value={chartStyle} onValueChange={(value) => setChartStyle(value as ChartStyle)}>
+          <SegmentedControl.Item value="candles"><ChartCandlestick aria-hidden="true" />Candles</SegmentedControl.Item>
+          <SegmentedControl.Item value="line"><ChartLine aria-hidden="true" />Line</SegmentedControl.Item>
         </SegmentedControl.Root>
         <span className={styles.status}><ChartStatus app={app} /></span>
       </div>
       <Chart bars={bars} tf={tf} style={chartStyle} levels={levels} mark={mark} loading={app.market === undefined && !app.rpcErr} />
       <div className={styles.legend} aria-label="Chart legend">
         <span>Mark</span>
-        <span className={styles.volumeKey}>{isDevnet ? 'Volume (devnet fills)' : 'Volume'}</span>
+        <span className={styles.volumeKey}><ChartNoAxesColumnIncreasing size={12} strokeWidth={3} aria-hidden="true" />{isDevnet ? 'Volume (devnet fills)' : 'Volume'}</span>
         {isDevnet && hasReference && <span className={styles.referenceKey}>Phoenix reference (no devnet marks)</span>}
         {!!entry && <span className={styles.entryKey}>Entry</span>}
         {!!liq && <span className={styles.liquidationKey}>Liquidation</span>}

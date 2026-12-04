@@ -1,4 +1,6 @@
 import type { ReactNode } from 'react'
+import { Activity as ActivityIcon } from 'lucide-react'
+import './Panels.css'
 import { Badge, Flex, Link, ScrollArea, Tabs, Text } from '@radix-ui/themes'
 import { explorerTx } from '../config'
 import { ago } from '../format'
@@ -40,13 +42,13 @@ export function BottomTabs({ app, compact }: { app: Shroud; compact: boolean }) 
 }
 
 function Activity({ log }: { log: Shroud['log'] }) {
-  if (!log.length) return <Text as="div" className="panel-empty muted">No activity yet</Text>
+  if (!log.length) return <Text as="div" className="panel-empty"><ActivityIcon size={20} aria-hidden="true" />No activity yet</Text>
   return (
     <ul className="activity-list">
       {log.map((item, index) => (
         <li key={`${item.t}-${index}`}>
           <Flex align="baseline" gap="3" wrap="wrap">
-            <Text className={item.err ? 'short' : undefined}>{item.text}</Text>
+            <Text className={item.err ? 'activity-error' : undefined}>{item.text}</Text>
             {item.sig && <Link color="gray" underline="always" href={explorerTx(item.sig)} target="_blank" rel="noreferrer">Explorer</Link>}
             <Text className="label activity-time" asChild><time dateTime={new Date(item.t).toISOString()}>{ago(item.t)}</time></Text>
           </Flex>

@@ -1,11 +1,11 @@
 import { Badge, Code, Flex, Link, Table, Text } from '@radix-ui/themes'
-import { explorerAddr, sol } from '../config'
+import { List } from 'lucide-react'
+import { explorerAddr } from '../config'
 import { publicStopInference, short } from '../format'
 import { hex } from '../ghost'
 import type { Shroud } from '../hooks/useShroud'
 import { LIVE } from '../hooks/useShroudEngine'
-import { fmtPrice as px } from '../markets'
-import { market } from '../markets'
+import { fmtPrice as px, fmtSize, market } from '../markets'
 
 export function PublicRecords({ app }: { app: Shroud }) {
   const publicStops = new Map(app.natives.filter((stop) => stop.active).map((stop) => [stop.trader.toBase58(), stop]))
@@ -32,10 +32,10 @@ export function PublicRecords({ app }: { app: Shroud }) {
             return (
               <Table.Row key={address}>
                 <Table.Cell><Flex gap="2"><Link color="gray" underline="always" href={explorerAddr(address)} target="_blank" rel="noreferrer">{short(address)}</Link>{ownTrader?.equals(trader.address) && <Badge color="gray" variant="outline">Yours</Badge>}</Flex></Table.Cell>
-                <Table.Cell justify="end" className={trader.baseLots ? side.toLowerCase() : 'muted'}>{trader.baseLots ? `${side} ${sol(Math.abs(trader.baseLots))} ${market().ticker}` : 'Flat'}</Table.Cell>
+                <Table.Cell justify="end" className={trader.baseLots ? side.toLowerCase() : 'muted'}>{trader.baseLots ? `${side} ${fmtSize(Math.abs(trader.baseLots))} ${market().ticker}` : 'Flat'}</Table.Cell>
                 <Table.Cell justify="end">{trader.baseLots ? px(trader.entry) : '—'}</Table.Cell>
                 <Table.Cell justify="end"><Flex justify="end" align="center" gap="2">
-                  {native && <Text className="short">Public {native.kind === 1 ? 'SL' : 'TP'} {px(native.trigger)}</Text>}
+                  {native && <Text>Public {native.kind === 1 ? 'SL' : 'TP'} {px(native.trigger)}</Text>}
                   {privateStop && (
                     <>
                       <Link color={privateStop.revealedPrice ? 'gray' : 'cyan'} underline="always" href={explorerAddr(privateStop.address.toBase58())} target="_blank" rel="noreferrer">
@@ -50,7 +50,7 @@ export function PublicRecords({ app }: { app: Shroud }) {
             )
           })}</Table.Body>
         </Table.Root>
-      ) : <Text as="div" className="panel-empty muted">{app.scanned.traders ? 'No public records yet' : app.scanErrors.traders ? 'Could not reach the RPC. Retrying…' : 'Loading public records…'}</Text>}
+      ) : <Text as="div" className="panel-empty"><List size={20} aria-hidden="true" />{app.scanned.traders ? 'No public records yet' : app.scanErrors.traders ? 'Could not reach the RPC. Retrying…' : 'Loading public records…'}</Text>}
       {ownStop && <dl className="public-inference"><dt className="label">Public inference</dt><dd>{publicStopInference(ownStop)}</dd></dl>}
     </>
   )

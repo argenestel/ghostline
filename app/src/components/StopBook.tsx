@@ -1,12 +1,10 @@
 import type { CSSProperties, ReactNode } from 'react'
 import { Badge, Box, Flex, Heading, Skeleton, Table, Text } from '@radix-ui/themes'
 import { Eye, LockKeyhole } from 'lucide-react'
-import { sol } from '../config'
 import { short } from '../format'
 import type { Shroud } from '../hooks/useShroud'
 import { LIVE } from '../hooks/useShroudEngine'
-import { fmtPrice as px } from '../markets'
-import { market } from '../markets'
+import { fmtPrice as px, fmtSize, market } from '../markets'
 
 function StopRows({ label, encrypted, count, scanned, children }: {
   label: string; encrypted?: boolean; count: number; scanned: boolean; children: ReactNode
@@ -73,8 +71,8 @@ export function StopBook({ app }: { app: Shroud }) {
           return (
             <Table.Row key={stop.address.toBase58()} className="book-depth" style={depth(size, largest)}>
               <Table.Cell>{trader}</Table.Cell>
-              <Table.Cell justify="end" className="short"><Text className="label">{kind}</Text> {px(stop.trigger)}</Table.Cell>
-              <Table.Cell justify="end">{size === undefined ? '—' : size === 0 ? <Text className="muted">flat</Text> : sol(size)}</Table.Cell>
+              <Table.Cell justify="end"><Text className="label">{kind}</Text> {px(stop.trigger)}</Table.Cell>
+              <Table.Cell justify="end">{size === undefined ? '—' : size === 0 ? <Text className="muted">flat</Text> : fmtSize(size)}</Table.Cell>
             </Table.Row>
           )
         })}
@@ -91,7 +89,7 @@ export function StopBook({ app }: { app: Shroud }) {
               <Table.Cell justify="end" className="private">
                 {price !== null ? px(price) : <Box asChild><span className="redacted" role="img" aria-label="Encrypted trigger" /></Box>}
               </Table.Cell>
-              <Table.Cell justify="end">{size === undefined ? '—' : size === 0 ? <Text className="muted">flat</Text> : sol(size)}</Table.Cell>
+              <Table.Cell justify="end">{size === undefined ? '—' : size === 0 ? <Text className="muted">flat</Text> : fmtSize(size)}</Table.Cell>
             </Table.Row>
           )
         })}

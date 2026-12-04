@@ -4,6 +4,7 @@ import { ChevronDown, Search } from 'lucide-react'
 import { compactUsd } from '../format'
 import { useMarketList } from '../marketApi'
 import { fmtPrice, KIND_LABEL, offeredMarkets, selectMarket, useMarket, type Kind } from '../markets'
+import './MarketBar.css'
 
 const ORDER: Kind[] = ['crypto', 'stock', 'etf', 'commodity', 'fx']
 
@@ -17,11 +18,15 @@ export function MarketPicker() {
   const byMarket = useMemo(() => new Map((rows ?? []).map((row) => [row.symbol, row])), [rows])
   const q = query.trim().toLowerCase()
   const shown = markets.filter((m) => !q || m.ticker.toLowerCase().includes(q) || m.name.toLowerCase().includes(q))
+  const monogram = current.ticker.length > 4 ? current.ticker.slice(0, 3) : current.ticker
   const title = (
-    <div className="instrument-title">
-      <h1>{current.label}</h1>
-      <Text className="label">{current.name} · Perpetual · 10x</Text>
-    </div>
+    <>
+      <span className="market-icon" aria-hidden="true" data-len={monogram.length}>{monogram}</span>
+      <div className="instrument-title">
+        <h1>{current.label}</h1>
+        <Text className="label">{current.name} · Perpetual · 10x</Text>
+      </div>
+    </>
   )
   if (markets.length < 2) return title
   return (
@@ -32,9 +37,9 @@ export function MarketPicker() {
           <ChevronDown size={16} aria-hidden="true" />
         </button>
       </Popover.Trigger>
-      <Popover.Content className="market-picker" align="start" sideOffset={6} aria-label="Markets">
-        <TextField.Root size="2" placeholder="Search markets" value={query} onChange={(event) => setQuery(event.target.value)} autoFocus aria-label="Search markets">
-          <TextField.Slot><Search size={14} /></TextField.Slot>
+      <Popover.Content className="market-picker" align="start" sideOffset={8} collisionPadding={8} aria-label="Markets">
+        <TextField.Root className="market-picker-search" size="2" color="gray" placeholder="Search markets" value={query} onChange={(event) => setQuery(event.target.value)} autoFocus aria-label="Search markets">
+          <TextField.Slot><Search size={15} /></TextField.Slot>
         </TextField.Root>
         <div className="market-picker-head" aria-hidden="true"><span>Market</span><span>Mark</span><span>24h</span><span>Volume</span></div>
         <div className="market-picker-list" role="listbox" aria-label="Markets">

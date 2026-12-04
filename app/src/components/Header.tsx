@@ -1,17 +1,18 @@
 import { useEffect, useRef, useState, type ReactNode } from 'react'
 import { useWalletModal } from '@solana/wallet-adapter-react-ui'
 import { Badge, Button, Callout, DropdownMenu, Flex, Link, Skeleton, TabNav, Text, Tooltip } from '@radix-ui/themes'
-import { CircleAlert, Copy, Droplets, ExternalLink, LogOut, Wallet } from 'lucide-react'
-import { explorerAddr, isDevnet, PRIVATE_STOPS_UNAVAILABLE, sol } from '../config'
+import { ChartNoAxesCombined, CircleAlert, Copy, Droplets, ExternalLink, ListOrdered, LogOut, ShieldCheck, Wallet } from 'lucide-react'
+import { explorerAddr, isDevnet, PRIVATE_STOPS_UNAVAILABLE } from '../config'
 import { compactUsd, short } from '../format'
 import { KEEPER_BUNDLE_SOL_MIN } from '../hooks/useShroudEngine'
 import type { Shroud } from '../hooks/useShroud'
 import type { MarketStats } from '../marketApi'
-import { fmtPrice as px } from '../markets'
-import { feedSource, market, SESSION_NOTE } from '../markets'
+import { feedSource, fmtPrice as px, fmtSizeUnit, LOTS_PER_UNIT, market, SESSION_NOTE } from '../markets'
 import { MarketPicker } from './MarketPicker'
 
-export function Header({ app, view, views }: { app: Shroud; view: string; views: readonly string[] }) {
+const navIcons = { Trade: ChartNoAxesCombined, Leaderboard: ListOrdered, Proofs: ShieldCheck } as const
+
+export function Header({ app, view, views }: { app: Shroud; view: string; views: readonly (keyof typeof navIcons)[] }) {
   const { setVisible } = useWalletModal()
   const { owner } = app
   return (
@@ -23,10 +24,17 @@ export function Header({ app, view, views }: { app: Shroud; view: string; views:
         Shroud
       </Link>
       <TabNav.Root className="top-nav" color="gray" aria-label="Main navigation" size="2">
-        {views.map((name) => <TabNav.Link key={name} href={`#${name.toLowerCase()}`} active={view === name}>{name}</TabNav.Link>)}
+        {views.map((name) => {
+          const Icon = navIcons[name]
+          return (
+            <TabNav.Link key={name} href={`#${name.toLowerCase()}`} active={view === name}>
+              <Icon size={15} strokeWidth={1.7} aria-hidden="true" />{name}
+            </TabNav.Link>
+          )
+        })}
       </TabNav.Root>
       <Flex align="center" gap="3" className="wallet-actions">
-        {isDevnet && <Badge variant="outline" color="gray" radius="full">Devnet</Badge>}
+        {isDevnet && <Badge className="network-label" variant="soft" color="gray">Devnet</Badge>}
         {owner ? (
           <DropdownMenu.Root>
             <DropdownMenu.Trigger>
@@ -85,22 +93,19 @@ export function MarketBar({ app, stats, indexerOnline }: { app: Shroud; stats: M
   const offline = indexerOnline === false
   return (
     <section className="market-bar" aria-label="Market overview">
-      <Flex className="instrument" align="center" gap="3">
-        <span className="market-icon" aria-hidden="true" data-len={market().ticker.length > 4 ? 3 : market().ticker.length}>{market().ticker.slice(0, market().ticker.length > 4 ? 3 : 4)}</span>
+      <div className="instrument">
         <MarketPicker />
-      </Flex>
+      </div>
       <div className="market-mark">
         <Text className="label">Mark price</Text>
-        <Flex align="baseline" gap="2">
-          <Text className="market-price" weight="bold" data-tick={tick?.dir} key={tick?.key}>
-            <Skeleton loading={app.market === undefined && !app.rpcErr} minWidth="76px">{app.mark ? px(app.mark) : '—'}</Skeleton>
-          </Text>
-          {change !== null && (
-            <Tooltip content="Change from the indexer's 24-hour opening price.">
-              <Text className={`label ${change > 0 ? 'long' : change < 0 ? 'short' : ''}`} tabIndex={0}>{change < 0 ? '−' : '+'}{Math.abs(change).toFixed(2)}% 24h</Text>
-            </Tooltip>
-          )}
-        </Flex>
+        <Text className="market-price" weight="bold" data-tick={tick?.dir} key={tick?.key}>
+          <Skeleton loading={app.market === undefined && !app.rpcErr} minWidth="76px">{app.mark ? px(app.mark) : '—'}</Skeleton>
+        </Text>
+        {change !== null && (
+          <Tooltip content="Change from the indexer's 24-hour opening price.">
+            <Text className={`market-change ${change > 0 ? 'long' : change < 0 ? 'short' : 'muted'}`} tabIndex={0}>{change < 0 ? '−' : '+'}{Math.abs(change).toFixed(2)}% 24h</Text>
+          </Tooltip>
+        )}
       </div>
       <dl className="market-stats" aria-label="Market statistics">
         <Stat label="24h high" value={stats?.high24h ? px(stats.high24h) : '—'} offline={offline} />
@@ -112,12 +117,12 @@ export function MarketBar({ app, stats, indexerOnline }: { app: Shroud; stats: M
           hint={isDevnet ? `Long and short ${market().ticker} held across all devnet accounts. The venue is the counterparty.` : `Long and short open position sizes in ${market().ticker}.`}
           value={oi ? (
             <span className="oi">
-              <span>{sol(Math.round(oiTotal * 1000))} {market().ticker}</span>
+              <span>{fmtSizeUnit(Math.round(oiTotal * LOTS_PER_UNIT))}</span>
               <span className="oi-bar" aria-label={`${Math.round(oi.long / (oiTotal || 1) * 100)}% long`}>
                 <span style={{ width: `${(oi.long / (oiTotal || 1)) * 100}%` }} />
               </span>
             </span>
-          ) : app.scanned.traders ? `${sol(app.oi)} ${market().ticker}` : '—'}
+          ) : app.scanned.traders ? fmtSizeUnit(app.oi) : '—'}
         />
         <Stat label="Private stops" value={app.scanned.privateStops ? app.livePrivateStops : '—'} tone={app.livePrivateStops ? 'private' : undefined} />
       </dl>
@@ -131,12 +136,12 @@ export function Notices({ app }: { app: Shroud }) {
   return (
     <Flex direction="column" className="notices" aria-live="polite">
       {app.markStale && (
-        <Callout.Root size="1" color="amber">
+        <Callout.Root size="1" color="gray">
           <Callout.Icon><CircleAlert size={15} /></Callout.Icon>
           <Callout.Text>{SESSION_NOTE[market().kind] ? `${market().label} is outside trading hours or its price feed is paused. ${SESSION_NOTE[market().kind]} ` : 'Price feed paused. '}Last mark {px(app.mark)}, {ageMinutes} min ago. Orders and private-stop checks resume when the next mark is published.</Callout.Text>
         </Callout.Root>
       )}
-      {app.rpcErr && <Callout.Root size="1" color="amber"><Callout.Icon><CircleAlert size={15} /></Callout.Icon><Callout.Text><Tooltip content={app.rpcErr}><Text tabIndex={0}>{isDevnet ? 'Devnet RPC' : 'RPC'} unavailable. Retrying…</Text></Tooltip></Callout.Text></Callout.Root>}
+      {app.rpcErr && <Callout.Root size="1" color="gray"><Callout.Icon><CircleAlert size={15} /></Callout.Icon><Callout.Text><Tooltip content={app.rpcErr}><Text tabIndex={0}>{isDevnet ? 'Devnet RPC' : 'RPC'} unavailable. Retrying…</Text></Tooltip></Callout.Text></Callout.Root>}
       {app.market === null && <Callout.Root size="1" color="gray"><Callout.Icon><CircleAlert size={15} /></Callout.Icon><Callout.Text>{isDevnet ? 'Devnet market' : 'Market'} unavailable.</Callout.Text></Callout.Root>}
       {app.configured === false && <Callout.Root size="1" color="gray"><Callout.Icon><CircleAlert size={15} /></Callout.Icon><Callout.Text>{PRIVATE_STOPS_UNAVAILABLE} Orders without private stops are still available when the market is open.</Callout.Text></Callout.Root>}
     </Flex>
@@ -159,8 +164,8 @@ export function Funding({ app }: { app: Shroud }) {
 }
 
 export function ChartStatus({ app }: { app: Shroud }) {
-  if (app.rpcErr) return <Badge color="amber" variant="soft">RPC offline</Badge>
-  if (app.markStale) return <Badge color="amber" variant="outline">Stale</Badge>
+  if (app.rpcErr) return <Badge color="gray" variant="soft">RPC offline</Badge>
+  if (app.markStale) return <Badge color="gray" variant="outline">Stale</Badge>
   return (
     <Tooltip content={isDevnet ? feedSource() : 'The on-chain mark is current.'}>
       <Text size="1" className="chart-live" tabIndex={0}>Live</Text>

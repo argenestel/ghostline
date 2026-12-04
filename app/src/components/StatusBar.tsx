@@ -7,7 +7,7 @@ import type { Shroud } from '../hooks/useShroud'
 function Service({ label, live, detail }: { label: string; live: boolean | null; detail: string }) {
   return (
     <Tooltip content={detail}>
-      <span className="service" data-service={label.toLowerCase()} data-state={live === null ? 'unknown' : live ? 'live' : 'down'} tabIndex={0}>{label}</span>
+      <span className="service" aria-label={`${label}: ${live === null ? 'unknown' : live ? 'live' : 'down'}`} data-service={label.toLowerCase()} data-state={live === null ? 'unknown' : live ? 'live' : 'down'} tabIndex={0}>{label}</span>
     </Tooltip>
   )
 }
@@ -17,7 +17,7 @@ export function StatusBar({ app, stats, indexerOnline }: { app: Shroud; stats: M
   const services = stats?.services
   return (
     <footer className="status-bar" aria-label="Venue and service status">
-      <span>{market().label} · {isDevnet ? 'Solana devnet' : 'Solana mainnet'}</span>
+      <span className="status-venue"><strong>{market().label}</strong><span>{isDevnet ? 'Solana devnet' : 'Solana mainnet'}</span></span>
       <span className="status-services">
         <Service label="Price feed" live={app.market ? !app.markStale : null} detail={isDevnet ? feedSource() : 'Tracks the freshness of the on-chain market mark.'} />
         <Service label="Keeper" live={stats ? serviceLive(services, 'keeper', 60_000) : null} detail="Runs private-stop checks, executes fired stops and liquidations." />

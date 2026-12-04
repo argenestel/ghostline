@@ -1,6 +1,6 @@
 import type { ReactNode } from 'react'
 import { Badge, Button, Flex, Switch, Text, Tooltip } from '@radix-ui/themes'
-import { Check } from 'lucide-react'
+import { Check, LockKeyhole } from 'lucide-react'
 import { isDevnet } from '../config'
 import { fireExpired, STATUS } from '../ghost'
 import type { Shroud } from '../hooks/useShroud'
@@ -13,6 +13,7 @@ export function PrivateStopDetails({ app }: { app: Shroud }) {
   if (!stop) {
     return (
       <Flex className="panel-empty" direction="column" align="center" gap="3">
+        <LockKeyhole size={20} aria-hidden="true" />
         <Text>No private stop<small>{app.owner ? 'Turn on Private stop in the order ticket.' : 'Connect a wallet to see your private stop.'}</small></Text>
         {delegated && <Automation><Button size="1" variant="outline" color="gray" disabled={!!busy} onClick={() => void app.revoke()}>Revoke permission</Button></Automation>}
       </Flex>
@@ -56,7 +57,7 @@ export function PrivateStopDetails({ app }: { app: Shroud }) {
         {canRetireStop && <Tooltip content="The stop can no longer execute. Retiring ends it so a new one can be armed."><Button size="1" variant="outline" color="gray" disabled={!actionReady} onClick={() => void app.retireNow()}>Retire stop</Button></Tooltip>}
         {!live && <Tooltip content="Remove this finished stop and get its account deposit back."><Button size="1" variant="outline" color="gray" disabled={!!busy} onClick={() => void app.clearStop()}>Clear stop</Button></Tooltip>}
       </Flex>
-      {isDevnet && live && keeperLow && <Text size="1" color="amber" id="keeper-funds-hint">The in-tab keeper needs at least {KEEPER_ACTION_MIN} SOL to act for this stop. Use Fund keeper under Automation.</Text>}
+      {isDevnet && live && keeperLow && <Text size="1" className="muted" id="keeper-funds-hint">The in-tab keeper needs at least {KEEPER_ACTION_MIN} SOL to act for this stop. Use Fund keeper under Automation.</Text>}
       <Automation>
         <dl className="automation-metrics">
           {isDevnet && <div><dt>Keeper balance</dt><dd>{keeperBal.toFixed(4)} SOL</dd></div>}

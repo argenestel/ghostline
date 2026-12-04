@@ -1,15 +1,15 @@
 import { useEffect, useMemo, useRef, useState } from 'react'
 import { utils } from '@anchor-lang/core'
 import { Badge, Button, Heading, Link, SegmentedControl, Skeleton, Table, Tooltip } from '@radix-ui/themes'
-import { explorerAddr, explorerTx, isDevnet, sol } from '../config'
+import { ArrowLeft, ArrowUpRight, FileSearch, ListOrdered, Search } from 'lucide-react'
+import { explorerAddr, explorerTx, isDevnet } from '../config'
 import { money, short } from '../format'
 import { hex, type ProofState } from '../ghost'
 import { findStopProof, proofHref, traderProofsHref, type proofRoute } from '../proofRoute'
 import { unrealized } from '../venue'
 import type { Shroud } from '../hooks/useShroud'
 import s from './Board.module.css'
-import { fmtPrice as px } from '../markets'
-import { market } from '../markets'
+import { fmtPrice as px, fmtSizeUnit } from '../markets'
 
 const SLOT_MS = 400
 const ago = (now: number, slot: number) => {
@@ -50,47 +50,49 @@ export function LeaderboardView({ app }: { app: Shroud }) {
           <Heading as="h1" size="5" id="board-title">Leaderboard</Heading>
           <p className={s.lede}>{app.scanned.traders ? `${rows.length} ${rows.length === 1 ? 'trader' : 'traders'} · ${volumeUsd(volume)} traded${isDevnet ? ' on devnet' : ''}` : isDevnet ? 'Devnet traders' : 'Traders'}</p>
         </div>
-        {isDevnet && <SegmentedControl.Root size="1" aria-label="Who to show" value={peopleOnly ? 'people' : 'all'} onValueChange={(value) => setPeopleOnly(value === 'people')}>
+        {isDevnet && <SegmentedControl.Root size="1" className={s.filter} aria-label="Who to show" value={peopleOnly ? 'people' : 'all'} onValueChange={(value) => setPeopleOnly(value === 'people')}>
           <SegmentedControl.Item value="all">Everyone</SegmentedControl.Item>
           <SegmentedControl.Item value="people">People only</SegmentedControl.Item>
         </SegmentedControl.Root>}
       </div>
-      {!app.scanned.traders ? <p className={s.empty} role="status">{app.scanErrors.traders ? 'Could not reach the RPC. Retrying…' : 'Loading traders…'}</p>
-        : rows.length === 0 ? <p className={s.empty}>No trades yet.</p>
-        : (
-          <Table.Root size="1" className={s.table}>
-            <Table.Header>
-              <Table.Row>
-                <Table.ColumnHeaderCell justify="end">#</Table.ColumnHeaderCell><Table.ColumnHeaderCell>Trader</Table.ColumnHeaderCell>
-                <Table.ColumnHeaderCell justify="end">PnL</Table.ColumnHeaderCell><Table.ColumnHeaderCell justify="end">Volume</Table.ColumnHeaderCell>
-                <Table.ColumnHeaderCell justify="end">Trades</Table.ColumnHeaderCell><Table.ColumnHeaderCell justify="end">Position</Table.ColumnHeaderCell>
-                <Table.ColumnHeaderCell justify="end">Private stops filled</Table.ColumnHeaderCell>
-              </Table.Row>
-            </Table.Header>
-            <Table.Body>
-              {rows.map((row, index) => (
-                <Table.Row key={row.key} data-you={row.you || undefined}>
-                  <Table.Cell justify="end">{index + 1}</Table.Cell>
-                  <Table.RowHeaderCell>
-                    <span className={s.who}>
-                      {(isDevnet && row.bot?.name) || short(row.trader.authority)}
-                      {isDevnet && row.bot && <span className={s.tag}>bot</span>}
-                      {row.you && <Badge color="gray" variant="soft">You</Badge>}
-                    </span>
-                  </Table.RowHeaderCell>
-                  <Table.Cell justify="end" data-tone={tone(row.pnl)}>{money(row.pnl)}</Table.Cell>
-                  <Table.Cell justify="end">{volumeUsd(row.trader.volume / 1e6)}</Table.Cell>
-                  <Table.Cell justify="end">{row.trader.trades}</Table.Cell>
-                  <Table.Cell justify="end">{row.trader.baseLots ? `${row.trader.baseLots > 0 ? 'Long' : 'Short'} ${sol(Math.abs(row.trader.baseLots))} ${market().ticker}` : '—'}</Table.Cell>
-                  <Table.Cell justify="end" aria-busy={!app.scanned.proofs}>
-                    {!app.scanned.proofs ? <Skeleton width="3ch" height="1em" aria-label="Loading proofs" />
-                      : row.fired ? <Link href={traderProofsHref(row.key)} underline="always">{row.fired} {row.fired === 1 ? 'proof' : 'proofs'}</Link> : '—'}
-                  </Table.Cell>
-                </Table.Row>
-              ))}
-            </Table.Body>
-          </Table.Root>
-        )}
+      <Table.Root size="1" className={s.table}>
+        <Table.Header>
+          <Table.Row>
+            <Table.ColumnHeaderCell justify="end" className={s.rank}>#</Table.ColumnHeaderCell><Table.ColumnHeaderCell>Trader</Table.ColumnHeaderCell>
+            <Table.ColumnHeaderCell justify="end">PnL</Table.ColumnHeaderCell><Table.ColumnHeaderCell justify="end">Volume</Table.ColumnHeaderCell>
+            <Table.ColumnHeaderCell justify="end">Trades</Table.ColumnHeaderCell><Table.ColumnHeaderCell justify="end">Position</Table.ColumnHeaderCell>
+            <Table.ColumnHeaderCell justify="end">Private stops filled</Table.ColumnHeaderCell>
+          </Table.Row>
+        </Table.Header>
+        <Table.Body>
+          {app.scanned.traders && rows.map((row, index) => (
+            <Table.Row key={row.key} data-you={row.you || undefined}>
+              <Table.Cell justify="end" className={s.rank}>{index + 1}</Table.Cell>
+              <Table.RowHeaderCell>
+                <span className={s.who}>
+                  {(isDevnet && row.bot?.name) || short(row.trader.authority)}
+                  {isDevnet && row.bot && <span className={s.tag}>bot</span>}
+                  {row.you && <Badge color="gray" variant="soft">You</Badge>}
+                </span>
+              </Table.RowHeaderCell>
+              <Table.Cell justify="end" data-tone={tone(row.pnl)}>{money(row.pnl)}</Table.Cell>
+              <Table.Cell justify="end">{volumeUsd(row.trader.volume / 1e6)}</Table.Cell>
+              <Table.Cell justify="end">{row.trader.trades}</Table.Cell>
+              <Table.Cell justify="end">{row.trader.baseLots ? `${row.trader.baseLots > 0 ? 'Long' : 'Short'} ${fmtSizeUnit(Math.abs(row.trader.baseLots))}` : '—'}</Table.Cell>
+              <Table.Cell justify="end" aria-busy={!app.scanned.proofs}>
+                {!app.scanned.proofs ? <Skeleton width="3ch" height="1em" aria-label="Loading proofs" />
+                  : row.fired ? <Link href={traderProofsHref(row.key)} underline="hover" className={s.proofLink}>{row.fired} {row.fired === 1 ? 'proof' : 'proofs'}</Link> : '—'}
+              </Table.Cell>
+            </Table.Row>
+          ))}
+        </Table.Body>
+      </Table.Root>
+      {!app.scanned.traders || rows.length === 0 ? (
+        <p className={s.empty} role={!app.scanned.traders ? 'status' : undefined}>
+          <ListOrdered size={20} strokeWidth={1.5} aria-hidden="true" />
+          {app.scanned.traders ? 'No trades yet.' : app.scanErrors.traders ? 'Could not reach the RPC. Retrying…' : 'Loading traders…'}
+        </p>
+      ) : null}
       <p className={s.note}>PnL is realized plus open PnL at the current mark.{isDevnet && ' Bots are automated devnet accounts run by Shroud to keep the market active.'}</p>
     </section>
   )
@@ -106,7 +108,7 @@ export function ProofsView({ app, route }: { app: Shroud; route: ReturnType<type
       : app.proofs.find((proof) => proof.index === route.index)
     if (selected) return <ProofDetail key={selected.index} app={app} proof={selected} />
     return (
-      <section className={s.page} aria-labelledby="proof-title">
+      <section className={`${s.page} ${s.proofPage}`} aria-labelledby="proof-title">
         <BackToProofs />
         <Heading as="h1" size="5" id="proof-title">Stop proof</Heading>
         <p className={s.empty} role="status">{!app.scanned.proofs || app.proofRefreshing ? app.scanErrors.proofs ? 'Could not reach the RPC. Retrying…' : 'Loading proof…' : 'Proof not available yet.'}</p>
@@ -123,41 +125,43 @@ export function ProofsView({ app, route }: { app: Shroud; route: ReturnType<type
         </div>
         {trader && <Button size="1" color="gray" variant="surface" asChild><a href="#proofs">Show all proofs</a></Button>}
       </div>
-      {!app.scanned.proofs ? <p className={s.empty} role="status">{app.scanErrors.proofs ? 'Could not reach the RPC. Retrying…' : 'Loading proofs…'}</p>
-        : proofs.length === 0 ? <p className={s.empty}>No private stops filled.</p>
-        : (
-          <Table.Root size="1" className={s.table}>
-            <Table.Header>
-              <Table.Row>
-                <Table.ColumnHeaderCell>Proof</Table.ColumnHeaderCell><Table.ColumnHeaderCell>Trader</Table.ColumnHeaderCell><Table.ColumnHeaderCell>Stop</Table.ColumnHeaderCell>
-                <Table.ColumnHeaderCell justify="end">Level</Table.ColumnHeaderCell><Table.ColumnHeaderCell justify="end">Fill</Table.ColumnHeaderCell>
-                <Table.ColumnHeaderCell justify="end">Hidden for</Table.ColumnHeaderCell>
-                <Table.ColumnHeaderCell justify="end"><Tooltip content="Encrypted comparisons run, including the one that fired"><span tabIndex={0}>MPC checks</span></Tooltip></Table.ColumnHeaderCell>
-                <Table.ColumnHeaderCell justify="end">Filled</Table.ColumnHeaderCell>
+      <Table.Root size="1" className={s.table}>
+        <Table.Header>
+          <Table.Row>
+            <Table.ColumnHeaderCell justify="end">Proof</Table.ColumnHeaderCell><Table.ColumnHeaderCell>Trader</Table.ColumnHeaderCell><Table.ColumnHeaderCell>Stop</Table.ColumnHeaderCell>
+            <Table.ColumnHeaderCell justify="end">Level</Table.ColumnHeaderCell><Table.ColumnHeaderCell justify="end">Fill</Table.ColumnHeaderCell>
+            <Table.ColumnHeaderCell justify="end">Hidden for</Table.ColumnHeaderCell>
+            <Table.ColumnHeaderCell justify="end"><Tooltip content="Encrypted comparisons run, including the one that fired"><span tabIndex={0}>MPC checks</span></Tooltip></Table.ColumnHeaderCell>
+            <Table.ColumnHeaderCell justify="end">Filled</Table.ColumnHeaderCell>
+          </Table.Row>
+        </Table.Header>
+        <Table.Body>
+          {app.scanned.proofs && proofs.map((proof) => {
+            const key = proof.trader.toBase58()
+            const bot = name(key)
+            return (
+              <Table.Row key={proof.index} className={s.proofRow}>
+                <Table.RowHeaderCell justify="end">
+                  <Link href={proofHref(proof.index)} underline="hover" className={s.rowAction} aria-label={`Open proof ${proof.index + 1}`}>#{proof.index + 1}</Link>
+                </Table.RowHeaderCell>
+                <Table.Cell><span className={s.who}>{(isDevnet && bot) || short(proof.owner)}{isDevnet && bot && <span className={s.tag}>bot</span>}</span></Table.Cell>
+                <Table.Cell>{kind(proof)} on {proof.isLong ? 'long' : 'short'}</Table.Cell>
+                <Table.Cell justify="end">{px(proof.triggerPrice)}</Table.Cell>
+                <Table.Cell justify="end">{px(proof.fillPrice)}</Table.Cell>
+                <Table.Cell justify="end">{hiddenFor(proof)}</Table.Cell>
+                <Table.Cell justify="end">{proof.checks + 1}</Table.Cell>
+                <Table.Cell justify="end">{app.slot ? ago(app.slot, proof.executedSlot) : '—'}</Table.Cell>
               </Table.Row>
-            </Table.Header>
-            <Table.Body>
-              {proofs.map((proof) => {
-                const key = proof.trader.toBase58()
-                const bot = name(key)
-                return (
-                  <Table.Row key={proof.index} className={s.proofRow}>
-                    <Table.RowHeaderCell>
-                      <Link href={proofHref(proof.index)} underline="always" className={s.rowAction} aria-label={`Open proof ${proof.index + 1}`}>#{proof.index + 1}</Link>
-                    </Table.RowHeaderCell>
-                    <Table.Cell><span className={s.who}>{(isDevnet && bot) || short(proof.owner)}{isDevnet && bot && <span className={s.tag}>bot</span>}</span></Table.Cell>
-                    <Table.Cell>{kind(proof)} on {proof.isLong ? 'long' : 'short'}</Table.Cell>
-                    <Table.Cell justify="end">{px(proof.triggerPrice)}</Table.Cell>
-                    <Table.Cell justify="end">{px(proof.fillPrice)}</Table.Cell>
-                    <Table.Cell justify="end">{hiddenFor(proof)}</Table.Cell>
-                    <Table.Cell justify="end">{proof.checks + 1}</Table.Cell>
-                    <Table.Cell justify="end">{app.slot ? ago(app.slot, proof.executedSlot) : '—'}</Table.Cell>
-                  </Table.Row>
-                )
-              })}
-            </Table.Body>
-          </Table.Root>
-        )}
+            )
+          })}
+        </Table.Body>
+      </Table.Root>
+      {!app.scanned.proofs || proofs.length === 0 ? (
+        <p className={s.empty} role={!app.scanned.proofs ? 'status' : undefined}>
+          <FileSearch size={20} strokeWidth={1.5} aria-hidden="true" />
+          {app.scanned.proofs ? 'No private stops filled.' : app.scanErrors.proofs ? 'Could not reach the RPC. Retrying…' : 'Loading proofs…'}
+        </p>
+      ) : null}
     </section>
   )
 }
@@ -183,7 +187,7 @@ async function retry<T>(call: () => Promise<T>, attempts = 6): Promise<T> {
 }
 
 function BackToProofs() {
-  return <Button size="1" color="gray" variant="surface" mb="2" asChild><a href="#proofs">Back to proofs</a></Button>
+  return <Button size="1" color="gray" variant="ghost" className={s.back} asChild><a href="#proofs"><ArrowLeft size={14} aria-hidden="true" />Back to proofs</a></Button>
 }
 
 function ProofDetail({ app, proof }: { app: Shroud; proof: ProofState }) {
@@ -235,51 +239,53 @@ function ProofDetail({ app, proof }: { app: Shroud; proof: ProofState }) {
   const unavailable = scan.state === 'done' ? scan.before.filter((item) => item.found === null).length : 0
 
   return (
-    <section className={s.page} aria-labelledby="proof-title">
+    <section className={`${s.page} ${s.proofPage}`} aria-labelledby="proof-title">
       <BackToProofs />
       <Heading as="h1" size="5" id="proof-title">Proof #{proof.index + 1}</Heading>
       <p className={s.lede}>
-        {kind(proof)} on a {sol(proof.baseLots)} {market().ticker} {proof.isLong ? 'long' : 'short'} by {isDevnet && botName ? `${botName} (bot)` : short(proof.owner)}.
+        {kind(proof)} on a {fmtSizeUnit(proof.baseLots)} {proof.isLong ? 'long' : 'short'} by {isDevnet && botName ? `${botName} (bot)` : short(proof.owner)}.
         Filled at {px(proof.fillPrice)}, {money(proof.realizedPnl / 1e6)}.
       </p>
-      <ol className={s.timeline}>
-        <li><h2>Armed, level encrypted</h2><p>Slot {proof.armedSlot.toLocaleString()}. The chain stored only ciphertext. Its fingerprint:</p><code className={s.hash}>{hex(proof.ctHash)}</code></li>
-        <li><h2>{proof.checks + 1} MPC {proof.checks === 0 ? 'check' : 'checks'}</h2><p>Arcium nodes compared the encrypted level with the live mark. The final comparison triggered the stop.</p></li>
-        <li><h2>Fired and revealed at {px(proof.triggerPrice)}</h2><p>Slot {proof.firedSlot.toLocaleString()}, mark {px(proof.firedMark)}. The level became public only in this step.</p></li>
-        <li><h2>Closed at {px(proof.fillPrice)}</h2><p>Slot {proof.executedSlot.toLocaleString()}. A reduce-only order capped at {proof.slippageBps / 100}% slippage.</p></li>
-      </ol>
-      <div className={s.verify}>
-        <h2>Transaction verification</h2>
-        <p>Search transactions before the stop fired for {px(proof.triggerPrice)} in instruction bytes and logs.</p>
-        {scan.state === 'idle' && <Button type="button" size="1" color="gray" variant="surface" onClick={() => void verify()}>Search transactions</Button>}
-        {scan.state === 'running' && <p aria-live="polite">Read {scan.done} of {scan.total} transactions…</p>}
-        {scan.state === 'done' && (scan.error
-          ? <><p data-tone="short">Transaction search interrupted.</p><Button type="button" size="1" color="gray" variant="surface" onClick={() => void verify()}>Retry</Button></>
-          : (
-            <>
-              <p className={s.verdict} data-tone={leaks ? 'short' : unavailable ? undefined : 'long'}>
-                {leaks ? `Found the level in ${leaks} of ${scan.before.length} transactions before the stop fired.`
-                  : unavailable ? `Not found in ${scan.before.length - unavailable} transactions before the stop fired; ${unavailable} could not be read from this RPC.`
-                  : `Not found in any of the ${scan.before.length} transactions before the stop fired.`}
-              </p>
-              <ul className={s.txList}>
-                {scan.before.map((item) => (
-                  <li key={item.signature}>
-                    <a href={explorerTx(item.signature)} target="_blank" rel="noreferrer">{short(item.signature)}</a>
-                    <span>slot {item.slot.toLocaleString()}</span>
-                    <span data-tone={item.found ? 'short' : undefined}>{item.found ? 'contains level' : item.found === null ? 'unavailable' : 'no level'}</span>
-                  </li>
-                ))}
-                {scan.reveal && <li><a href={explorerTx(scan.reveal)} target="_blank" rel="noreferrer">{short(scan.reveal)}</a><span>slot {proof.firedSlot.toLocaleString()}</span><span>reveal</span></li>}
-              </ul>
-            </>
-          ))}
+      <div className={s.detailBody}>
+        <ol className={s.timeline}>
+          <li><h2>Armed, level encrypted</h2><p>Slot {proof.armedSlot.toLocaleString()}. The chain stored only ciphertext. Its fingerprint:</p><code className={s.hash}>{hex(proof.ctHash)}</code></li>
+          <li><h2>{proof.checks + 1} MPC {proof.checks === 0 ? 'check' : 'checks'}</h2><p>Arcium nodes compared the encrypted level with the live mark. The final comparison triggered the stop.</p></li>
+          <li><h2>Fired and revealed at {px(proof.triggerPrice)}</h2><p>Slot {proof.firedSlot.toLocaleString()}, mark {px(proof.firedMark)}. The level became public only in this step.</p></li>
+          <li><h2>Closed at {px(proof.fillPrice)}</h2><p>Slot {proof.executedSlot.toLocaleString()}. A reduce-only order capped at {proof.slippageBps / 100}% slippage.</p></li>
+        </ol>
+        <section className={s.verify} aria-labelledby="verification-title">
+          <h2 id="verification-title"><FileSearch size={17} aria-hidden="true" />Transaction verification</h2>
+          <p>Search transactions before the stop fired for {px(proof.triggerPrice)} in instruction bytes and logs.</p>
+          {scan.state === 'idle' && <Button type="button" size="1" color="gray" variant="surface" onClick={() => void verify()}><Search size={14} aria-hidden="true" />Search transactions</Button>}
+          {scan.state === 'running' && <p aria-live="polite">Read {scan.done} of {scan.total} transactions…</p>}
+          {scan.state === 'done' && (scan.error
+            ? <><p data-tone="short">Transaction search interrupted.</p><Button type="button" size="1" color="gray" variant="surface" onClick={() => void verify()}>Retry</Button></>
+            : (
+              <>
+                <p className={s.verdict} data-tone={leaks ? 'short' : unavailable ? undefined : 'long'}>
+                  {leaks ? `Found the level in ${leaks} of ${scan.before.length} transactions before the stop fired.`
+                    : unavailable ? `Not found in ${scan.before.length - unavailable} transactions before the stop fired; ${unavailable} could not be read from this RPC.`
+                    : `Not found in any of the ${scan.before.length} transactions before the stop fired.`}
+                </p>
+                <ul className={s.txList}>
+                  {scan.before.map((item) => (
+                    <li key={item.signature}>
+                      <a href={explorerTx(item.signature)} target="_blank" rel="noreferrer">{short(item.signature)}</a>
+                      <span>slot {item.slot.toLocaleString()}</span>
+                      <span data-tone={item.found ? 'short' : undefined}>{item.found ? 'contains level' : item.found === null ? 'unavailable' : 'no level'}</span>
+                    </li>
+                  ))}
+                  {scan.reveal && <li><a href={explorerTx(scan.reveal)} target="_blank" rel="noreferrer">{short(scan.reveal)}</a><span>slot {proof.firedSlot.toLocaleString()}</span><span>reveal</span></li>}
+                </ul>
+              </>
+            ))}
+          <p className={s.links}>
+            <a href={explorerAddr(proof.address.toBase58())} target="_blank" rel="noreferrer">Proof account<ArrowUpRight size={13} aria-hidden="true" /></a>
+            <a href={explorerAddr(proof.stop.toBase58())} target="_blank" rel="noreferrer">Stop account<ArrowUpRight size={13} aria-hidden="true" /></a>
+            <a href={explorerAddr(proof.trader.toBase58())} target="_blank" rel="noreferrer">Trader account<ArrowUpRight size={13} aria-hidden="true" /></a>
+          </p>
+        </section>
       </div>
-      <p className={s.links}>
-        <a href={explorerAddr(proof.address.toBase58())} target="_blank" rel="noreferrer">Proof account</a>
-        <a href={explorerAddr(proof.stop.toBase58())} target="_blank" rel="noreferrer">Stop account</a>
-        <a href={explorerAddr(proof.trader.toBase58())} target="_blank" rel="noreferrer">Trader account</a>
-      </p>
     </section>
   )
 }

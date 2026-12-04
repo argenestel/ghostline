@@ -1,10 +1,9 @@
 import { useState } from 'react'
 import { Flex, ScrollArea, Skeleton, Text, Tooltip } from '@radix-ui/themes'
-import { Eye, LockKeyhole, TriangleAlert } from 'lucide-react'
+import { Eye, ListOrdered, LockKeyhole, TriangleAlert } from 'lucide-react'
 import { explorerTx, isDevnet } from '../config'
 import { useTrades, type Trade } from '../marketApi'
-import { fmtPrice as px } from '../markets'
-import { market } from '../markets'
+import { fmtPrice as px, market } from '../markets'
 
 const time = (t: number) => new Date(t).toLocaleTimeString(undefined, { hour12: false })
 const size = (value: number) => value.toLocaleString('en-US', { minimumFractionDigits: market().sizeDecimals, maximumFractionDigits: market().sizeDecimals })
@@ -20,30 +19,31 @@ export function Trades() {
   const { trades, error } = useTrades(80)
   // Fills newer than page load animate once when their row mounts; rows already on screen keep their DOM.
   const [since] = useState(() => Date.now())
-  if (error || !trades) {
-    return (
-      <Flex direction="column" gap="3" className="trades-empty" role="status">
-        {error ? <Text className="muted">Trade feed offline. Retrying…</Text> : <><Skeleton height="10px" /><Skeleton height="10px" /><Skeleton height="10px" /></>}
-      </Flex>
-    )
-  }
   return (
     <div className="trades">
       <div className="trades-head" aria-hidden="true"><span>Price</span><span>Size ({market().ticker})</span><span>Time</span></div>
-      <ScrollArea type="auto" scrollbars="vertical" className="trades-scroll">
-        <ol className="trades-list" aria-label="Recent trades" aria-live="off">
-          {trades.map((trade) => (
-            <li key={trade.sig + trade.t} className="trade-row" data-side={trade.side} data-new={trade.t > since || undefined}>
-              <a href={explorerTx(trade.sig)} target="_blank" rel="noreferrer" title={`${trade.side === 'buy' ? 'Buy' : 'Sell'} ${size(trade.size)} ${market().ticker} at ${px(trade.price)}${isDevnet && trade.bot ? ` · ${trade.bot} (bot)` : ''}${trade.closes ? ' · closing' : ''}`}>
-                <span className="trade-price">{px(trade.price)}</span>
-                <span className="trade-size"><ViaIcon trade={trade} />{size(trade.size)}</span>
-                <span className="trade-time">{time(trade.t)}</span>
-              </a>
-            </li>
+      {error || !trades ? (
+        <Flex direction="column" className="trades-empty" role="status">
+          {error ? <Text>Trade feed offline. Retrying…</Text> : [0, 1, 2].map((row) => (
+            <div className="trade-loading" key={row}><Skeleton width="48px" height="8px" /><Skeleton width="35px" height="8px" /><Skeleton width="46px" height="8px" /></div>
           ))}
-        </ol>
-        {!trades.length && <Text as="div" className="trades-empty muted">No trades yet</Text>}
-      </ScrollArea>
+        </Flex>
+      ) : (
+        <ScrollArea type="auto" scrollbars="vertical" className="trades-scroll">
+          <ol className="trades-list" aria-label="Recent trades" aria-live="off">
+            {trades.map((trade) => (
+              <li key={trade.sig + trade.t} className="trade-row" data-side={trade.side} data-new={trade.t > since || undefined}>
+                <a href={explorerTx(trade.sig)} target="_blank" rel="noreferrer" title={`${trade.side === 'buy' ? 'Buy' : 'Sell'} ${size(trade.size)} ${market().ticker} at ${px(trade.price)}${isDevnet && trade.bot ? ` · ${trade.bot} (bot)` : ''}${trade.closes ? ' · closing' : ''}`}>
+                  <span className="trade-price">{px(trade.price)}</span>
+                  <span className="trade-size"><ViaIcon trade={trade} />{size(trade.size)}</span>
+                  <span className="trade-time">{time(trade.t)}</span>
+                </a>
+              </li>
+            ))}
+          </ol>
+          {!trades.length && <Text as="div" className="trades-empty"><ListOrdered size={18} aria-hidden="true" />No trades yet</Text>}
+        </ScrollArea>
+      )}
     </div>
   )
 }

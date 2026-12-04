@@ -28,8 +28,7 @@ type ChartProps = {
   levels: Level[]; mark: number; loading: boolean
 }
 
-const LEVEL_COLORS = { entry: '--muted', liq: '--liquidation', private: '--private', exposed: '--short', preview: '--private' }
-const FONT = 'Instrument Sans Variable, system-ui, sans-serif'
+const LEVEL_COLORS = { entry: '--muted', liq: '--liquidation', private: '--private', exposed: '--muted', preview: '--private' }
 
 export function Chart(props: ChartProps) {
   const { bars, tf, style, levels, loading } = props
@@ -51,19 +50,21 @@ export function Chart(props: ChartProps) {
     const computedStyle = getComputedStyle(container)
     const token = (name: string) => computedStyle.getPropertyValue(name).trim()
     colors.current = {
-      up: token('--jade-9'), down: token('--tomato-9'), upVol: token('--jade-a5'), downVol: token('--tomato-a5'),
-      ref: token('--gray-8'), refVol: token('--gray-a3'), text: token('--text'), ground: token('--ground'),
+      up: token('--long'), down: token('--short'), upVol: token('--jade-a5'), downVol: token('--tomato-a5'),
+      ref: token('--chart-reference'), refVol: token('--gray-a3'), text: token('--text'), ground: token('--ground'),
     }
     const crosshairLine = { color: token('--muted'), style: LineStyle.Dotted, labelBackgroundColor: token('--raised') }
-    const gridLine = { color: token('--rule'), style: LineStyle.Dotted }
+    const fontFamily = computedStyle.fontFamily
+    const lastPriceAnimation = window.matchMedia('(prefers-reduced-motion: reduce)').matches
+      ? LastPriceAnimationMode.Disabled : LastPriceAnimationMode.OnDataUpdate
     const instance = createChart(container, {
       width: container.clientWidth,
       height: container.clientHeight,
-      layout: { background: { type: ColorType.Solid, color: token('--ground') }, textColor: token('--muted'), fontFamily: FONT, fontSize: 13, attributionLogo: false },
-      grid: { vertLines: gridLine, horzLines: gridLine },
-      rightPriceScale: { borderColor: token('--rule'), minimumWidth: 78, scaleMargins: { top: 0.1, bottom: 0.24 } },
+      layout: { background: { type: ColorType.Solid, color: token('--ground') }, textColor: token('--muted'), fontFamily, fontSize: 12, attributionLogo: false },
+      grid: { vertLines: { color: token('--chart-grid-vertical') }, horzLines: { color: token('--chart-grid') } },
+      rightPriceScale: { borderColor: token('--rule'), minimumWidth: 68, scaleMargins: { top: 0.1, bottom: 0.2 } },
       timeScale: {
-        borderColor: token('--rule'), timeVisible: true, secondsVisible: false, rightOffset: 6, barSpacing: 8,
+        borderColor: token('--rule'), timeVisible: true, secondsVisible: false, rightOffset: 6, barSpacing: 8, allowBoldLabels: false,
         tickMarkFormatter: (time: number, type: TickMarkType) => {
           const date = new Date(time * 1000)
           return type <= TickMarkType.DayOfMonth
@@ -96,15 +97,15 @@ export function Chart(props: ChartProps) {
     })
     const line = instance.addSeries(LineSeries, {
       color: token('--text'), lineWidth: 2, priceFormat, autoscaleInfoProvider, visible: false, priceLineStyle: LineStyle.Dotted,
-      lastPriceAnimation: LastPriceAnimationMode.OnDataUpdate,
+      lastPriceAnimation,
     })
     // An invisible close-price line marks the latest price on candles too; it pulses only when the price updates.
     const dot = instance.addSeries(LineSeries, {
       color: token('--text'), lineVisible: false, lastValueVisible: false, priceLineVisible: false, crosshairMarkerVisible: false,
-      lastPriceAnimation: LastPriceAnimationMode.OnDataUpdate, priceFormat, autoscaleInfoProvider: () => null,
+      lastPriceAnimation, priceFormat, autoscaleInfoProvider: () => null,
     })
     const vol = instance.addSeries(HistogramSeries, { priceScaleId: 'volume', priceFormat: { type: 'volume' }, lastValueVisible: false, priceLineVisible: false })
-    instance.priceScale('volume').applyOptions({ scaleMargins: { top: 0.8, bottom: 0 } })
+    instance.priceScale('volume').applyOptions({ scaleMargins: { top: 0.84, bottom: 0 } })
     chart.current = instance
     candleSeries.current = candle
     lineSeries.current = line
@@ -118,7 +119,7 @@ export function Chart(props: ChartProps) {
     observer.observe(container)
     void document.fonts?.ready.then(() => {
       if (chart.current === instance) {
-        instance.applyOptions({ layout: { fontFamily: FONT } })
+        instance.applyOptions({ layout: { fontFamily } })
       }
     })
     return () => {
