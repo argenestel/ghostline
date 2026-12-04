@@ -28,7 +28,7 @@ type ChartProps = {
   levels: Level[]; mark: number; loading: boolean
 }
 
-const LEVEL_COLORS = { entry: '--muted', liq: '--liquidation', private: '--private', exposed: '--muted', preview: '--private' }
+const LEVEL_COLORS = { entry: '--muted', liq: '--liquidation', private: '--private', exposed: '--short', preview: '--private' }
 
 export function Chart(props: ChartProps) {
   const { bars, tf, style, levels, loading } = props
@@ -40,7 +40,8 @@ export function Chart(props: ChartProps) {
   const volume = useRef<ISeriesApi<'Histogram'> | null>(null)
   const colors = useRef<Record<string, string>>({})
   const latest = useRef(props)
-  const renderedTimeframe = useRef<Timeframe | null>(null)
+  // Framing key: re-frame on a new timeframe, and once history arrives after the first live marks.
+  const renderedTimeframe = useRef<string | null>(null)
 
   useLayoutEffect(() => { latest.current = props })
 
@@ -62,7 +63,7 @@ export function Chart(props: ChartProps) {
       height: container.clientHeight,
       layout: { background: { type: ColorType.Solid, color: token('--ground') }, textColor: token('--muted'), fontFamily, fontSize: 12, attributionLogo: false },
       grid: { vertLines: { color: token('--chart-grid-vertical') }, horzLines: { color: token('--chart-grid') } },
-      rightPriceScale: { borderColor: token('--rule'), minimumWidth: 68, scaleMargins: { top: 0.1, bottom: 0.2 } },
+      rightPriceScale: { borderColor: token('--rule'), minimumWidth: 78, scaleMargins: { top: 0.1, bottom: 0.24 } },
       timeScale: {
         borderColor: token('--rule'), timeVisible: true, secondsVisible: false, rightOffset: 6, barSpacing: 8, allowBoldLabels: false,
         tickMarkFormatter: (time: number, type: TickMarkType) => {
@@ -154,11 +155,12 @@ export function Chart(props: ChartProps) {
       const time = bar.t as UTCTimestamp
       return 'c' in bar ? { time, value: bar.v, color: bar.ref ? c.refVol : bar.vb >= bar.vs ? c.upVol : c.downVol } : { time }
     }))
-    if (bars.length && renderedTimeframe.current !== tf) {
+    const frame = bars.length ? `${tf}:${bars.length > 5 ? 'history' : 'live'}` : null
+    if (frame && renderedTimeframe.current !== frame) {
       chart.current?.timeScale().applyOptions({ secondsVisible: false })
       chart.current?.timeScale().setVisibleLogicalRange({ from: Math.max(0, bars.length - 120), to: bars.length + 6 })
     }
-    renderedTimeframe.current = bars.length ? tf : null
+    renderedTimeframe.current = frame
   }, [bars, tf])
 
   useLayoutEffect(() => {

@@ -68,9 +68,11 @@
 .legend > span::before { content: ''; width: 11px; height: 2px; background: var(--text); flex: none; }
 .legend .entryKey::before { background: var(--muted); }
 .legend .liquidationKey::before { background: var(--liquidation); }
-.legend .publicKey::before { background: var(--muted); }
+.legend .publicKey::before { background: var(--short); }
 .legend .privateKey::before { background: var(--private); }
 .legend .volumeKey::before { content: none; }
+.legend .volumeKey svg { color: var(--long); }
+.legend .volumeKey svg path:nth-of-type(2) { stroke: var(--short); }
 .legend .referenceKey::before { height: 4px; background: var(--chart-reference); }
 .legend .attribution { margin-inline-start: auto; color: var(--muted); font-size: 11px; white-space: nowrap; }
 

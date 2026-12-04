@@ -66,15 +66,16 @@ svg { flex-shrink: 0; }
 }
 .network-label::before { content: ''; border: 1px solid currentColor; width: 5px; height: 5px; border-radius: 50%; }
 
+.notices { flex: none; }
 .notices .rt-CalloutRoot {
   align-items: center;
   padding: 5px 16px;
   border-radius: 0;
   border-bottom: 1px solid var(--rule);
-  background: var(--raised);
-  color: var(--text);
+  background: color-mix(in srgb, var(--amber-9) 7%, var(--panel));
 }
 .notices .rt-CalloutText { font-size: 13px; line-height: 18px; }
+.notice-info { display: inline-flex; margin-inline-start: 6px; vertical-align: middle; }
 .secondary-view {
   flex: 1;
   min-width: 0;
@@ -90,8 +91,8 @@ svg { flex-shrink: 0; }
   min-width: 0;
   min-height: 0;
   grid-template-columns: minmax(0, 1fr) clamp(246px, 18.2vw, 304px) clamp(328px, 23vw, 384px);
-  grid-template-rows: minmax(0, 1fr) clamp(132px, 19dvh, 248px);
-  grid-template-areas: 'chart book ticket' 'bottom bottom bottom';
+  grid-template-rows: minmax(0, 2.1fr) minmax(0, 1fr);
+  grid-template-areas: 'chart book ticket' 'bottom bottom ticket';
 }
 .terminal > * { min-width: 0; min-height: 0; }
 .chart-frame { flex: 1; position: relative; min-height: 0; }
@@ -121,12 +122,12 @@ svg { flex-shrink: 0; }
 .status-venue > span { padding-left: 9px; border-left: 1px solid var(--rule-strong); }
 .status-services { gap: 16px; }
 .service { gap: 5px; white-space: nowrap; }
-.service::before { content: ''; width: 5px; height: 5px; border: 1px solid var(--muted); border-radius: 50%; }
-.service[data-state='live']::before { background: var(--muted); }
-.service[data-state='down']::before { height: 2px; width: 7px; background: var(--text); border: 0; border-radius: 0; }
+.service::before { content: ''; width: 7px; height: 7px; border-radius: 50%; background: var(--amber-9); }
+.service[data-state='live']::before { background: var(--long); }
+.service[data-state='down']::before { background: var(--short); }
 
 @media (width < 1200px) {
-  .terminal { grid-template-columns: minmax(0, 1fr) 328px; grid-template-areas: 'chart ticket' 'bottom bottom'; }
+  .terminal { grid-template-columns: minmax(0, 1fr) 328px; grid-template-areas: 'chart ticket' 'bottom ticket'; }
 }
 @media (width < 820px) {
   .app:has(.terminal) { height: auto; }
@@ -145,6 +146,7 @@ svg { flex-shrink: 0; }
   .top-nav .rt-TabNavLink { padding-inline: 0; }
   .top-nav .rt-TabNavLink[data-active]::before { left: 6px; right: 6px; }
   .notices .rt-CalloutRoot { padding-inline: 12px; }
+  .notices .rt-CalloutText { font-size: 12px; }
   .terminal { display: flex; flex-direction: column; }
   .chart-frame { flex: none; height: clamp(240px, 65vw, 330px); }
   .status-bar { flex-wrap: wrap; padding: 6px 12px max(6px, env(safe-area-inset-bottom)); gap: 4px 12px; }

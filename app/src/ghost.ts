@@ -150,10 +150,12 @@ export class Ghost {
     ])
     return all.map(({ publicKey, account }) => toState(publicKey, account))
   }
-  /** Every execution proof, newest first. */
+  /** Every execution proof on this market, newest first. */
   async fetchAllProofs(): Promise<ProofState[]> {
     const all = await this.program.account.proof.all()
-    return all.map(({ publicKey, account }) => toProof(publicKey, account)).sort((a, b) => b.index - a.index)
+    const onThisMarket = await this.venue.onThisMarket(all.map(({ account }) => account.trader))
+    return all.filter(({ account }) => onThisMarket(account.trader))
+      .map(({ publicKey, account }) => toProof(publicKey, account)).sort((a, b) => b.index - a.index)
   }
 
   /**

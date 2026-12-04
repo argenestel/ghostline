@@ -160,6 +160,7 @@
   .bottom-panel[data-priority] { order: 1; }
   .positions[data-empty] .account-table { display: none; }
   .panel-empty { min-height: 122px; }
-  .tab-strip .rt-TabsList { padding-inline: 12px; gap: 18px; }
+  .tab-strip .rt-TabsList { padding-inline: 12px 28px; gap: 12px; }
+  .tab-strip .rt-ScrollAreaViewport { mask-image: linear-gradient(to right, #000 calc(100% - 28px), transparent); }
   .tab-content > .trades { height: 240px; }
 }

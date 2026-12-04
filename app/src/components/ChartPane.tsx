@@ -69,8 +69,8 @@ export function ChartPane({ app }: { app: Shroud }) {
       <Chart bars={bars} tf={tf} style={chartStyle} levels={levels} mark={mark} loading={app.market === undefined && !app.rpcErr} />
       <div className={styles.legend} aria-label="Chart legend">
         <span>Mark</span>
-        <span className={styles.volumeKey}><ChartNoAxesColumnIncreasing size={12} strokeWidth={3} aria-hidden="true" />{isDevnet ? 'Volume (devnet fills)' : 'Volume'}</span>
-        {isDevnet && hasReference && <span className={styles.referenceKey}>Phoenix reference (no devnet marks)</span>}
+        <span className={styles.volumeKey}><ChartNoAxesColumnIncreasing size={12} strokeWidth={3} aria-hidden="true" />Volume</span>
+        {isDevnet && hasReference && <span className={styles.referenceKey} title="Phoenix mark candles from before the first devnet mark">Reference</span>}
         {!!entry && <span className={styles.entryKey}>Entry</span>}
         {!!liq && <span className={styles.liquidationKey}>Liquidation</span>}
         {levels.some((level) => level.kind === 'exposed') && <span className={styles.publicKey}>Public stops</span>}

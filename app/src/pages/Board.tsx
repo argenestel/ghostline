@@ -9,7 +9,7 @@ import { findStopProof, proofHref, traderProofsHref, type proofRoute } from '../
 import { unrealized } from '../venue'
 import type { Shroud } from '../hooks/useShroud'
 import s from './Board.module.css'
-import { fmtPrice as px, fmtSizeUnit } from '../markets'
+import { fmtPrice as px, fmtSizeUnit, market } from '../markets'
 
 const SLOT_MS = 400
 const ago = (now: number, slot: number) => {
@@ -47,7 +47,7 @@ export function LeaderboardView({ app }: { app: Shroud }) {
     <section className={s.page} aria-labelledby="board-title">
       <div className={s.head}>
         <div>
-          <Heading as="h1" size="5" id="board-title">Leaderboard</Heading>
+          <Heading as="h1" size="5" id="board-title">Leaderboard · {market().label}</Heading>
           <p className={s.lede}>{app.scanned.traders ? `${rows.length} ${rows.length === 1 ? 'trader' : 'traders'} · ${volumeUsd(volume)} traded${isDevnet ? ' on devnet' : ''}` : isDevnet ? 'Devnet traders' : 'Traders'}</p>
         </div>
         {isDevnet && <SegmentedControl.Root size="1" className={s.filter} aria-label="Who to show" value={peopleOnly ? 'people' : 'all'} onValueChange={(value) => setPeopleOnly(value === 'people')}>
@@ -120,7 +120,7 @@ export function ProofsView({ app, route }: { app: Shroud; route: ReturnType<type
     <section className={s.page} aria-labelledby="proofs-title">
       <div className={s.head}>
         <div>
-          <Heading as="h1" size="5" id="proofs-title">{trader ? `Proofs for ${name(trader) ?? short(trader)}` : 'Proofs'}</Heading>
+          <Heading as="h1" size="5" id="proofs-title">{trader ? `Proofs for ${name(trader) ?? short(trader)}` : `Proofs · ${market().label}`}</Heading>
           <p className={s.lede}>Private stops that closed a position. Each level stayed encrypted on-chain until it fired.</p>
         </div>
         {trader && <Button size="1" color="gray" variant="surface" asChild><a href="#proofs">Show all proofs</a></Button>}
@@ -213,7 +213,7 @@ function ProofDetail({ app, proof }: { app: Shroud; proof: ProofState }) {
       const window = signatures.filter((item) => !item.err && item.slot >= proof.armedSlot && item.slot <= proof.executedSlot).reverse()
       const preFire = window.filter((item) => item.slot < proof.firedSlot)
       const needle = leBytes(proof.triggerPrice)
-      const text = [String(proof.triggerPrice), (proof.triggerPrice / 1e6).toFixed(2)]
+      const text = [String(proof.triggerPrice), (proof.triggerPrice / 1e6).toFixed(market().priceDecimals)]
       const results: { signature: string; slot: number; found: boolean | null }[] = []
       setScan({ state: 'running', done: 0, total: preFire.length })
       for (const item of preFire) {

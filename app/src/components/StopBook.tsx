@@ -71,7 +71,7 @@ export function StopBook({ app }: { app: Shroud }) {
           return (
             <Table.Row key={stop.address.toBase58()} className="book-depth" style={depth(size, largest)}>
               <Table.Cell>{trader}</Table.Cell>
-              <Table.Cell justify="end"><Text className="label">{kind}</Text> {px(stop.trigger)}</Table.Cell>
+              <Table.Cell justify="end" className="short"><Text className="label">{kind}</Text> {px(stop.trigger)}</Table.Cell>
               <Table.Cell justify="end">{size === undefined ? '—' : size === 0 ? <Text className="muted">flat</Text> : fmtSize(size)}</Table.Cell>
             </Table.Row>
           )
