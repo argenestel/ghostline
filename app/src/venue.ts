@@ -2,7 +2,8 @@ import { BN, Program, type AnchorProvider } from '@anchor-lang/core'
 import { PublicKey, SystemProgram } from '@solana/web3.js'
 import idl from './idl/paper_perps.json'
 import type { PaperPerps } from './idl/paper_perps'
-import { MARKET_SYMBOL, MICRO, PAPER_PERPS_ID } from './config'
+import { MICRO, PAPER_PERPS_ID } from './config'
+import { market as currentMarket } from './markets'
 
 /**
  * Client for the Shroud devnet venue (on-chain name paper_perps). Its interface mirrors Phoenix
@@ -29,7 +30,7 @@ const ATA_PROGRAM = new PublicKey('ATokenGPvbdGVxr1b2hvZbsiqW5xWH25efTNsLJA8knL'
 const enc = new TextEncoder()
 export const symbolBytes = (s: string) => { const b = new Uint8Array(8); b.set(enc.encode(s).slice(0, 8)); return b }
 
-export const marketPda = (symbol = MARKET_SYMBOL) => PublicKey.findProgramAddressSync([enc.encode('market'), enc.encode('v2'), symbolBytes(symbol)], PAPER_PERPS_ID)[0]
+export const marketPda = (symbol = currentMarket().symbol) => PublicKey.findProgramAddressSync([enc.encode('market'), enc.encode('v2'), symbolBytes(symbol)], PAPER_PERPS_ID)[0]
 export const traderPda = (authority: PublicKey, index = 0, market = marketPda()) =>
   PublicKey.findProgramAddressSync([enc.encode('trader'), market.toBytes(), authority.toBytes(), Uint8Array.of(index)], PAPER_PERPS_ID)[0]
 export const nativeStopPda = (trader: PublicKey) => PublicKey.findProgramAddressSync([enc.encode('stop'), trader.toBytes()], PAPER_PERPS_ID)[0]
@@ -46,14 +47,15 @@ export class Venue {
   provider: AnchorProvider
   constructor(provider: AnchorProvider) {
     this.provider = provider
-    this.program = new Program<PaperPerps>(idl as PaperPerps, provider)
+    this.program = new Program<PaperPerps>({ ...idl, address: PAPER_PERPS_ID.toBase58() } as PaperPerps, provider)
   }
   get me() { return this.provider.wallet.publicKey }
-  get market() { return marketPda() }
-  get trader() { return traderPda(this.me) }
-  get mint() { return mintPda() }
-  get vault() { return vaultPda() }
-  get ata() { return ataOf(this.me) }
+  /** Fixed at construction: the app builds a new Venue for each market. */
+  readonly market = marketPda()
+  get trader() { return traderPda(this.me, 0, this.market) }
+  get mint() { return mintPda(this.market) }
+  get vault() { return vaultPda(this.market) }
+  get ata() { return ataOf(this.me, this.mint) }
 
   async fetchMarket(): Promise<MarketState | null> {
     const m = await this.program.account.market.fetchNullable(this.market)
@@ -147,7 +149,7 @@ export const unrealized = (t: TraderState, mark: number) => (t.baseLots * (mark 
 /** Liquidation estimate for display: equity = maintenance margin. */
 export function liqPrice(t: TraderState, maintenanceBps: number): number | null {
   if (t.baseLots === 0) return null
-  const q = t.baseLots / 1000 // SOL
+  const q = t.baseLots / 1000 // base units
   const col = t.collateral / 1e6
   const entry = t.entry / 1e6
   const mm = maintenanceBps / 10000

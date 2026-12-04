@@ -1,9 +1,11 @@
 import { useMemo, useState } from 'react'
-import { Heading, Link, SegmentedControl } from '@radix-ui/themes'
+import { Link, SegmentedControl } from '@radix-ui/themes'
+import { ChartCandlestick, ChartLine, ChartNoAxesColumnIncreasing } from 'lucide-react'
 import { Chart, type ChartStyle } from '../Chart'
 import { chartBars } from '../chartData'
 import { useCandles, type Timeframe } from '../marketApi'
-import { MARKET_SYMBOL } from '../config'
+import { isDevnet } from '../config'
+import { market } from '../markets'
 import type { Shroud } from '../hooks/useShroud'
 import type { Level } from '../types'
 import { ChartStatus } from './Header'
@@ -21,13 +23,19 @@ export function ChartPane({ app }: { app: Shroud }) {
   const setTf = (value: Timeframe) => { localStorage.setItem('shroud.chart.tf', String(value)); setTfState(value) }
   const setChartStyle = (value: ChartStyle) => { localStorage.setItem('shroud.chart.style', value); setStyleState(value) }
   const { candles } = useCandles(tf)
-  const { mode, pos, me, liq, natives, live, receipt, attach, trigOk, trig, kind, afterLots, mark, marketObservedAt } = app
-  const history = candles?.length ? null : app.history
-  const bars = useMemo(() => chartBars(candles, history ?? [], tf, mark, marketObservedAt), [candles, history, tf, mark, marketObservedAt])
-  const hasReference = bars.some((bar) => 'c' in bar && bar.ref)
+  const { mode, pos, me, liq, natives, live, stopTrigger, attachStop, orderStop, mark, marketObservedAt } = app
+  // Preview whichever stop form is open: protecting the current position, or the stop attached to the order.
+  const draft = pos !== 0 && !live && app.protectOpen ? app.protectStop : attachStop ? orderStop : null
+  const { valid, price, kind } = draft ?? orderStop
+  const bars = useMemo(() => {
+    const indexed = isDevnet ? candles : candles?.filter((candle) => !candle.ref) ?? null
+    return chartBars(indexed, indexed?.length ? [] : app.history, tf, mark, marketObservedAt)
+  }, [candles, app.history, tf, mark, marketObservedAt])
+  const hasReference = isDevnet && bars.some((bar) => 'c' in bar && bar.ref)
   const entry = pos ? me?.entry : null
-  const receiptPrice = receipt?.price
-  const receiptKind = receipt?.isTp ? 'TP' : 'SL'
+  const stopPrice = live ? stopTrigger?.price : undefined
+  const stopKind = stopTrigger?.isTp ? 'TP' : 'SL'
+  const revealed = stopTrigger?.revealed
   const levels = useMemo(() => {
     const list: Level[] = []
     if (entry) list.push({ price: entry, label: 'Entry', kind: 'entry' })
@@ -40,37 +48,34 @@ export function ChartPane({ app }: { app: Shroud }) {
       list.push({ price: trigger, label: labeledStops.length === 0 ? `Public ${kind === 1 ? 'SL' : 'TP'}` : '', kind: 'exposed', axisLabelVisible })
       if (axisLabelVisible) labeledStops.push(trigger)
     }
-    if (live && receiptPrice) list.push({ price: receiptPrice, label: `Private ${receiptKind}`, kind: 'private' })
-    if (mode === 'wallet' && !live && attach && trigOk && afterLots) list.push({ price: trig, label: `${kind === 'sl' ? 'SL' : 'TP'} preview`, kind: 'preview' })
+    if (stopPrice) list.push({ price: stopPrice, label: `${revealed ? 'Revealed' : 'Private'} ${stopKind}`, kind: 'private' })
+    if (mode === 'wallet' && draft && valid) list.push({ price, label: `${kind === 'sl' ? 'SL' : 'TP'} preview`, kind: 'preview' })
     return list
-  }, [entry, liq, natives, mode, live, receiptPrice, receiptKind, attach, trigOk, afterLots, trig, kind, mark])
-
-  const showPrivate = levels.some((level) => level.kind === 'private' || level.kind === 'preview')
+  }, [entry, liq, natives, mode, stopPrice, stopKind, revealed, draft, valid, price, kind, mark])
 
   return (
-    <section className={styles.root} aria-label={`${MARKET_SYMBOL} chart`}>
-      <div className={styles.toolbar}>
-        <Heading as="h2" size="4" className={styles.heading}>Price chart</Heading>
-        <ChartStatus app={app} />
-      </div>
+    <section className={styles.root} aria-label={`${market().label} chart`}>
       <div className={styles.chartBar}>
-        <SegmentedControl.Root size="1" radius="small" aria-label="Candle interval" value={String(tf)} onValueChange={(value) => setTf(Number(value) as Timeframe)}>
+        <SegmentedControl.Root className={styles.tools} size="1" radius="small" aria-label="Candle interval" value={String(tf)} onValueChange={(value) => setTf(Number(value) as Timeframe)}>
           {TIMEFRAMES.map(([value, label]) => <SegmentedControl.Item key={value} value={String(value)}>{label}</SegmentedControl.Item>)}
         </SegmentedControl.Root>
-        <SegmentedControl.Root size="1" radius="small" aria-label="Chart type" value={chartStyle} onValueChange={(value) => setChartStyle(value as ChartStyle)}>
-          <SegmentedControl.Item value="candles">Candles</SegmentedControl.Item>
-          <SegmentedControl.Item value="line">Line</SegmentedControl.Item>
+        <span className={styles.divider} aria-hidden="true" />
+        <SegmentedControl.Root className={styles.tools} size="1" radius="small" aria-label="Chart type" value={chartStyle} onValueChange={(value) => setChartStyle(value as ChartStyle)}>
+          <SegmentedControl.Item value="candles"><ChartCandlestick aria-hidden="true" />Candles</SegmentedControl.Item>
+          <SegmentedControl.Item value="line"><ChartLine aria-hidden="true" />Line</SegmentedControl.Item>
         </SegmentedControl.Root>
+        <span className={styles.status}><ChartStatus app={app} /></span>
       </div>
       <Chart bars={bars} tf={tf} style={chartStyle} levels={levels} mark={mark} loading={app.market === undefined && !app.rpcErr} />
       <div className={styles.legend} aria-label="Chart legend">
         <span>Mark</span>
-        <span className={styles.volumeKey}>Volume (devnet fills)</span>
-        {hasReference && <span className={styles.referenceKey}>Coinbase reference (no devnet marks)</span>}
+        <span className={styles.volumeKey}><ChartNoAxesColumnIncreasing size={12} strokeWidth={3} aria-hidden="true" />{isDevnet ? 'Volume (devnet fills)' : 'Volume'}</span>
+        {isDevnet && hasReference && <span className={styles.referenceKey}>Phoenix reference (no devnet marks)</span>}
         {!!entry && <span className={styles.entryKey}>Entry</span>}
         {!!liq && <span className={styles.liquidationKey}>Liquidation</span>}
         {levels.some((level) => level.kind === 'exposed') && <span className={styles.publicKey}>Public stops</span>}
-        {showPrivate && <span className={styles.privateKey}>{live ? 'Your private stop' : 'Private stop preview'}</span>}
+        {!!stopPrice && <span className={styles.privateKey}>{revealed ? 'Revealed trigger' : 'Your private stop'}</span>}
+        {levels.some((level) => level.kind === 'preview') && <span className={styles.privateKey}>Private stop preview</span>}
         <Link className={styles.attribution} color="gray" href="https://www.tradingview.com/" target="_blank" rel="noreferrer">Lightweight Charts™ © TradingView, Inc.</Link>
       </div>
     </section>

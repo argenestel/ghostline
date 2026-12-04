@@ -1,11 +1,10 @@
 import type { CSSProperties, ReactNode } from 'react'
-import { Badge, Box, Flex, Heading, ScrollArea, Skeleton, Table, Text } from '@radix-ui/themes'
+import { Badge, Box, Flex, Heading, Skeleton, Table, Text } from '@radix-ui/themes'
 import { Eye, LockKeyhole } from 'lucide-react'
-import { sol, usd } from '../config'
 import { short } from '../format'
 import type { Shroud } from '../hooks/useShroud'
 import { LIVE } from '../hooks/useShroudEngine'
-import { Help } from './Controls'
+import { fmtPrice as px, fmtSize, market } from '../markets'
 
 function StopRows({ label, encrypted, count, scanned, children }: {
   label: string; encrypted?: boolean; count: number; scanned: boolean; children: ReactNode
@@ -22,7 +21,7 @@ function StopRows({ label, encrypted, count, scanned, children }: {
           <Table.Header><Table.Row>
             <Table.ColumnHeaderCell>Trader</Table.ColumnHeaderCell>
             <Table.ColumnHeaderCell justify="end">Trigger</Table.ColumnHeaderCell>
-            <Table.ColumnHeaderCell justify="end">SOL</Table.ColumnHeaderCell>
+            <Table.ColumnHeaderCell justify="end">{market().ticker}</Table.ColumnHeaderCell>
           </Table.Row></Table.Header>
           <Table.Body>{children}</Table.Body>
         </Table.Root>
@@ -41,7 +40,7 @@ function depth(size: number | undefined, largest: number): CSSProperties {
   return { '--depth-width': `${(size ?? 0) / largest * 100}%` } as CSSProperties
 }
 
-export function StopBook({ app, embedded = false }: { app: Shroud; embedded?: boolean }) {
+export function StopBook({ app }: { app: Shroud }) {
   const { market, allTraders, allPrivateStops, natives, owner, venue, receipt, scanned } = app
   const ownTrader = owner ? venue.trader : null
   const publicStops = natives.filter((stop) => stop.active).sort((a, b) => b.trigger - a.trigger)
@@ -55,12 +54,12 @@ export function StopBook({ app, embedded = false }: { app: Shroud; embedded?: bo
     { label: 'Mark', price: market?.mark ?? null, tone: undefined },
     { label: 'Bid', price: bid, tone: 'long' },
   ]
-  const content = (
-    <>
+  return (
+    <section className="stop-book" aria-label="Stop book">
       <dl className="book-quotes">
         {quotes.map(({ label, price, tone }) => (
           <div key={label} className="book-quote" data-mark={label === 'Mark' || undefined}>
-            <dt>{label}</dt><dd className={tone}>{price === null ? '—' : usd(price)}</dd>
+            <dt>{label}</dt><dd className={tone}>{price === null ? '—' : px(price)}</dd>
           </div>
         ))}
       </dl>
@@ -72,8 +71,8 @@ export function StopBook({ app, embedded = false }: { app: Shroud; embedded?: bo
           return (
             <Table.Row key={stop.address.toBase58()} className="book-depth" style={depth(size, largest)}>
               <Table.Cell>{trader}</Table.Cell>
-              <Table.Cell justify="end" className="short"><Text className="label">{kind}</Text> {usd(stop.trigger)}</Table.Cell>
-              <Table.Cell justify="end">{size === undefined ? '—' : size === 0 ? <Text className="muted">flat</Text> : sol(size)}</Table.Cell>
+              <Table.Cell justify="end"><Text className="label">{kind}</Text> {px(stop.trigger)}</Table.Cell>
+              <Table.Cell justify="end">{size === undefined ? '—' : size === 0 ? <Text className="muted">flat</Text> : fmtSize(size)}</Table.Cell>
             </Table.Row>
           )
         })}
@@ -88,26 +87,13 @@ export function StopBook({ app, embedded = false }: { app: Shroud; embedded?: bo
             <Table.Row key={address} className="book-depth" style={depth(size, largest)}>
               <Table.Cell>{yours ? 'Yours' : short(stop.trader)}</Table.Cell>
               <Table.Cell justify="end" className="private">
-                {price !== null ? usd(price) : <Box asChild><span className="redacted" role="img" aria-label="Encrypted trigger" /></Box>}
+                {price !== null ? px(price) : <Box asChild><span className="redacted" role="img" aria-label="Encrypted trigger" /></Box>}
               </Table.Cell>
-              <Table.Cell justify="end">{size === undefined ? '—' : size === 0 ? <Text className="muted">flat</Text> : sol(size)}</Table.Cell>
+              <Table.Cell justify="end">{size === undefined ? '—' : size === 0 ? <Text className="muted">flat</Text> : fmtSize(size)}</Table.Cell>
             </Table.Row>
           )
         })}
       </StopRows>
-    </>
-  )
-  return (
-    <section className="stop-book" aria-label="Stop book">
-      {embedded ? content : (
-        <>
-          <Flex className="book-top" justify="between" align="center">
-            <Heading as="h2" size="3">Stop book</Heading>
-            <Help label="About the stop book" text="Public triggers are visible on-chain. Your private trigger appears when its receipt is available in this browser." />
-          </Flex>
-          <ScrollArea className="book-scroll" type="auto" scrollbars="vertical">{content}</ScrollArea>
-        </>
-      )}
     </section>
   )
 }

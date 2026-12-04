@@ -2,17 +2,18 @@ import { IconButton, Select, TextField, Tooltip } from '@radix-ui/themes'
 import { Info } from 'lucide-react'
 
 export function Help({ text, label }: { text: string; label: string }) {
-  return <Tooltip content={text}><IconButton type="button" size="1" variant="ghost" color="gray" aria-label={label}><Info size={15} /></IconButton></Tooltip>
+  return <Tooltip content={text}><IconButton type="button" size="1" variant="ghost" color="gray" aria-label={label}><Info size={13} aria-hidden="true" /></IconButton></Tooltip>
 }
 
-export function DecimalField({ id, value, unit, onChange, invalid, describedBy }: {
-  id: string; value: string; unit: string; onChange: (value: string) => void; invalid?: boolean; describedBy?: string
+export function DecimalField({ id, value, unit, onChange, invalid, describedBy, label }: {
+  id: string; value: string; unit: string; onChange: (value: string) => void; invalid?: boolean; describedBy?: string; label?: string
 }) {
   return (
     <TextField.Root id={id} size="3" color="gray" variant="surface" className="decimal-field" type="text" inputMode="decimal"
       autoComplete="off" spellCheck={false} value={value} aria-invalid={invalid} aria-describedby={describedBy}
       onChange={(event) => { const next = event.currentTarget.value; if (/^\d*\.?\d*$/.test(next)) onChange(next) }}>
-      <TextField.Slot side="right" className="label" aria-hidden="true">{unit}</TextField.Slot>
+      {label && <TextField.Slot side="left" className="label"><label htmlFor={id}>{label}</label></TextField.Slot>}
+      <TextField.Slot side="right" className="field-unit" aria-hidden="true">{unit}</TextField.Slot>
     </TextField.Root>
   )
 }

@@ -8,14 +8,12 @@ import {
 } from '@arcium-hq/client'
 import idl from './idl/ghostline_mxe.json'
 import type { GhostlineMxe } from './idl/ghostline_mxe'
-import { ARCIUM_CLUSTER_OFFSET, PAPER_PERPS_ID } from './config'
+import { ARCIUM_CLUSTER_OFFSET, GHOSTLINE_ID, PAPER_PERPS_ID } from './config'
 import type { Venue } from './venue'
 
 /** Client for the Shroud Arcium program (on-chain name ghostline_mxe): encrypted stops, permissionless checks and execution. */
 export const STATUS = { 1: 'Armed', 2: 'Checking', 3: 'Fired', 4: 'Executed', 5: 'Canceled', 6: 'Retired' } as Record<number, string>
-export const GHOSTLINE_ID = new PublicKey((idl as { address: string }).address)
 export const FIRE_TTL_SLOTS = 1500
-export const PRIVATE_STOPS_UPGRADING = 'Private stops are being upgraded.'
 
 export type GhostStopState = {
   address: PublicKey; owner: PublicKey; trader: PublicKey; status: number; slippageBps: number
@@ -108,8 +106,9 @@ export class Ghost {
   constructor(provider: AnchorProvider, venue: Venue, keeperProvider: AnchorProvider = provider) {
     this.provider = provider
     this.venue = venue
-    this.program = new Program<GhostlineMxe>(idl as GhostlineMxe, provider)
-    this.keeper = new Program<GhostlineMxe>(idl as GhostlineMxe, keeperProvider)
+    const deploymentIdl = { ...idl, address: GHOSTLINE_ID.toBase58() } as GhostlineMxe
+    this.program = new Program<GhostlineMxe>(deploymentIdl, provider)
+    this.keeper = new Program<GhostlineMxe>(deploymentIdl, keeperProvider)
     this.arcium = getArciumProgram(provider)
   }
   get trader() { return this.venue.trader }
@@ -164,7 +163,7 @@ export class Ghost {
    */
   async armIxs(priceMicro: number, isTp: boolean, isLong: boolean, slippageBps: number, expectedEpoch: bigint | null): Promise<{ ixs: TransactionInstruction[]; save: () => void }> {
     const mxePub = await getMXEPublicKey(this.provider, GHOSTLINE_ID)
-    if (!mxePub) throw new Error('The Arcium MXE key is not available on devnet right now. Try again in a minute.')
+    if (!mxePub) throw new Error('The Arcium MXE key is currently unavailable. Try again in a minute.')
     const secret = x25519.utils.randomSecretKey()
     const pub = x25519.getPublicKey(secret)
     const cipher = new RescueCipher(x25519.getSharedSecret(secret, mxePub))
@@ -181,7 +180,7 @@ export class Ghost {
         ctPrice, ctIsTp, ctIsLong, ctBind, Array.from(pub), new BN(deserializeLE(nonce).toString()), slippageBps,
         isLong, expectedEpoch === null ? null : new BN(expectedEpoch.toString()),
       )
-      .accountsPartial({ owner: this.provider.wallet.publicKey, config: configPda(), trader: this.trader, delegate: this.delegate, stop })
+      .accountsPartial({ owner: this.provider.wallet.publicKey, config: configPda(), market: this.venue.market, trader: this.trader, delegate: this.delegate, stop })
       .instruction()
     return {
       ixs: [await this.venue.delegateIx(this.delegate), create],

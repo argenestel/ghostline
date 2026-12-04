@@ -1,7 +1,7 @@
 import { useEffect, useState } from 'react'
 
-/** Read-only devnet indexer (onchain/ghostline_mxe/scripts/api.ts). Same-origin `/api` via the Vercel or Vite proxy. */
-export const API_BASE = (import.meta.env.VITE_API_BASE as string | undefined) ?? '/api'
+import { API_BASE, deploymentConfigured } from './config'
+import { market } from './markets'
 
 export type Timeframe = 60 | 300 | 900 | 3600
 export type Candle = { t: number; o: number; h: number; l: number; c: number; v: number; vb: number; vs: number; n: number; first?: number; ref?: true }
@@ -28,7 +28,7 @@ async function get<T>(path: string, signal: AbortSignal): Promise<T> {
 function usePoll<T>(path: string | null, everyMs: number): { data: T | null; error: boolean; at: number } {
   const [state, setState] = useState<{ data: T | null; error: boolean; at: number; path: string | null }>({ data: null, error: false, at: 0, path })
   useEffect(() => {
-    if (!path) return
+    if (!path || !deploymentConfigured) return
     const controller = new AbortController()
     let timer: ReturnType<typeof setTimeout>
     const tick = async () => {
@@ -52,21 +52,34 @@ function usePoll<T>(path: string | null, everyMs: number): { data: T | null; err
   return state.path === path ? state : { data: null, error: false, at: 0 }
 }
 
+/** `?market=` for the market being traded (the trading subtree remounts on a switch). */
+const q = () => `market=${encodeURIComponent(market().symbol)}`
+
 export function useMarketStats() {
-  return usePoll<MarketStats>('/stats', 5_000)
+  return usePoll<MarketStats>(`/stats?${q()}`, 5_000)
 }
 
 export function useTrades(limit = 80) {
-  const poll = usePoll<{ trades: Trade[] }>(`/trades?limit=${limit}`, 3_000)
+  const poll = usePoll<{ trades: Trade[] }>(`/trades?${q()}&limit=${limit}`, 3_000)
   return { trades: poll.data?.trades ?? null, error: poll.error }
 }
 
 export function useCandles(tf: Timeframe) {
-  const poll = usePoll<{ tf: number; candles: Candle[] }>(`/candles?tf=${tf}&limit=400`, tf === 60 ? 10_000 : 20_000)
+  const poll = usePoll<{ tf: number; candles: Candle[] }>(`/candles?${q()}&tf=${tf}&limit=400`, tf === 60 ? 10_000 : 20_000)
   return { candles: poll.data?.candles ?? null, error: poll.error, at: poll.at }
 }
 
 /** A service counts as live if it reported within `withinMs` of the API's own clock. */
 export function serviceLive(services: Services | undefined, key: 'relayer' | 'keeper' | 'bots', withinMs: number) {
   return !!services && services[key] > 0 && services.now - services[key] < withinMs
+}
+
+export type MarketRow = {
+  symbol: string; listed: boolean; mark: number | null; change24h: number | null; volume24h: number
+  openInterest: { long: number; short: number }; trades24h: number
+}
+/** Every listed market's mark and 24h change, for the market picker. */
+export function useMarketList(enabled: boolean) {
+  const poll = usePoll<{ markets: MarketRow[] }>(enabled ? '/markets' : null, 10_000)
+  return { rows: poll.data?.markets ?? null, error: poll.error }
 }

@@ -1,5 +1,5 @@
 import react from '@vitejs/plugin-react'
-import { defineConfig, type Plugin } from 'vite'
+import { defineConfig, loadEnv, type Plugin } from 'vite'
 import { nodePolyfills } from 'vite-plugin-node-polyfills'
 import { fileURLToPath } from 'node:url'
 
@@ -17,16 +17,21 @@ function anchorDefaultForArcium(): Plugin {
   }
 }
 
-export default defineConfig({
-  resolve: {
-    alias: {
-      '@': fileURLToPath(new URL('./src', import.meta.url)),
-      // Keep the engine's notification calls intact without shipping Mantine.
-      '@mantine/notifications': fileURLToPath(new URL('./src/notifications.tsx', import.meta.url)),
+export default defineConfig(({ mode }) => {
+  const env = loadEnv(mode, process.cwd(), ['VITE_CLUSTER', 'SHROUD_API'])
+  const isDevnet = (env.VITE_CLUSTER || 'devnet') === 'devnet'
+  return {
+    resolve: {
+      alias: {
+        '@': fileURLToPath(new URL('./src', import.meta.url)),
+        // Keep the engine's notification calls intact without shipping Mantine.
+        '@mantine/notifications': fileURLToPath(new URL('./src/notifications.tsx', import.meta.url)),
+      },
     },
-  },
-  plugins: [anchorDefaultForArcium(), react(), nodePolyfills({ include: ['buffer', 'crypto', 'stream', 'util', 'events', 'vm'], globals: { Buffer: true, process: true } })],
-  optimizeDeps: { exclude: ['@arcium-hq/client'] },
-  // Same-origin /api in dev, like the Vercel rewrite in production. SHROUD_API overrides the devnet operator host.
-  server: { proxy: { '/api': { target: process.env.SHROUD_API ?? 'http://129.225.107.145:8787', changeOrigin: true } } },
+    plugins: [anchorDefaultForArcium(), react(), nodePolyfills({ include: ['buffer', 'crypto', 'stream', 'util', 'events', 'vm'], globals: { Buffer: true, process: true } })],
+    optimizeDeps: { exclude: ['@arcium-hq/client'] },
+    // Currently public/ only contains the fallback devnet bot registry.
+    publicDir: isDevnet ? 'public' : false,
+    server: isDevnet ? { proxy: { '/api': { target: env.SHROUD_API || 'http://129.225.107.145:8787', changeOrigin: true } } } : undefined,
+  }
 })
