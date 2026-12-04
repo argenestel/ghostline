@@ -35,7 +35,7 @@ function HeroScene({ mobile, still }: { mobile: boolean; still: boolean }) {
   const layer = useRef<HTMLDivElement>(null)
   const video = useRef<HTMLVideoElement>(null)
   const [paused, setPaused] = useState(false)
-  const [ready, setReady] = useState(false)
+  const [showControl, setShowControl] = useState(false)
   const [failed, setFailed] = useState(false)
   const showVideo = !still && !failed
 
@@ -44,16 +44,22 @@ function HeroScene({ mobile, still }: { mobile: boolean; still: boolean }) {
     if (!element || !layer.current) return
     const rect = layer.current.getBoundingClientRect()
     let visible = rect.bottom > 0 && rect.top < window.innerHeight
+    let active = true
     const sync = () => {
       if (paused || !visible || document.hidden) element.pause()
-      else if (element.paused) void element.play().catch(() => {})
+      else if (element.paused) void element.play().catch((error) => {
+        if (active && visible && !document.hidden && error?.name === 'NotAllowedError') {
+          setPaused(true)
+          setShowControl(true)
+        }
+      })
     }
     const observer = typeof IntersectionObserver === 'undefined' ? null : new IntersectionObserver(([entry]) => {
       visible = entry.intersectionRatio > 0
       sync()
     }, { threshold: .01 })
     const markReady = () => {
-      if (element.readyState >= HTMLMediaElement.HAVE_CURRENT_DATA) setReady(true)
+      if (element.readyState >= HTMLMediaElement.HAVE_CURRENT_DATA) setShowControl(true)
     }
     observer?.observe(layer.current)
     document.addEventListener('visibilitychange', sync)
@@ -63,6 +69,7 @@ function HeroScene({ mobile, still }: { mobile: boolean; still: boolean }) {
     markReady()
     sync()
     return () => {
+      active = false
       observer?.disconnect()
       document.removeEventListener('visibilitychange', sync)
       element.removeEventListener('play', sync)
@@ -76,14 +83,14 @@ function HeroScene({ mobile, still }: { mobile: boolean; still: boolean }) {
       <div className="sl-scene" ref={layer} aria-hidden="true">
         {showVideo ? (
           <video ref={video} className="sl-hero-media" aria-hidden="true" autoPlay muted loop playsInline preload="metadata"
-            poster={mobile ? `${heroPath}-mobile-poster.jpg` : `${heroPath}-poster.jpg`}
+            poster={mobile ? `${heroPath}-mobile-poster.jpg` : `${heroPath}-poster.webp`}
             onError={() => setFailed(true)}>
             {!mobile && <source src={`${heroPath}.webm`} type="video/webm" />}
             <source src={`${heroPath}${mobile ? '-mobile' : ''}.mp4`} type="video/mp4" onError={() => setFailed(true)} />
           </video>
         ) : <Poster mobile={mobile} />}
       </div>
-      {showVideo && ready && (
+      {showVideo && showControl && (
         <button className="sl-hero-pause" type="button" onClick={() => setPaused(!paused)} aria-label={paused ? 'Play background video' : 'Pause background video'}>
           {paused ? <Play size={15} aria-hidden="true" /> : <Pause size={15} aria-hidden="true" />}
         </button>

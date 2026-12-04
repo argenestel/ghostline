@@ -1,7 +1,5 @@
 @import './theme.css';
 
-:root { color-scheme: dark; background: #111315; }
-body { margin: 0; }
 h1, h2, h3, dl, dd { margin: 0; }
 svg { flex-shrink: 0; }
 :where(.label) { color: var(--muted); font-size: var(--font-size-1); line-height: 1.4; }
@@ -34,7 +32,7 @@ svg { flex-shrink: 0; }
   line-height: 1;
   text-decoration: none;
 }
-.wordmark svg { width: 25px; height: 25px; }
+.wordmark svg { width: 25px; height: 25px; color: var(--shroud-private); }
 .topbar .rt-TabNavRoot { align-self: stretch; display: grid; align-items: stretch; }
 .top-nav { height: 100%; gap: 2px; box-shadow: none; }
 .top-nav .rt-TabNavLink {

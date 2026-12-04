@@ -1,5 +1,5 @@
 import { useLayoutEffect, useRef, useState } from 'react'
-import { ArrowUpRight, Eye, FileCheck2, LockKeyhole } from 'lucide-react'
+import { ArrowRight, ArrowUpRight, Eye, FileCheck2, LockKeyhole } from 'lucide-react'
 import { Logo } from '../components/Logo'
 import { Hero, LaunchLink } from './Hero'
 import { StepDiagram, StopComparison } from './Diagrams'
@@ -14,8 +14,8 @@ const steps = [
 ] as const
 
 const visibility = [
-  { icon: Eye, phase: 'Public when armed', title: 'Stop, owner and market', text: 'The stop account is visible on Solana, along with its status and check history.' },
-  { icon: LockKeyhole, phase: 'Private until it fires', title: 'Trigger price and type', text: 'These stay encrypted before firing. Public check history can narrow the range of possible prices.' },
+  { icon: Eye, phase: 'Public when armed', title: 'Stop, owner and market', text: 'The stop account shows position side, max slippage, status and check history. The public Trader account shows position size, entry price and collateral.' },
+  { icon: LockKeyhole, phase: 'Private until it fires', title: 'Trigger price and type', text: 'Public check history can narrow the price range. The trigger is revealed when the stop fires, even if the close fails.' },
   { icon: FileCheck2, phase: 'Public after execution', title: 'Fill and Proof account', text: 'The record includes the revealed trigger, fired mark, fill price and ciphertext hash.' },
 ] as const
 
@@ -33,7 +33,7 @@ function LandingHeader() {
         <nav aria-label="Landing navigation">
           <a href="#how-it-works">How it works</a>
           <a href="#markets">Markets</a>
-          <a href="#transparency">Proofs</a>
+          <a href="#transparency">Transparency</a>
         </nav>
         <LaunchLink />
       </div>
@@ -112,7 +112,7 @@ export default function Landing() {
               <p>A visible stop gives others a price to target. An encrypted one doesn’t disclose its exact level.</p>
             </div>
             <StopComparison />
-            <p className="sl-chart-note sl-eyebrow" data-reveal>Illustration only. A private stop can still fire if a checked mark crosses its trigger.</p>
+            <p className="sl-chart-note" data-reveal>Illustration only. A private stop can still fire if a checked mark crosses its trigger.</p>
           </div>
         </section>
 
@@ -133,7 +133,7 @@ export default function Landing() {
               <p className="sl-eyebrow sl-chapter"><span>04</span> / Transparency</p>
               <h2 id="proof-title">Private trigger.<br />Public execution.</h2>
               <p>Solana records the stop’s lifecycle. After a successful close, anyone can inspect the fill and its on-chain proof.</p>
-              <a className="sl-button sl-secondary" href="#proofs">Explore proofs <ArrowUpRight size={16} aria-hidden="true" /></a>
+              <a className="sl-button sl-secondary" href="#proofs">Explore proofs <ArrowRight size={16} aria-hidden="true" /></a>
             </div>
             <div className="sl-proof-record" data-reveal data-delay={1}>
               <div className="sl-record-top sl-eyebrow"><span><FileCheck2 size={16} aria-hidden="true" /> Stop visibility</span><span>Solana devnet</span></div>
@@ -154,7 +154,7 @@ export default function Landing() {
             <div>
               <p className="sl-eyebrow sl-chapter"><span>05</span> / Trade on devnet</p>
               <h2 id="final-title">Set your first private stop.</h2>
-              <p>Get dUSDC from the in-app faucet and trade with test funds.</p>
+              <p>Get devnet SOL for fees from <a href="https://faucet.solana.com">faucet.solana.com</a>, then claim dUSDC from the in-app faucet to trade with test funds.</p>
             </div>
             <LaunchLink />
           </div>

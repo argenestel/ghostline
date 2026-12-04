@@ -1,9 +1,11 @@
 :root {
   color-scheme: dark;
-  background: #0e0e0d;
+  background: var(--shroud-ground);
   --shroud-ground: #0e0e0d;
   --shroud-panel: #161514;
   --shroud-raised: #1e1d1b;
+  --shroud-rule: #32302b;
+  --shroud-rule-strong: #514f48;
   --shroud-text: #edebe6;
   --shroud-muted: #8c8a84;
   --shroud-cyan: #00a2c7;
@@ -12,7 +14,7 @@
   --shroud-short: #f2777a;
   --shroud-font: 'Instrument Sans Variable', system-ui, sans-serif;
   --shroud-mono: ui-monospace, 'SFMono-Regular', Consolas, monospace;
-  --shroud-tracking: -.065em;
+  --shroud-tracking: -.04em;
 }
 body { margin: 0; }
 .shroud-logo { display: inline-flex; align-items: center; gap: 8px; line-height: 1; }

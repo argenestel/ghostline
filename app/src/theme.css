@@ -5,11 +5,11 @@
   --font-size-2: .875rem;
   --line-height-1: 1rem;
   --line-height-2: 1.25rem;
-  --ground: #111315;
-  --panel: #17191c;
-  --raised: #22262a;
-  --rule: #303438;
-  --rule-strong: #484e54;
+  --ground: var(--shroud-ground);
+  --panel: var(--shroud-panel);
+  --raised: var(--shroud-raised);
+  --rule: var(--shroud-rule);
+  --rule-strong: var(--shroud-rule-strong);
   --text: #eeeff0;
   --muted: #a1a7ad;
   --long: #62cba0;
@@ -76,10 +76,10 @@
 .transaction-toast .short { color: var(--text); font-weight: 600; }
 
 .wallet-adapter-modal { font-family: 'Instrument Sans Variable', system-ui, sans-serif; }
-.wallet-adapter-modal-wrapper { background: #17191c; border: 1px solid #484e54; border-radius: 4px; box-shadow: none; }
+.wallet-adapter-modal-wrapper { background: var(--shroud-panel); border: 1px solid var(--shroud-rule-strong); border-radius: 4px; box-shadow: none; }
 .wallet-adapter-modal .wallet-adapter-button { font-family: inherit; }
 .wallet-adapter-modal-button-close,
-.wallet-adapter-modal .wallet-adapter-button:not([disabled]):hover { background: #22262a; }
-.wallet-adapter-modal .wallet-adapter-button:not([disabled]):active { background: #303438; }
-.wallet-adapter-modal .wallet-adapter-button-trigger { background: #303438; color: #eeeff0; }
-.wallet-adapter-modal-overlay { background: rgb(10 12 14 / 85%); }
+.wallet-adapter-modal .wallet-adapter-button:not([disabled]):hover { background: var(--shroud-raised); }
+.wallet-adapter-modal .wallet-adapter-button:not([disabled]):active { background: var(--shroud-rule); }
+.wallet-adapter-modal .wallet-adapter-button-trigger { background: var(--shroud-rule); color: #eeeff0; }
+.wallet-adapter-modal-overlay { background: color-mix(in srgb, var(--shroud-ground) 85%, transparent); }

@@ -78,10 +78,12 @@ export function MarketCards({ quotes }: { quotes: Map<string, Quote> }) {
         const quote = quotes.get(market.symbol)
         return (
           <li key={market.symbol} className="sl-market-card" data-reveal data-delay={index % 4}>
-            <span className="sl-eyebrow">{categories[market.kind]}</span>
-            <h3>{market.ticker}<span>-PERP</span></h3>
-            <p>{market.name}</p>
-            {quote && <QuoteData market={market} quote={quote} />}
+            <a className="sl-market-link" href={`/?market=${market.ticker}#trade`} aria-label={`Trade ${market.label}`}>
+              <span className="sl-eyebrow">{categories[market.kind]}</span>
+              <h3>{market.ticker}<span>-PERP</span></h3>
+              <p>{market.name}</p>
+              {quote && <QuoteData market={market} quote={quote} />}
+            </a>
           </li>
         )
       })}

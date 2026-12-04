@@ -17,8 +17,22 @@ function anchorDefaultForArcium(): Plugin {
   }
 }
 
+function socialImageUrls(siteUrl?: string): Plugin {
+  return {
+    name: 'social-image-urls',
+    apply: 'build',
+    transformIndexHtml(html) {
+      if (!siteUrl?.trim()) return html
+      const origin = new URL(siteUrl).origin
+      if (!/^https?:\/\//.test(origin)) throw new Error('VITE_SITE_URL must be an HTTP(S) origin')
+      const image = `${origin}/og-image.png`.replaceAll('&', '&amp;').replaceAll('"', '&quot;').replaceAll('<', '&lt;')
+      return html.replaceAll('content="/og-image.png"', () => `content="${image}"`)
+    },
+  }
+}
+
 export default defineConfig(({ mode }) => {
-  const env = loadEnv(mode, process.cwd(), ['VITE_CLUSTER', 'SHROUD_API'])
+  const env = loadEnv(mode, process.cwd(), ['VITE_CLUSTER', 'VITE_SITE_URL', 'SHROUD_API'])
   const isDevnet = (env.VITE_CLUSTER || 'devnet') === 'devnet'
   return {
     resolve: {
@@ -28,7 +42,7 @@ export default defineConfig(({ mode }) => {
         '@mantine/notifications': fileURLToPath(new URL('./src/notifications.tsx', import.meta.url)),
       },
     },
-    plugins: [anchorDefaultForArcium(), react(), nodePolyfills({ include: ['buffer', 'crypto', 'stream', 'util', 'events', 'vm'], globals: { Buffer: true, process: true } })],
+    plugins: [anchorDefaultForArcium(), socialImageUrls(env.VITE_SITE_URL), react(), nodePolyfills({ include: ['buffer', 'crypto', 'stream', 'util', 'events', 'vm'], globals: { Buffer: true, process: true } })],
     optimizeDeps: { exclude: ['@arcium-hq/client'] },
     server: isDevnet ? { proxy: { '/api': { target: env.SHROUD_API || 'http://129.225.107.145:8787', changeOrigin: true } } } : undefined,
   }

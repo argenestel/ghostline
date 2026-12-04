@@ -63,8 +63,10 @@ export function selectMarket(symbol: string) {
   current = next
   try { localStorage.setItem(STORAGE_KEY, next.symbol) } catch { /* private mode */ }
   const url = new URL(window.location.href)
-  if (next === DEFAULT_MARKET) url.searchParams.delete('market')
-  else url.searchParams.set('market', next.ticker)
+  if (next === DEFAULT_MARKET) {
+    url.searchParams.delete('market')
+    if (!url.search && !url.hash) url.hash = '#trade'
+  } else url.searchParams.set('market', next.ticker)
   window.history.replaceState(window.history.state, '', url)
   for (const listener of listeners) listener()
 }
