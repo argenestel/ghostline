@@ -97,6 +97,10 @@ yarn ts-node scripts/status.ts                            # mark age, private st
 
 `PACE` slows every loop; it defaults to 3 on the public RPC, which rate-limits hard (429). Use a dedicated devnet RPC
 (`RPC_URL` here, `VITE_RPC_URL` in `app/.env.local`) and `PACE=1` for a livelier market.
+Alternatively keep the public RPC and add a fallback for when it rate-limits: `RPC_FALLBACK_URL` for the operator
+and scripts, `VITE_RPC_FALLBACK_URL` for the app. On a 429 or network error the call is retried on the fallback,
+which then serves all calls for 60 s. Keep keys out of git; the app's fallback URL is visible in the browser bundle,
+so restrict that key to your domains.
 RPC airdrops are closed on devnet (HTTP 410); fund wallets from https://faucet.solana.com.
 
 ## Measured on devnet (2026-12-03)

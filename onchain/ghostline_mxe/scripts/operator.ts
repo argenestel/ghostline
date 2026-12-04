@@ -45,6 +45,7 @@ import {
   phoenixMark,
   USDC,
 } from "./client";
+import { connectionWithFallback } from "./rpc";
 
 const RPC_URL = process.env.RPC_URL || "https://api.devnet.solana.com";
 const CLUSTER_OFFSET = Number(process.env.CLUSTER_OFFSET ?? "456");
@@ -88,7 +89,7 @@ function loadKeypair(path: string, create = false): Keypair {
 const ata = (owner: PublicKey, mint: PublicKey) =>
   PublicKey.findProgramAddressSync([owner.toBuffer(), TOKEN_PROGRAM.toBuffer(), mint.toBuffer()], ATA_PROGRAM)[0];
 
-const connection = new Connection(RPC_URL, { commitment: "confirmed", disableRetryOnRateLimit: false });
+const connection = connectionWithFallback(RPC_URL, { commitment: "confirmed", disableRetryOnRateLimit: false });
 const provider = (kp: Keypair) => new anchor.AnchorProvider(connection, new anchor.Wallet(kp), OPTS);
 
 // ---------------------------------------------------------------- relayer
@@ -606,7 +607,7 @@ async function main() {
   if (ROLES.has("keeper")) tasks.push(keeper(loadKeypair(process.env.KEEPER_KEYPAIR || join(KEYS, "keeper.json"))));
   if (ROLES.has("bots")) tasks.push(bots(loadKeypair(process.env.ADMIN_KEYPAIR || "~/.config/solana/id.json"), Number(process.env.BOTS ?? "16")));
   if (ROLES.has("api")) tasks.push(startApi(connection, { port: Number(process.env.PORT ?? 8787), dataDir: DATA_DIR, pace: PACE }));
-  log("operator", `rpc ${new URL(RPC_URL).host}; roles ${[...ROLES].join(",")}`);
+  log("operator", `rpc ${new URL(RPC_URL).host}${process.env.RPC_FALLBACK_URL ? ` (fallback ${new URL(process.env.RPC_FALLBACK_URL).host})` : ""}; roles ${[...ROLES].join(",")}`);
   await Promise.all(tasks);
 }
 

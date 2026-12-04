@@ -12,12 +12,13 @@ import '@solana/wallet-adapter-react-ui/styles.css'
 import './index.css'
 import App from './App.tsx'
 import { RPC_URL } from './config'
+import { CONNECTION_CONFIG } from './rpc'
 
 // Wallets are discovered through the Wallet Standard.
 createRoot(document.getElementById('root')!).render(
   <StrictMode>
     <Theme appearance="dark" grayColor="gray" accentColor="gray" radius="small" scaling="100%">
-      <ConnectionProvider endpoint={RPC_URL} config={{ commitment: 'confirmed', disableRetryOnRateLimit: true }}>
+      <ConnectionProvider endpoint={RPC_URL} config={CONNECTION_CONFIG}>
         <WalletProvider wallets={[]} autoConnect onError={(error) => notifications.show({ title: 'Wallet', message: errText(error), color: 'short', autoClose: 6000 })}>
           <WalletModalProvider>
             <App />

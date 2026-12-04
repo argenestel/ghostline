@@ -24,6 +24,7 @@ import { homedir } from "node:os";
 import { join } from "node:path";
 import type { GhostlineMxe } from "../target/types/ghostline_mxe";
 import type { PaperPerps } from "../../paper-perps/target/types/paper_perps";
+import { connectionWithFallback } from "./rpc";
 
 const GHOSTLINE_IDL =
   require("../target/idl/ghostline_mxe.json") as GhostlineMxe;
@@ -84,7 +85,7 @@ export function getProvider(): anchor.AnchorProvider {
   const wallet = new anchor.Wallet(
     Keypair.fromSecretKey(Uint8Array.from(secretKey))
   );
-  return new anchor.AnchorProvider(new Connection(url, COMMITMENT), wallet, {
+  return new anchor.AnchorProvider(connectionWithFallback(url, COMMITMENT), wallet, {
     commitment: COMMITMENT,
     preflightCommitment: COMMITMENT,
   });

@@ -30,6 +30,8 @@ if [[ ! -f operator.env ]]; then
   cat > operator.env <<ENV
 ROLES=relayer,keeper,bots,api
 RPC_URL=https://api.devnet.solana.com
+# Optional: used when RPC_URL rate-limits (429) or is down, e.g. a Helius devnet URL.
+RPC_FALLBACK_URL=
 PACE=2
 BOTS=16
 PORT=8787

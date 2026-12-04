@@ -2,6 +2,7 @@ import { Connection, Keypair, PublicKey, VersionedTransaction, type Transaction 
 import { AnchorProvider } from '@anchor-lang/core'
 import type { AnchorWallet } from '@solana/wallet-adapter-react'
 import { RPC_URL } from './config'
+import { CONNECTION_CONFIG } from './rpc'
 
 // Preserve the browser's existing keeper key and its devnet SOL balance.
 const KEEPER_KEY = 'ghostline.burner.v1'
@@ -30,7 +31,7 @@ function keeperWallet(kp: Keypair) {
   }
 }
 
-export const connection = new Connection(RPC_URL, { commitment: 'confirmed', disableRetryOnRateLimit: true })
+export const connection = new Connection(RPC_URL, CONNECTION_CONFIG)
 
 const OPTS = { commitment: 'confirmed', preflightCommitment: 'confirmed', skipPreflight: false } as const
 const rejectSigning = async (): Promise<never> => { throw new Error('Connect a wallet to sign transactions.') }

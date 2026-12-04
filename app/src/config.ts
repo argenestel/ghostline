@@ -4,6 +4,8 @@ export const isDevnet = (import.meta.env.VITE_CLUSTER || 'devnet') === 'devnet'
 export const CLUSTER = isDevnet ? 'devnet' : 'mainnet'
 const validCluster = isDevnet || import.meta.env.VITE_CLUSTER === 'mainnet'
 export const RPC_URL: string = import.meta.env.VITE_RPC_URL || (isDevnet ? 'https://api.devnet.solana.com' : 'https://api.mainnet-beta.solana.com')
+/** Used when RPC_URL rate-limits or is down (see rpc.ts). */
+export const RPC_FALLBACK_URL: string = import.meta.env.VITE_RPC_FALLBACK_URL || ''
 export const API_BASE: string = (import.meta.env.VITE_API_BASE || (isDevnet ? '/api' : '')).replace(/\/+$/, '')
 export const ARCIUM_CLUSTER_OFFSET = Number(import.meta.env.VITE_ARCIUM_CLUSTER_OFFSET || (isDevnet ? '456' : 'NaN'))
 
