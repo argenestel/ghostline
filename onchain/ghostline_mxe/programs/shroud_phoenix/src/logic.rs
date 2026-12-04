@@ -13,6 +13,8 @@ pub const MAX_PENDING_TIMEOUT_SLOTS: u64 = 600;
 pub const MAX_FIRE_TTL_SLOTS: u64 = 3_000;
 pub const MAX_MARK_AGE_SLOTS: u64 = 150;
 pub const MAX_SLIPPAGE_BPS: u16 = 1_000;
+/// About 30 days at 400 ms slots. Bounds how long a stop can wait for the armed position's sequence to repeat.
+pub const MAX_STOP_LIFETIME_SLOTS: u64 = 6_480_000;
 pub const BPS: u64 = 10_000;
 
 pub fn is_terminal(status: u8) -> bool {
@@ -25,13 +27,9 @@ pub fn first_u128(bytes: &[u8; 32]) -> u128 {
     u128::from_le_bytes(low)
 }
 
-pub fn pending_timed_out(pending_since_slot: u64, timeout_slots: u64, now: u64) -> bool {
-    now > pending_since_slot.saturating_add(timeout_slots)
-}
-
-/// `sample_slot` is the slot the firing mark was sampled at, not the callback slot.
-pub fn fire_expired(sample_slot: u64, ttl_slots: u64, now: u64) -> bool {
-    now > sample_slot.saturating_add(ttl_slots)
+/// Deadlines are absolute slots fixed when the work is created, so later config changes cannot extend them.
+pub fn deadline_passed(deadline_slot: u64, now: u64) -> bool {
+    now > deadline_slot
 }
 
 /// A usable mark is positive, not from the future, and at most `max_age` slots old.
@@ -67,12 +65,10 @@ mod tests {
     use super::*;
 
     #[test]
-    fn deadlines_are_inclusive_and_anchor_to_the_sample() {
-        assert!(!pending_timed_out(100, 150, 250));
-        assert!(pending_timed_out(100, 150, 251));
-        assert!(!fire_expired(100, 1_500, 1_600));
-        assert!(fire_expired(100, 1_500, 1_601));
-        assert!(!pending_timed_out(u64::MAX - 1, 10, u64::MAX));
+    fn deadlines_are_inclusive() {
+        assert!(!deadline_passed(250, 250));
+        assert!(deadline_passed(250, 251));
+        assert!(!deadline_passed(u64::MAX, u64::MAX));
     }
 
     #[test]

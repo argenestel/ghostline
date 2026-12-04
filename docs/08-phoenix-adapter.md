@@ -21,7 +21,12 @@ Status on 2026-12-04, branch `phoenix-mainnet`. This is the mainnet program. The
   - Venue addresses are fixed at init.
   - Parameters have hard upper bounds (`logic.rs`), and admin transfer takes two steps.
   - The guardian can pause, and only the admin can unpause. Pause blocks `create_stop`, `check_stop` and `execute_fired`. Owners can still cancel and close, and anyone can retire.
-- **Markets:** the admin adds Phoenix orderbooks. The asset id and tick size are read from the orderbook header.
+- **Markets:** the admin adds Phoenix orderbooks. The orderbook discriminator is checked, the asset id and tick size are read from its header, and the spline must be Phoenix's canonical `["spline", orderbook]` PDA. A disabled market blocks checks and executions as well as arming.
+- **Trader-index accounts** (remaining accounts) must be exactly Phoenix's canonical `["global_trader_index", i]` and `["active_trader_buffer", i]` PDAs, in order.
+- **Cold traders only.** Phoenix keeps a *hot* trader's live positions in the active trader buffer, not in the trader account. Shroud reads only the trader account, so for a hot trader it refuses to arm, check, execute or retire, and fails closed. Owners can always cancel. Reading the buffer is future work; it needs a fixture that produces hot traders.
+- **Deadlines are absolute slots** fixed when the work is created. The pending deadline is set at check time. The fire deadline is the sample slot plus the TTL, set when the callback fires. Config changes cannot extend outstanding work. Config requires `fire_ttl > pending_timeout`, so any accepted callback leaves a usable fire window.
+- **Stop lifetime:** `expires_slot = created + max_stop_lifetime_slots` (at most about 30 days). After it, the stop can no longer be checked, and anyone can retire it.
+- **Live controls:** the close uses the tighter of the stop's own slippage and the *current* cap. A callback that arrives while Shroud is paused is discarded, and the stop is re-armed.
 
 ## Verified (LiteSVM with the deployed mainnet Phoenix, Ember and Hawkeye programs)
 
@@ -38,6 +43,10 @@ Run: `cd onchain/phoenix-kill-tests && PHOENIX_MAINNET_BPF_PROGRAMS=1 cargo test
 | `shroud::slippage_bound_holds_all_or_none` | A floor above the book → the transaction fails with no partial fill; the stop stays `FIRED`. |
 | `shroud::arming_rules_pause_and_revocation` | `NoPosition`, `SideMismatch`, `EpochMismatch`, `InvalidDelegate`. The guardian cannot unpause. Pause blocks execute, while cancel works. Revoked delegation → retire. |
 | `shroud::init_config_requires_the_upgrade_authority` | A non-authority → `Unauthorized`. |
+| `shroud::live_risk_controls_apply_to_existing_stops` | Disabled market → `MarketDisabled`. A cap lowered from 1% to 0.1% blocks a close that 1% would allow, and restoring the cap allows it. `fire_ttl <= pending_timeout` → `ParamOutOfRange`. |
+| `shroud::stops_expire_and_can_then_be_retired` | A live stop cannot be retired (`StopStillExecutable`). After `expires_slot` it can be. |
+| `shroud::registration_and_trader_index_accounts_are_canonical` | A market with another market's spline → `WrongMarket`. Swapped trader-index accounts → `BadTraderIndex`, with no trade. |
+| `hotcold` | All fixture traders are cold. The trader account, Hawkeye and the (empty) active trader buffer agree. |
 | `k4_size` | With an ALT: `execute_fired` is 303–331 bytes and `check_stop` is 327–355 bytes, for 1–8 global-trader-index and active-trader-buffer accounts each. Without an ALT, `check_stop` exceeds 1,232 bytes once there are 4 of each. |
 | `shroud_phoenix` unit tests (`cargo test -p shroud_phoenix --lib`) | Deadlines, freshness, the close bound, the average fill, and **byte parity of the order, `ViewBbo` and `ViewMarginForAsset` encodings with `phoenix-rise-ix` 0.15.0**. |
 
@@ -45,11 +54,13 @@ The MPC check and callback cannot run in LiteSVM. Tests write the stop account e
 
 ## Not verified / open for the audit
 
-- [unverified] Whether the trader account always holds the authoritative position. Phoenix keeps some positions in the active trader buffer. Execute cross-checks against Hawkeye and fails closed if they disagree; create, check and retire use only the trader account.
-- `position_sequence_number` is a u8. The epoch check would be fooled only if exactly a multiple of 256 position events happened between arming and execution. Only the owner (and liquidations) can cause position events.
+- Hot traders are unsupported, and Shroud fails closed for them (see above). A trader that turns hot after arming leaves the stop unexecutable until the owner cancels it. The UI must say so.
+- `position_sequence_number` is a u8. The epoch check would be fooled only if exactly a multiple of 256 position events (owner trades or liquidations) happened within the stop's lifetime, which is at most about 30 days.
+- **Reveal boundary:** a firing MPC result puts the level in the callback's public transaction data. This happens even if the callback is then discarded as late, paused or canceled. The level is public from the firing result onwards, not from an accepted on-chain fire.
+- **Fees:** the slippage bound is on the order price, before fees. The Proof's fill price is the quote lots Phoenix reports, which are net of the taker fee. So a sell can net slightly less than the floor (149,447 against a 149,500 fill level in the test).
+- Not yet tested: partially sufficient liquidity (the test has none eligible), a real encrypted queue → callback → Phoenix close on a mainnet Arcium cluster, and Arcium offset reuse.
 - Hawkeye's validation of the trader-index accounts is [unverified]. Shroud requires that they are owned by Phoenix. The mark comes from the orderbook, spline and perp asset map, whose addresses are pinned.
 - Liquidations, ADL and market halts in Phoenix while a stop is fired have not been exercised.
-- Fees: the Proof's fill price is quote lots per base lot, net of the taker fee as Phoenix reports it.
 - `check_stop` and `execute_fired` need a v0 transaction with an ALT. Execute uses about 127k CU; keepers should request 300k.
 - Phoenix `BETA` deployment ids exist in the SDK. Mainnet config must use the `PROD` ids (`EtrnLz…`, Hawkeye `RiSeVw…`).
 

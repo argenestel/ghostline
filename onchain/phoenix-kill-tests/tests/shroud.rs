@@ -26,6 +26,10 @@ const ST_FIRED_MARK: usize = 352;
 const ST_FIRED_SLOT: usize = 360;
 const ST_EXEC_PRICE: usize = 368;
 const ST_REVEALED_PRICE: usize = 384;
+const ST_EXPIRES_SLOT: usize = 433;
+const ST_FIRE_DEADLINE: usize = 449;
+const LIFETIME: u64 = 100_000;
+const FIRE_TTL: u64 = 1_500;
 const ARMED: u8 = 1;
 const FIRED: u8 = 3;
 const EXECUTED: u8 = 4;
@@ -80,7 +84,7 @@ impl Env {
 
         let mut data = disc("init_config");
         data.extend_from_slice(guardian.as_ref());
-        for v in [2u64, 150, 1_500, 25] { data.extend_from_slice(&v.to_le_bytes()); }
+        for v in [2u64, 150, FIRE_TTL, 25, LIFETIME] { data.extend_from_slice(&v.to_le_bytes()); }
         data.extend_from_slice(&200u16.to_le_bytes());
         for k in [
             PHOENIX_PROGRAM_ID.to_owned(),
@@ -139,6 +143,7 @@ impl Env {
         d[ST_LAST_CHECK_SLOT..ST_LAST_CHECK_SLOT + 8].copy_from_slice(&sample_slot.to_le_bytes());
         d[ST_FIRED_SLOT..ST_FIRED_SLOT + 8].copy_from_slice(&(sample_slot + 3).to_le_bytes());
         d[ST_REVEALED_PRICE..ST_REVEALED_PRICE + 8].copy_from_slice(&revealed.to_le_bytes());
+        d[ST_FIRE_DEADLINE..ST_FIRE_DEADLINE + 8].copy_from_slice(&(sample_slot + FIRE_TTL).to_le_bytes());
         self.h.vm.svm.set_account(self.stop, acc).unwrap();
     }
 
@@ -163,6 +168,20 @@ impl Env {
         let mut data = disc("execute_fired");
         data.push(gti.len() as u8);
         Instruction { program_id: PROGRAM_ID, data, accounts }
+    }
+
+    fn update_config_ix(&self, max_slippage_bps: u16) -> Instruction {
+        let mut data = disc("update_config");
+        data.extend_from_slice(self.guardian.as_ref());
+        for v in [2u64, 150, FIRE_TTL, 25, LIFETIME] { data.extend_from_slice(&v.to_le_bytes()); }
+        data.extend_from_slice(&max_slippage_bps.to_le_bytes());
+        Instruction { program_id: PROGRAM_ID, data, accounts: vec![rs(self.admin), w(self.config)] }
+    }
+
+    fn set_market_enabled_ix(&self, enabled: bool) -> Instruction {
+        let mut data = disc("set_market_enabled");
+        data.push(enabled as u8);
+        Instruction { program_id: PROGRAM_ID, data, accounts: vec![rs(self.admin), r(self.config), w(self.market)] }
     }
 
     fn retire_ix(&self) -> Instruction {
@@ -328,8 +347,12 @@ fn arming_rules_pause_and_revocation() {
         data.push(on as u8);
         Instruction { program_id: PROGRAM_ID, data, accounts: vec![rs(signer), w(config)] }
     };
-    e.h.must(vec![e.create_stop_ix(true, None)], "taker-0000", "arm before pause");
     e.h.must(vec![pause(e.guardian, e.config, true)], "shroud-guardian", "guardian pauses");
+    let ix = e.create_stop_ix(true, None);
+    assert!(err_has(&e.try_payer(ix, "taker-0000"), "Paused"), "arming is blocked while paused");
+    e.h.must(vec![pause(e.admin, e.config, false)], "shroud-admin", "admin unpauses");
+    e.h.must(vec![e.create_stop_ix(true, None)], "taker-0000", "arm before pause");
+    e.h.must(vec![pause(e.guardian, e.config, true)], "shroud-guardian", "guardian pauses again");
     let r = e.try_payer(pause(e.guardian, e.config, false), "shroud-guardian");
     println!("guardian unpauses: {}", outcome(&r));
     assert!(err_has(&r, "Unauthorized"));
@@ -361,7 +384,7 @@ fn init_config_requires_the_upgrade_authority() {
     let programdata = Pubkey::find_program_address(&[PROGRAM_ID.as_ref()], &BPF_UPGRADEABLE).0;
     let mut data = disc("init_config");
     data.extend_from_slice(intruder.as_ref());
-    for v in [2u64, 150, 1_500, 25] { data.extend_from_slice(&v.to_le_bytes()); }
+    for v in [2u64, 150, FIRE_TTL, 25, LIFETIME] { data.extend_from_slice(&v.to_le_bytes()); }
     data.extend_from_slice(&200u16.to_le_bytes());
     for _ in 0..5 { data.extend_from_slice(intruder.as_ref()); }
     let ix = Instruction { program_id: PROGRAM_ID, data, accounts: vec![
@@ -369,4 +392,83 @@ fn init_config_requires_the_upgrade_authority() {
     let r = h.vm.try_send_instructions_with_metadata(vec![ix], "intruder");
     println!("init_config by a non-authority: {}", outcome(&r));
     assert!(err_has(&r, "Unauthorized"));
+}
+
+#[test]
+fn live_risk_controls_apply_to_existing_stops() {
+    let mut e = Env::new();
+    e.arm_long();
+    let mark = e.h.bbo("SOL").mark_price_ticks;
+    let now = e.h.vm.svm.get_sysvar::<solana_clock::Clock>().slot;
+    e.inject_fire(mark, now, mark);
+
+    // Disabled market: no execution (cancel and retire stay available).
+    e.h.must(vec![e.set_market_enabled_ix(false)], "shroud-admin", "disable market");
+    let ix = e.execute_ix();
+    assert!(err_has(&e.try_payer(ix, "payer"), "MarketDisabled"));
+    e.h.must(vec![e.set_market_enabled_ix(true)], "shroud-admin", "enable market");
+
+    // The stop was armed with 1% slippage; the admin lowers the cap to 0.1%. The floor becomes
+    // 150 * 0.999 = 149.85, above the best bid (149.5), so the close must not happen.
+    e.h.must(vec![e.update_config_ix(10)], "shroud-admin", "lower slippage cap");
+    let ix = e.execute_ix();
+    let r = e.try_payer(ix, "payer");
+    println!("execute under a lowered cap: {}", outcome(&r));
+    assert!(r.is_err());
+    assert_eq!(e.h.position("taker0", "SOL").base_lots, 100);
+    e.h.must(vec![e.update_config_ix(200)], "shroud-admin", "restore cap");
+    let ix = e.execute_ix();
+    assert!(e.try_payer(ix, "payer").is_ok());
+
+    // Parameters that would leave a callback without a fire window are rejected.
+    let mut bad = e.update_config_ix(200);
+    let at = 8 + 32 + 8 * 2; // fire_ttl after cooldown and pending timeout
+    bad.data[at..at + 8].copy_from_slice(&100u64.to_le_bytes());
+    assert!(err_has(&e.try_payer(bad, "shroud-admin"), "ParamOutOfRange"));
+}
+
+#[test]
+fn stops_expire_and_can_then_be_retired() {
+    let mut e = Env::new();
+    e.arm_long();
+    let expires = e.u64_at(ST_EXPIRES_SLOT);
+    let now = e.h.vm.svm.get_sysvar::<solana_clock::Clock>().slot;
+    assert_eq!(expires, now + LIFETIME);
+    let ix = e.retire_ix();
+    assert!(err_has(&e.try_payer(ix, "payer"), "StopStillExecutable"), "a live stop cannot be retired");
+    e.h.vm.svm.warp_to_slot(expires + 1);
+    let ix = e.retire_ix();
+    let r = e.try_payer(ix, "payer");
+    println!("retire after lifetime: {}", outcome(&r));
+    assert!(r.is_ok(), "{}", logs(&r));
+    assert_eq!(e.status(), RETIRED);
+}
+
+#[test]
+fn registration_and_trader_index_accounts_are_canonical() {
+    let mut e = Env::new();
+    // A second market registered with another market's spline is rejected.
+    let eth_book = e.h.orderbook("ETH");
+    let eth_market = pda(&[b"market", eth_book.as_ref()]);
+    let ix = Instruction { program_id: PROGRAM_ID, data: disc("add_market"), accounts: vec![
+        ws(e.admin), r(e.config), r(eth_book), r(e.h.spline("SOL")), w(eth_market), r(SYSTEM)] };
+    let res = e.try_payer(ix, "shroud-admin");
+    println!("add ETH with SOL spline: {}", outcome(&res));
+    assert!(err_has(&res, "WrongMarket"));
+    let ix = Instruction { program_id: PROGRAM_ID, data: disc("add_market"), accounts: vec![
+        ws(e.admin), r(e.config), r(eth_book), r(e.h.spline("ETH")), w(eth_market), r(SYSTEM)] };
+    assert!(e.try_payer(ix, "shroud-admin").is_ok());
+
+    // Swapped trader-index groups are rejected before any trade.
+    e.arm_long();
+    let mark = e.h.bbo("SOL").mark_price_ticks;
+    let now = e.h.vm.svm.get_sysvar::<solana_clock::Clock>().slot;
+    e.inject_fire(mark, now, mark);
+    let mut ix = e.execute_ix();
+    let n = ix.accounts.len();
+    ix.accounts.swap(n - 1, n - 2);
+    let res = e.try_payer(ix, "payer");
+    println!("swapped trader index accounts: {}", outcome(&res));
+    assert!(err_has(&res, "BadTraderIndex"));
+    assert_eq!(e.h.position("taker0", "SOL").base_lots, 100);
 }

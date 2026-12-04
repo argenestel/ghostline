@@ -17,7 +17,7 @@ pub mod logic;
 pub mod phoenix;
 
 use logic::*;
-use phoenix::{read_orderbook, read_trader, PhoenixAccounts};
+use phoenix::{read_orderbook, read_trader, spline_address, PhoenixAccounts};
 
 const COMP_DEF_OFFSET_CHECK_STOP_BOUND: u32 = comp_def_offset("check_stop_bound");
 pub const CONFIG_SEED: &[u8] = b"config";
@@ -46,6 +46,7 @@ pub mod shroud_phoenix {
             pending_timeout_slots: params.pending_timeout_slots,
             fire_ttl_slots: params.fire_ttl_slots,
             max_mark_age_slots: params.max_mark_age_slots,
+            max_stop_lifetime_slots: params.max_stop_lifetime_slots,
             max_slippage_bps: params.max_slippage_bps,
             proof_count: 0,
             bump: ctx.bumps.config,
@@ -62,6 +63,7 @@ pub mod shroud_phoenix {
         c.pending_timeout_slots = params.pending_timeout_slots;
         c.fire_ttl_slots = params.fire_ttl_slots;
         c.max_mark_age_slots = params.max_mark_age_slots;
+        c.max_stop_lifetime_slots = params.max_stop_lifetime_slots;
         c.max_slippage_bps = params.max_slippage_bps;
         Ok(())
     }
@@ -95,7 +97,11 @@ pub mod shroud_phoenix {
     pub fn add_market(ctx: Context<AddMarket>) -> Result<()> {
         let venue = &ctx.accounts.config.venue;
         let (asset_id, tick_size) = read_orderbook(&ctx.accounts.orderbook, &venue.phoenix_program)?;
-        require_keys_eq!(*ctx.accounts.spline_collection.owner, venue.phoenix_program, ErrorCode::WrongMarket);
+        require_keys_eq!(
+            ctx.accounts.spline_collection.key(),
+            spline_address(&ctx.accounts.orderbook.key(), &venue.phoenix_program),
+            ErrorCode::WrongMarket
+        );
         require!(tick_size > 0, ErrorCode::WrongMarket);
         ctx.accounts.market.set_inner(GhostMarket {
             orderbook: ctx.accounts.orderbook.key(),
@@ -133,6 +139,7 @@ pub mod shroud_phoenix {
         expected_is_long: bool,
         expected_epoch: Option<u64>,
     ) -> Result<()> {
+        let now = Clock::get()?.slot;
         let config = &ctx.accounts.config;
         let market = &ctx.accounts.market;
         require!(!config.paused, ErrorCode::Paused);
@@ -166,7 +173,7 @@ pub mod shroud_phoenix {
             ct_bind,
             slippage_bps,
             status: ARMED,
-            created_slot: Clock::get()?.slot,
+            created_slot: now,
             armed_is_long: lots > 0,
             armed_epoch: u64::from(sequence),
             pending_offset: 0,
@@ -185,6 +192,9 @@ pub mod shroud_phoenix {
             revealed_is_tp: false,
             retired_slot: 0,
             ct_hash,
+            expires_slot: now.checked_add(config.max_stop_lifetime_slots).ok_or(ErrorCode::MathOverflow)?,
+            pending_deadline_slot: 0,
+            fire_deadline_slot: 0,
             bump: ctx.bumps.stop,
         });
         emit!(StopArmed { stop: stop.key(), trader: stop.trader, market: stop.market, is_long: stop.armed_is_long });
@@ -201,13 +211,15 @@ pub mod shroud_phoenix {
         let now = Clock::get()?.slot;
         let config = &ctx.accounts.config;
         require!(!config.paused, ErrorCode::Paused);
+        let market = &ctx.accounts.market;
+        require!(market.enabled, ErrorCode::MarketDisabled);
         let stop = &mut ctx.accounts.stop;
         match stop.status {
             ARMED => {}
-            PENDING => require!(pending_timed_out(stop.pending_since_slot, config.pending_timeout_slots, now), ErrorCode::CheckPending),
+            PENDING => require!(deadline_passed(stop.pending_deadline_slot, now), ErrorCode::CheckPending),
             _ => return err!(ErrorCode::StopNotCheckable),
         }
-        let market = &ctx.accounts.market;
+        require!(!deadline_passed(stop.expires_slot, now), ErrorCode::StopExpired);
         let view = read_trader(&ctx.accounts.trader, &config.venue.phoenix_program, market.asset_id)?;
         if !stop.matches(&view, &ctx.accounts.delegate.key()) {
             stop.retire(now);
@@ -251,6 +263,7 @@ pub mod shroud_phoenix {
         stop.status = PENDING;
         stop.pending_offset = computation_offset;
         stop.pending_since_slot = now;
+        stop.pending_deadline_slot = now.checked_add(config.pending_timeout_slots).ok_or(ErrorCode::MathOverflow)?;
         stop.pending_mark = mark.ticks;
         queue_computation(
             ctx.accounts,
@@ -301,16 +314,23 @@ pub mod shroud_phoenix {
             stop.clear_pending();
             return stop.try_serialize(&mut data.as_mut());
         };
-        if pending_timed_out(stop.pending_since_slot, ctx.accounts.config.pending_timeout_slots, now) {
-            // Late result: the sampled mark is too old to act on. Discard it.
+        if deadline_passed(stop.pending_deadline_slot, now) || ctx.accounts.config.paused {
+            // Late result (the sampled mark is too old to act on), or Shroud was paused meanwhile: discard it.
+            // A firing result's level is already public in this transaction's data (see docs/08).
             stop.status = ARMED;
+            stop.last_check_slot = now;
             stop.clear_pending();
             return stop.try_serialize(&mut data.as_mut());
         }
         if fired {
             stop.status = FIRED;
             stop.fired_mark = stop.pending_mark;
-            stop.last_check_slot = stop.pending_since_slot; // fire TTL runs from the sample slot
+            stop.last_check_slot = stop.pending_since_slot;
+            // The fire TTL runs from the sample slot and is fixed now.
+            stop.fire_deadline_slot = stop
+                .pending_since_slot
+                .checked_add(ctx.accounts.config.fire_ttl_slots)
+                .ok_or(ErrorCode::MathOverflow)?;
             stop.fired_slot = now;
             stop.revealed_price = revealed_price;
             stop.revealed_is_tp = revealed_is_tp;
@@ -340,12 +360,13 @@ pub mod shroud_phoenix {
         let config = &ctx.accounts.config;
         require!(!config.paused, ErrorCode::Paused);
         let market = &ctx.accounts.market;
+        require!(market.enabled, ErrorCode::MarketDisabled);
         let stop = &ctx.accounts.stop;
         require!(stop.status == FIRED, ErrorCode::StopNotFired);
         let view = read_trader(&ctx.accounts.trader, &config.venue.phoenix_program, market.asset_id)?;
         require!(
             stop.matches(&view, &ctx.accounts.delegate.key())
-                && !fire_expired(stop.last_check_slot, config.fire_ttl_slots, now),
+                && !deadline_passed(stop.fire_deadline_slot, now),
             ErrorCode::StopNotExecutable
         );
         let (lots, _) = view.position.ok_or(ErrorCode::StopNotExecutable)?;
@@ -369,7 +390,9 @@ pub mod shroud_phoenix {
 
         let sell = stop.armed_is_long;
         let size = lots.unsigned_abs();
-        let limit = close_limit_price(stop.fired_mark, mark.ticks, stop.slippage_bps, !sell).ok_or(ErrorCode::MathOverflow)?;
+        // A lowered cap applies to stops armed before the change.
+        let slippage_bps = stop.slippage_bps.min(config.max_slippage_bps);
+        let limit = close_limit_price(stop.fired_mark, mark.ticks, slippage_bps, !sell).ok_or(ErrorCode::MathOverflow)?;
         require!(limit > 0, ErrorCode::MathOverflow);
         let trader_key = ctx.accounts.trader.key();
         let bump = [ctx.bumps.delegate];
@@ -419,7 +442,7 @@ pub mod shroud_phoenix {
             fill_quote_lots: fill.quote_lots,
             base_lots: size,
             checks: stop.checks,
-            slippage_bps: stop.slippage_bps,
+            slippage_bps,
             ct_hash: stop.ct_hash,
             bump: ctx.bumps.proof,
         });
@@ -435,15 +458,18 @@ pub mod shroud_phoenix {
         let stop = &mut ctx.accounts.stop;
         match stop.status {
             ARMED | FIRED => {}
-            PENDING => require!(pending_timed_out(stop.pending_since_slot, config.pending_timeout_slots, now), ErrorCode::CheckPending),
+            PENDING => require!(deadline_passed(stop.pending_deadline_slot, now), ErrorCode::CheckPending),
             _ => return err!(ErrorCode::StopNotActive),
         }
-        let view = read_trader(&ctx.accounts.trader, &config.venue.phoenix_program, ctx.accounts.market.asset_id)?;
-        require!(
-            !stop.matches(&view, &ctx.accounts.delegate.key())
-                || (stop.status == FIRED && fire_expired(stop.last_check_slot, config.fire_ttl_slots, now)),
-            ErrorCode::StopStillExecutable
-        );
+        let ended = if stop.status == FIRED {
+            deadline_passed(stop.fire_deadline_slot, now)
+        } else {
+            deadline_passed(stop.expires_slot, now)
+        };
+        if !ended {
+            let view = read_trader(&ctx.accounts.trader, &config.venue.phoenix_program, ctx.accounts.market.asset_id)?;
+            require!(!stop.matches(&view, &ctx.accounts.delegate.key()), ErrorCode::StopStillExecutable);
+        }
         stop.retire(now);
         emit!(StopRetired { stop: stop.key(), slot: now });
         Ok(())
@@ -481,6 +507,7 @@ pub struct ConfigParams {
     pub pending_timeout_slots: u64,
     pub fire_ttl_slots: u64,
     pub max_mark_age_slots: u64,
+    pub max_stop_lifetime_slots: u64,
     pub max_slippage_bps: u16,
 }
 
@@ -491,6 +518,9 @@ impl ConfigParams {
         require!((1..=MAX_FIRE_TTL_SLOTS).contains(&self.fire_ttl_slots), ErrorCode::ParamOutOfRange);
         require!((1..=MAX_MARK_AGE_SLOTS).contains(&self.max_mark_age_slots), ErrorCode::ParamOutOfRange);
         require!((1..=MAX_SLIPPAGE_BPS).contains(&self.max_slippage_bps), ErrorCode::ParamOutOfRange);
+        require!((1..=MAX_STOP_LIFETIME_SLOTS).contains(&self.max_stop_lifetime_slots), ErrorCode::ParamOutOfRange);
+        // Any callback accepted before its pending deadline leaves a usable fire window.
+        require!(self.fire_ttl_slots > self.pending_timeout_slots, ErrorCode::ParamOutOfRange);
         Ok(())
     }
 }
@@ -507,6 +537,7 @@ pub struct Config {
     pub pending_timeout_slots: u64,
     pub fire_ttl_slots: u64,
     pub max_mark_age_slots: u64,
+    pub max_stop_lifetime_slots: u64,
     pub max_slippage_bps: u16,
     pub proof_count: u64,
     pub bump: u8,
@@ -560,6 +591,11 @@ pub struct GhostStop {
     pub revealed_is_tp: bool,
     pub retired_slot: u64,
     pub ct_hash: [u8; 32],
+    /// The stop cannot be checked after this slot and can then be retired (bounds sequence reuse).
+    pub expires_slot: u64,
+    /// Absolute deadlines fixed when the work was created.
+    pub pending_deadline_slot: u64,
+    pub fire_deadline_slot: u64,
     pub bump: u8,
 }
 
@@ -573,6 +609,7 @@ impl GhostStop {
     fn clear_pending(&mut self) {
         self.pending_offset = 0;
         self.pending_since_slot = 0;
+        self.pending_deadline_slot = 0;
         self.pending_mark = 0;
     }
 
@@ -982,4 +1019,8 @@ pub enum ErrorCode {
     EpochMismatch,
     #[msg("The trader account and Phoenix's margin view disagree on the position")]
     PositionViewMismatch,
+    #[msg("Shroud supports only Phoenix traders whose positions are held in the trader account (cold)")]
+    UnsupportedTraderState,
+    #[msg("The stop's lifetime has ended")]
+    StopExpired,
 }

@@ -9,6 +9,7 @@ use anchor_lang::solana_program::instruction::{AccountMeta, Instruction};
 use anchor_lang::solana_program::program::{get_return_data, invoke, invoke_signed};
 use phoenix_rise_accounts::orderbook::OrderbookHeader;
 use phoenix_rise_accounts::trader::Trader;
+use phoenix_rise_accounts::PhoenixAccount;
 
 use crate::ErrorCode;
 
@@ -45,12 +46,19 @@ pub struct PhoenixAccounts<'a, 'info> {
 }
 
 impl<'a, 'info> PhoenixAccounts<'a, 'info> {
-    /// Both trader-index groups must be non-empty and owned by Phoenix.
+    /// Both trader-index groups must be non-empty and exactly Phoenix's canonical PDAs, in index order:
+    /// `["global_trader_index", u16 LE]` then `["active_trader_buffer", u16 LE]`.
     pub fn validate(&self) -> Result<()> {
         let n = self.n_global_trader_index;
-        require!(n > 0 && n < self.trader_index.len(), ErrorCode::BadTraderIndex);
-        for account in self.trader_index {
-            require_keys_eq!(*account.owner, self.phoenix_program.key(), ErrorCode::BadTraderIndex);
+        require!(n > 0 && n < self.trader_index.len() && self.trader_index.len() <= 32, ErrorCode::BadTraderIndex);
+        let program = self.phoenix_program.key();
+        for (i, account) in self.gti().iter().enumerate() {
+            let expected = Pubkey::find_program_address(&[b"global_trader_index", &(i as u16).to_le_bytes()], &program).0;
+            require_keys_eq!(account.key(), expected, ErrorCode::BadTraderIndex);
+        }
+        for (i, account) in self.atb().iter().enumerate() {
+            let expected = Pubkey::find_program_address(&[b"active_trader_buffer", &(i as u16).to_le_bytes()], &program).0;
+            require_keys_eq!(account.key(), expected, ErrorCode::BadTraderIndex);
         }
         Ok(())
     }
@@ -222,6 +230,9 @@ pub fn read_trader(trader: &AccountInfo, phoenix_program: &Pubkey, asset_id: u32
     require_keys_eq!(*trader.owner, *phoenix_program, ErrorCode::WrongTrader);
     let data = trader.try_borrow_data()?;
     let t = Trader::try_from_account_bytes(&data).map_err(|_| ErrorCode::WrongTrader)?;
+    // Hot traders keep live positions in Phoenix's active trader buffer, not in this account. Shroud does not
+    // read that store yet, so it refuses to act (no arm, check, execute or retire) rather than misread a position.
+    require!(t.header.is_cold(), ErrorCode::UnsupportedTraderState);
     let position = t
         .positions()
         .find(|(asset, _)| *asset == u64::from(asset_id))
@@ -234,6 +245,11 @@ pub fn read_trader(trader: &AccountInfo, phoenix_program: &Pubkey, asset_id: u32
     })
 }
 
+/// Phoenix's canonical spline collection for an orderbook: `["spline", orderbook]`.
+pub fn spline_address(orderbook: &Pubkey, phoenix_program: &Pubkey) -> Pubkey {
+    Pubkey::find_program_address(&[b"spline", orderbook.as_ref()], phoenix_program).0
+}
+
 /// Asset id and tick size (quote lots per base lot per tick) from a Phoenix orderbook.
 pub fn read_orderbook(orderbook: &AccountInfo, phoenix_program: &Pubkey) -> Result<(u32, u64)> {
     require_keys_eq!(*orderbook.owner, *phoenix_program, ErrorCode::WrongMarket);
@@ -241,6 +257,7 @@ pub fn read_orderbook(orderbook: &AccountInfo, phoenix_program: &Pubkey) -> Resu
     let size = core::mem::size_of::<OrderbookHeader>();
     require!(data.len() >= size, ErrorCode::WrongMarket);
     let h: OrderbookHeader = bytemuck::pod_read_unaligned(&data[..size]);
+    require!(h.discriminant.to_le_bytes() == PhoenixAccount::OrderbookHeader.discriminant(), ErrorCode::WrongMarket);
     Ok((h.asset_id, h.tick_size_in_quote_lots_per_base_lot().as_inner()))
 }
 

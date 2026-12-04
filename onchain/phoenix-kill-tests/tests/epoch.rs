@@ -37,6 +37,7 @@ fn position_sequence_through_lifecycle() {
         ("close short", Side::Bid, 50, OrderFlags::ReduceOnly),
         ("reopen long 100", Side::Bid, 100, OrderFlags::None),
     ];
+    let mut seqs = vec![];
     for (label, side, lots, flags) in steps {
         let px = if side == Side::Bid { hi } else { lo };
         let ix = h.market_order(owner, trader, side, lots, px, flags, 0);
@@ -45,5 +46,14 @@ fn position_sequence_through_lifecycle() {
         let view = h.position("taker0", "SOL");
         println!("{label:16} lots {l:5} (hawkeye {:5})  position_seq {s:?}  trader_seq {ts}", view.base_lots);
         assert_eq!(l, view.base_lots, "trader account and Hawkeye disagree");
+        seqs.push(s);
     }
+    // Same lifetime across add/reduce; new value on reopen and on flip; none when flat.
+    assert_eq!(seqs[0], seqs[1]);
+    assert_eq!(seqs[1], seqs[2]);
+    assert_eq!(seqs[3], None);
+    assert!(seqs[4].is_some() && seqs[4] != seqs[0]);
+    assert!(seqs[5].is_some() && seqs[5] != seqs[4]);
+    assert_eq!(seqs[6], None);
+    assert!(seqs[7].is_some() && seqs[7] != seqs[5]);
 }
