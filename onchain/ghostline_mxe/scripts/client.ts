@@ -39,13 +39,15 @@ export type MarketDef = {
   halfSpreadBps: number; priceDecimals: number; sizeDecimals: number; defaultSize: string;
 };
 export const PHOENIX_API = "https://perp-api.phoenix.trade";
-/** The Phoenix perps mark (USD) for a market and the Phoenix slot it was last updated in. */
-export async function phoenixMark(symbol: string): Promise<{ price: number; slot: number }> {
+/** The Phoenix perps mark (USD), the Phoenix slot it was last updated in, and Phoenix's current slot. */
+export async function phoenixMark(symbol: string): Promise<{ price: number; slot: number; now: number }> {
   const r = await fetch(`${PHOENIX_API}/v1/market/${encodeURIComponent(symbol)}/mark-price`, { signal: AbortSignal.timeout(5_000) });
   if (!r.ok) throw new Error(`Phoenix mark ${symbol}: ${r.status}`);
-  const body = (await r.json()) as { markPrice: { price: number; slot: number } };
-  return body.markPrice;
+  const body = (await r.json()) as { slot: number; markPrice: { price: number; slot: number } };
+  return { ...body.markPrice, now: body.slot };
 }
+/** Phoenix marks older than this (slots, ~60 s) are not relayed: the Phoenix market is paused or closed. */
+export const PHOENIX_MAX_MARK_AGE_SLOTS = 150;
 /** Phoenix mark candles (USD), oldest first. `tf` in seconds: 60, 300, 900 or 3600. */
 export async function phoenixCandles(symbol: string, tf: number, limit = 500) {
   const timeframe = ({ 60: "1m", 300: "5m", 900: "15m", 3600: "1h" } as Record<number, string>)[tf] ?? "1m";
