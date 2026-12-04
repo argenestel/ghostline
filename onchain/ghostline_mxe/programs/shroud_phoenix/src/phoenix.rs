@@ -201,11 +201,13 @@ pub struct Fill {
 }
 
 /// `MatchingEngineCPIResponse` (64 bytes): order id (16), then quote_in, base_in, quote_out, base_out, posted.
+/// "In" and "out" are from the order book's side (measured on mainnet Phoenix in LiteSVM): a sell puts
+/// base lots in and takes quote lots out; a buy puts quote lots in and takes base lots out.
 pub fn decode_fill(d: &[u8], sell: bool) -> Result<Fill> {
     require!(d.len() == 64, ErrorCode::BadVenueView);
     let (quote_in, base_in, quote_out, base_out) = (u64_at(d, 16), u64_at(d, 24), u64_at(d, 32), u64_at(d, 40));
     require!(u64_at(d, 48) == 0 && u64_at(d, 56) == 0, ErrorCode::CloseIncomplete); // nothing posted
-    Ok(if sell { Fill { base_lots: base_out, quote_lots: quote_in } } else { Fill { base_lots: base_in, quote_lots: quote_out } })
+    Ok(if sell { Fill { base_lots: base_in, quote_lots: quote_out } } else { Fill { base_lots: base_out, quote_lots: quote_in } })
 }
 
 /// What Shroud needs from a Phoenix trader account.
@@ -240,4 +242,102 @@ pub fn read_orderbook(orderbook: &AccountInfo, phoenix_program: &Pubkey) -> Resu
     require!(data.len() >= size, ErrorCode::WrongMarket);
     let h: OrderbookHeader = bytemuck::pod_read_unaligned(&data[..size]);
     Ok((h.asset_id, h.tick_size_in_quote_lots_per_base_lot().as_inner()))
+}
+
+#[cfg(test)]
+mod parity {
+    //! The hand encodings above must equal the official phoenix-rise-ix 0.15.0 builders.
+    use super::*;
+    use phoenix_rise_ix::hawkeye::{
+        create_hawkeye_view_bbo_ix, create_hawkeye_view_margin_for_asset_ix, HawkeyeBboViewAccounts,
+        HawkeyeTraderViewAccounts,
+    };
+    use phoenix_rise_ix::market_order::{create_place_market_order_ix, MarketOrderParams};
+    use phoenix_rise_ix::types::{OrderFlags, SelfTradeBehavior, Side};
+
+    #[test]
+    fn close_order_matches_sdk() {
+        for (sell, side) in [(true, Side::Ask), (false, Side::Bid)] {
+            let p = MarketOrderParams::builder()
+                .trader(Default::default())
+                .trader_account(Default::default())
+                .perp_asset_map(Default::default())
+                .orderbook(Default::default())
+                .spline_collection(Default::default())
+                .global_trader_index(vec![Default::default()])
+                .active_trader_buffer(vec![Default::default()])
+                .side(side)
+                .price_in_ticks(149_250)
+                .num_base_lots(12_345)
+                .min_base_lots_to_fill(12_345)
+                .self_trade_behavior(SelfTradeBehavior::Abort)
+                .client_order_id(0x0102_0304_0506_0708_090a_0b0c_0d0e_0f10)
+                .last_valid_slot(987_654_321)
+                .order_flags(OrderFlags::ReduceOnly)
+                .symbol("SOL")
+                .build()
+                .unwrap();
+            let sdk = create_place_market_order_ix(p).unwrap().data;
+            let ours = encode_close_order(sell, 12_345, 149_250, 0x0102_0304_0506_0708_090a_0b0c_0d0e_0f10, 987_654_321);
+            assert_eq!(ours, sdk, "sell={sell}");
+        }
+    }
+
+    #[test]
+    fn hawkeye_views_match_sdk() {
+        let bbo = create_hawkeye_view_bbo_ix(HawkeyeBboViewAccounts {
+            phoenix_program_id: Default::default(),
+            global_config: Default::default(),
+            global_trader_index: vec![Default::default()],
+            active_trader_buffer: vec![Default::default()],
+            perp_asset_map: Default::default(),
+            orderbook: Default::default(),
+            spline_collection: Default::default(),
+        });
+        assert_eq!(bbo.data, VIEW_BBO.to_vec());
+        assert_eq!(bbo.accounts.len(), 7);
+        assert!(bbo.accounts.iter().all(|a| !a.is_writable && !a.is_signer));
+
+        let asset = create_hawkeye_view_margin_for_asset_ix(
+            HawkeyeTraderViewAccounts {
+                phoenix_program_id: Default::default(),
+                global_config: Default::default(),
+                global_trader_index: vec![Default::default()],
+                active_trader_buffer: vec![Default::default()],
+                perp_asset_map: Default::default(),
+                trader: Default::default(),
+            },
+            2,
+        );
+        let mut ours = VIEW_MARGIN_FOR_ASSET.to_vec();
+        ours.extend_from_slice(&2u32.to_le_bytes());
+        ours.extend_from_slice(&[0; 4]);
+        assert_eq!(asset.data, ours);
+        assert_eq!(asset.accounts.len(), 6);
+    }
+
+    #[test]
+    fn return_layouts_match_sdk() {
+        use phoenix_rise_ix::hawkeye::{ViewAssetReturn, ViewBboReturn};
+        use phoenix_rise_ix::return_data::MatchingEngineCPIResponse;
+        assert_eq!(core::mem::size_of::<ViewBboReturn>(), 64);
+        assert_eq!(core::mem::size_of::<ViewAssetReturn>(), 128);
+        assert_eq!(core::mem::size_of::<MatchingEngineCPIResponse>(), 64);
+        let mut r = ViewAssetReturn::default();
+        r.magic = u64::from_le_bytes(ASSET_RETURN_MAGIC);
+        r.asset_id = 2;
+        r.version = 1;
+        r.base_lots = -4_200;
+        assert_eq!(decode_asset_lots(bytemuck::bytes_of(&r), 2).unwrap(), -4_200);
+        assert!(decode_asset_lots(bytemuck::bytes_of(&r), 3).is_err(), "asset id must match");
+
+        let mut b = ViewBboReturn::default();
+        b.magic = u64::from_le_bytes(BBO_RETURN_MAGIC);
+        b.version = 1;
+        b.mark_price_ticks = 150_000;
+        b.mark_price_last_updated_slot = 1_234;
+        assert_eq!(decode_bbo(bytemuck::bytes_of(&b)).unwrap(), Mark { ticks: 150_000, slot: 1_234 });
+        b.version = 2;
+        assert!(decode_bbo(bytemuck::bytes_of(&b)).is_err(), "unknown return version is rejected");
+    }
 }

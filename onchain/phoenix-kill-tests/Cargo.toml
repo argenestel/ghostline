@@ -9,6 +9,11 @@ phoenix-rise-ix = { version = "=0.15.0", features = ["solana", "accounts"] }
 phoenix-rise-accounts = "=0.15.0"
 phoenix-rise-litesvm-test = "=0.15.0"
 litesvm = "0.16"
+sha2 = "0.10"
+solana-clock = "3"
+solana-message = { version = "4", features = ["serde"] }
+solana-hash = "4"
+bincode = "1"
 bytemuck = { version = "1", features = ["derive", "min_const_generics"] }
 solana-compute-budget-interface = "3"
 solana-instruction = "3"
