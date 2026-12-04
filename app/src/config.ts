@@ -2,14 +2,15 @@ import { PublicKey } from '@solana/web3.js'
 
 export const isDevnet = (import.meta.env.VITE_CLUSTER || 'devnet') === 'devnet'
 export const CLUSTER = isDevnet ? 'devnet' : 'mainnet'
-const validCluster = isDevnet || import.meta.env.VITE_CLUSTER === 'mainnet'
+export const isMainnet = import.meta.env.VITE_CLUSTER === 'mainnet'
+const validCluster = isDevnet || isMainnet
 export const RPC_URL: string = import.meta.env.VITE_RPC_URL || (isDevnet ? 'https://api.devnet.solana.com' : 'https://api.mainnet-beta.solana.com')
 export const API_BASE: string = (import.meta.env.VITE_API_BASE || (isDevnet ? '/api' : '')).replace(/\/+$/, '')
 export const ARCIUM_CLUSTER_OFFSET = Number(import.meta.env.VITE_ARCIUM_CLUSTER_OFFSET || (isDevnet ? '456' : 'NaN'))
 
 const venueAddress: string = import.meta.env.VITE_VENUE_PROGRAM_ID || (isDevnet ? '3YiPvueWE6VSDdyxvqhXmJneNQB8U7omAia4gb2J75Cj' : '')
 const shroudAddress: string = import.meta.env.VITE_GHOSTLINE_PROGRAM_ID || (isDevnet ? '27sevugC52iB78yAoskeNWJXT24Y1ZjoURQktBiHn4ej' : '')
-// Missing mainnet addresses allow a build, but never start polling or enable trading.
+// Missing mainnet addresses are fine for public Phoenix data, but not for the Shroud programs.
 export const deploymentConfigured = validCluster && (isDevnet || (!!venueAddress && !!shroudAddress && !!API_BASE)) &&
   Number.isInteger(ARCIUM_CLUSTER_OFFSET) && ARCIUM_CLUSTER_OFFSET >= 0 && ARCIUM_CLUSTER_OFFSET <= 0xffff_ffff
 export const PAPER_PERPS_ID = venueAddress ? new PublicKey(venueAddress) : PublicKey.default

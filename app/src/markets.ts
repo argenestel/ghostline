@@ -1,6 +1,7 @@
 import { useSyncExternalStore } from 'react'
 import list from './markets.json'
-import { isDevnet } from './config'
+import { isMainnet } from './config'
+import { getPhoenixMarkets, PhoenixError } from './phoenix'
 
 /**
  * Listed venue markets and the one being traded. The choice lives in `?market=` (shareable) and
@@ -8,14 +9,14 @@ import { isDevnet } from './config'
  */
 export type Kind = 'crypto' | 'stock' | 'etf' | 'commodity' | 'fx'
 export type Market = {
-  /** On-chain symbol, the market PDA seed (≤ 8 bytes). */
+  /** Venue symbol (also the market PDA seed on devnet). */
   symbol: string
   /** Base asset as shown, e.g. BTC. */
   ticker: string
   name: string
   kind: Kind
   halfSpreadBps: number
-  /** Decimals shown for prices and sizes. Sizes are always in steps of 10^-sizeDecimals (min 0.001). */
+  /** Decimals shown for prices and sizes. */
   priceDecimals: number
   sizeDecimals: number
   defaultSize: string
@@ -23,13 +24,15 @@ export type Market = {
   phoenix: string
   /** Display name, e.g. BTC-PERP. */
   label: string
+  logoUri?: string
+  /** Public market specifications. Tick size is in USD; fees are fractions of notional. */
+  specs?: { tickSize: number; makerFee: number; takerFee: number; maxLeverage: number | null }
 }
 
 export const MARKETS: Market[] = (list.markets as (Omit<Market, 'label' | 'kind'> & { kind: string })[])
   .map((m) => ({ ...m, kind: m.kind as Kind, label: `${m.ticker}-PERP` }))
-// Mainnet has its own market list (Phoenix); until then only the default market is offered there.
-const OFFERED = isDevnet ? MARKETS : MARKETS.slice(0, 1)
-export const DEFAULT_MARKET = OFFERED[0]
+let offered = isMainnet ? [] : MARKETS
+export let DEFAULT_MARKET = MARKETS[0]
 export const KIND_LABEL: Record<Kind, string> = { crypto: 'Crypto', stock: 'Stocks', etf: 'ETFs', commodity: 'Commodities', fx: 'FX' }
 /** Market hours shown for markets whose price feed pauses. */
 export const SESSION_NOTE: Partial<Record<Kind, string>> = {
@@ -42,7 +45,7 @@ export const SESSION_NOTE: Partial<Record<Kind, string>> = {
 export const feedSource = (m = current) => `The ${m.phoenix} mark from Phoenix perps, posted on-chain by the devnet price relayer.`
 
 const STORAGE_KEY = 'shroud:market'
-const find = (symbol: string | null | undefined) => OFFERED.find((m) => m.symbol === symbol || m.label === symbol || m.ticker === symbol)
+const find = (symbol: string | null | undefined) => offered.find((m) => m.symbol === symbol || m.label === symbol || m.ticker === symbol)
 
 function initial(): Market {
   const fromUrl = new URLSearchParams(window.location.search).get('market')
@@ -51,7 +54,56 @@ function initial(): Market {
   return find(fromUrl) ?? find(stored) ?? DEFAULT_MARKET
 }
 
-let current = initial()
+let current = isMainnet ? DEFAULT_MARKET : initial()
+let catalogRequest: Promise<void> | undefined
+
+/** Load the public catalog once, before mounting the mainnet terminal. */
+const CATALOG_KEY = 'shroud:phoenix-catalog:v1'
+const CATALOG_MAX_AGE_MS = 7 * 24 * 3_600_000
+
+function applyCatalog(markets: Market[]) {
+  offered = markets
+  DEFAULT_MARKET = markets.find((m) => m.symbol === 'SOL') ?? markets[0]
+  current = initial()
+}
+
+async function fetchCatalog(): Promise<Market[]> {
+  // Phoenix rate-limits per IP: retry a few times, honouring retry-after.
+  for (let attempt = 0; ; attempt++) {
+    try {
+      const markets = await getPhoenixMarkets(AbortSignal.timeout(6_000))
+      if (!markets.length) throw new Error('No active Phoenix markets')
+      try { localStorage.setItem(CATALOG_KEY, JSON.stringify({ at: Date.now(), markets })) } catch { /* storage full or private mode */ }
+      return markets
+    } catch (e) {
+      if (attempt >= 3) throw e
+      const wait = e instanceof PhoenixError && e.retryAfterMs ? Math.max(e.retryAfterMs, 1_000 * 2 ** attempt) : 1_000 * 2 ** attempt
+      await new Promise((resolve) => setTimeout(resolve, wait))
+    }
+  }
+}
+
+/**
+ * Loads the Phoenix market list. A cached list (under a week old) is used at once and refreshed in the
+ * background for the next visit; without one, the first load retries before giving up.
+ */
+export function loadMarkets(): Promise<void> {
+  if (!isMainnet) return Promise.resolve()
+  return catalogRequest ??= (async () => {
+    let cached: Market[] | null = null
+    try {
+      const saved = JSON.parse(localStorage.getItem(CATALOG_KEY) ?? 'null') as { at: number; markets: Market[] } | null
+      if (saved && Date.now() - saved.at < CATALOG_MAX_AGE_MS && saved.markets.length) cached = saved.markets
+    } catch { /* unreadable cache */ }
+    if (cached) {
+      applyCatalog(cached)
+      void fetchCatalog().catch(() => { /* keep the cached list */ })
+      return
+    }
+    applyCatalog(await fetchCatalog())
+  })()
+}
+
 const listeners = new Set<() => void>()
 
 /** The market being traded. Safe to call anywhere: the trading subtree remounts when it changes. */
@@ -73,7 +125,7 @@ const subscribe = (listener: () => void) => { listeners.add(listener); return ()
 export function useMarket(): Market {
   return useSyncExternalStore(subscribe, market)
 }
-export const offeredMarkets = () => OFFERED
+export const offeredMarkets = () => offered
 
 /** Venue lots per unit of the base asset (1 lot = 0.001 unit) — the same in every market. */
 export const LOTS_PER_UNIT = 1_000

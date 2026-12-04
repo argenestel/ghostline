@@ -1,9 +1,9 @@
 import { useMemo, useState } from 'react'
-import { Link, SegmentedControl } from '@radix-ui/themes'
+import { Badge, Link, SegmentedControl, Text } from '@radix-ui/themes'
 import { ChartCandlestick, ChartLine, ChartNoAxesColumnIncreasing } from 'lucide-react'
 import { Chart, type ChartStyle } from '../Chart'
 import { chartBars } from '../chartData'
-import { useCandles, type Timeframe } from '../marketApi'
+import { useCandles, type MarkStatus, type Timeframe } from '../marketApi'
 import { isDevnet } from '../config'
 import { market } from '../markets'
 import type { Shroud } from '../hooks/useShroud'
@@ -17,20 +17,20 @@ const stored = <T,>(key: string, allowed: readonly T[], fallback: T): T => {
   return allowed.find((option) => String(option) === value) ?? fallback
 }
 
-export function ChartPane({ app }: { app: Shroud }) {
+export function ChartPane({ app, liveMark = 0, markStatus }: { app?: Shroud; liveMark?: number; markStatus?: MarkStatus }) {
   const [tf, setTfState] = useState<Timeframe>(() => stored('shroud.chart.tf', [60, 300, 900, 3600] as const, 60))
   const [chartStyle, setStyleState] = useState<ChartStyle>(() => stored('shroud.chart.style', ['candles', 'line'] as const, 'candles'))
   const setTf = (value: Timeframe) => { localStorage.setItem('shroud.chart.tf', String(value)); setTfState(value) }
   const setChartStyle = (value: ChartStyle) => { localStorage.setItem('shroud.chart.style', value); setStyleState(value) }
-  const { candles } = useCandles(tf)
-  const { mode, pos, me, liq, natives, live, stopTrigger, attachStop, orderStop, mark, marketObservedAt } = app
+  const { candles, error } = useCandles(tf)
+  const { mode, pos, me, liq, natives, live, stopTrigger, attachStop, orderStop, history, marketObservedAt } = app ?? {}
+  const mark = app?.mark ?? liveMark
   // Preview whichever stop form is open: protecting the current position, or the stop attached to the order.
-  const draft = pos !== 0 && !live && app.protectOpen ? app.protectStop : attachStop ? orderStop : null
-  const { valid, price, kind } = draft ?? orderStop
-  const bars = useMemo(() => {
-    const indexed = isDevnet ? candles : candles?.filter((candle) => !candle.ref) ?? null
-    return chartBars(indexed, indexed?.length ? [] : app.history, tf, mark, marketObservedAt)
-  }, [candles, app.history, tf, mark, marketObservedAt])
+  const draft = app && pos !== 0 && !live && app.protectOpen ? app.protectStop : attachStop ? orderStop : null
+  const { valid, price, kind } = draft ?? orderStop ?? {}
+  const bars = useMemo(() => history
+    ? chartBars(candles, candles?.length ? [] : history, tf, mark, marketObservedAt ?? null)
+    : candles ?? [], [candles, history, tf, mark, marketObservedAt])
   const hasReference = isDevnet && bars.some((bar) => 'c' in bar && bar.ref)
   const entry = pos ? me?.entry : null
   const stopPrice = live ? stopTrigger?.price : undefined
@@ -40,8 +40,8 @@ export function ChartPane({ app }: { app: Shroud }) {
     const list: Level[] = []
     if (entry) list.push({ price: entry, label: 'Entry', kind: 'entry' })
     if (liq) list.push({ price: liq, label: 'Liquidation', kind: 'liq' })
-    const publicStops = natives.filter((native) => native.active && native.trigger > 0)
-      .sort((a, b) => Math.abs(a.trigger - mark) - Math.abs(b.trigger - mark))
+    const publicStops = natives?.filter((native) => native.active && native.trigger > 0)
+      .sort((a, b) => Math.abs(a.trigger - mark) - Math.abs(b.trigger - mark)) ?? []
     const labeledStops: number[] = []
     for (const { trigger, kind } of publicStops) {
       const axisLabelVisible = !labeledStops.some((price) => Math.abs(price - trigger) <= price * 0.003)
@@ -49,7 +49,7 @@ export function ChartPane({ app }: { app: Shroud }) {
       if (axisLabelVisible) labeledStops.push(trigger)
     }
     if (stopPrice) list.push({ price: stopPrice, label: `${revealed ? 'Revealed' : 'Private'} ${stopKind}`, kind: 'private' })
-    if (mode === 'wallet' && draft && valid) list.push({ price, label: `${kind === 'sl' ? 'SL' : 'TP'} preview`, kind: 'preview' })
+    if (mode === 'wallet' && draft && valid && price !== undefined) list.push({ price, label: `${kind === 'sl' ? 'SL' : 'TP'} preview`, kind: 'preview' })
     return list
   }, [entry, liq, natives, mode, stopPrice, stopKind, revealed, draft, valid, price, kind, mark])
 
@@ -64,9 +64,13 @@ export function ChartPane({ app }: { app: Shroud }) {
           <SegmentedControl.Item value="candles"><ChartCandlestick aria-hidden="true" />Candles</SegmentedControl.Item>
           <SegmentedControl.Item value="line"><ChartLine aria-hidden="true" />Line</SegmentedControl.Item>
         </SegmentedControl.Root>
-        <span className={styles.status}><ChartStatus app={app} /></span>
+        <span className={styles.status}>
+          {app ? <ChartStatus app={app} /> : markStatus === 'offline' ? <Badge color="gray" variant="soft">Feed offline</Badge>
+            : markStatus === 'stale' ? <Badge color="amber" variant="outline">Stale</Badge>
+            : markStatus === 'live' && <Text size="1" className="chart-live">Live</Text>}
+        </span>
       </div>
-      <Chart bars={bars} tf={tf} style={chartStyle} levels={levels} mark={mark} loading={app.market === undefined && !app.rpcErr} />
+      <Chart bars={bars} tf={tf} style={chartStyle} levels={levels} mark={mark} loading={app ? app.market === undefined && !app.rpcErr : candles === null && !error} />
       <div className={styles.legend} aria-label="Chart legend">
         <span>Mark</span>
         <span className={styles.volumeKey}><ChartNoAxesColumnIncreasing size={12} strokeWidth={3} aria-hidden="true" />Volume</span>

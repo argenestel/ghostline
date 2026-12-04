@@ -95,6 +95,12 @@ svg { flex-shrink: 0; }
   grid-template-areas: 'chart book ticket' 'bottom bottom ticket';
 }
 .terminal > * { min-width: 0; min-height: 0; }
+.mainnet-terminal {
+  grid-template-columns: minmax(0, 1fr) clamp(300px, 23vw, 384px);
+  grid-template-rows: minmax(0, 1fr);
+  grid-template-areas: 'chart ticket';
+}
+.mainnet-terminal .mainnet-market-specs { border-top: 0; padding-top: 0; }
 .chart-frame { flex: 1; position: relative; min-height: 0; }
 .chart-canvas { position: absolute; inset: 0; }
 .chart-empty { position: absolute; inset: 0; pointer-events: none; }
@@ -127,7 +133,7 @@ svg { flex-shrink: 0; }
 .service[data-state='down']::before { background: var(--short); }
 
 @media (width < 1200px) {
-  .terminal { grid-template-columns: minmax(0, 1fr) 328px; grid-template-areas: 'chart ticket' 'bottom ticket'; }
+  .terminal:not(.mainnet-terminal) { grid-template-columns: minmax(0, 1fr) 328px; grid-template-areas: 'chart ticket' 'bottom ticket'; }
 }
 @media (width < 820px) {
   .app:has(.terminal) { height: auto; }

@@ -12,9 +12,7 @@ import { MarketPicker } from './MarketPicker'
 
 const navIcons = { Trade: ChartNoAxesCombined, Leaderboard: ListOrdered, Proofs: ShieldCheck } as const
 
-export function Header({ app, view, views }: { app: Shroud; view: string; views: readonly (keyof typeof navIcons)[] }) {
-  const { setVisible } = useWalletModal()
-  const { owner } = app
+export function Header({ app, view, views }: { app?: Shroud; view: string; views: readonly (keyof typeof navIcons)[] }) {
   return (
     <header className="topbar">
       <Link className="wordmark" color="gray" href="#trade" aria-label="Shroud trade">
@@ -33,34 +31,42 @@ export function Header({ app, view, views }: { app: Shroud; view: string; views:
           )
         })}
       </TabNav.Root>
-      <Flex align="center" gap="3" className="wallet-actions">
-        {isDevnet && <Badge className="network-label" variant="soft" color="gray">Devnet</Badge>}
-        {owner ? (
-          <DropdownMenu.Root>
-            <DropdownMenu.Trigger>
-              <Button color="gray" variant="surface" aria-label="Wallet actions">
-                {app.wallet?.adapter.icon && <img className="wallet-icon" src={app.wallet.adapter.icon} alt="" />}
-                {short(owner)}
-                <DropdownMenu.TriggerIcon />
-              </Button>
-            </DropdownMenu.Trigger>
-            <DropdownMenu.Content align="end" color="gray" variant="soft">
-              <DropdownMenu.Label>{owner.toBase58()}</DropdownMenu.Label>
-              {app.balance !== null && <DropdownMenu.Label>{app.balance.toFixed(3)} SOL</DropdownMenu.Label>}
-              <DropdownMenu.Separator />
-              <DropdownMenu.Item onSelect={() => void app.copyAddress()}><Copy size={15} /> Copy address</DropdownMenu.Item>
-              <DropdownMenu.Item asChild><Link color="gray" href={explorerAddr(owner.toBase58())} target="_blank" rel="noreferrer"><ExternalLink size={15} /> View on Explorer</Link></DropdownMenu.Item>
-              {isDevnet && <DropdownMenu.Item disabled={!!app.busy} onSelect={() => void app.airdropOwner()}><Droplets size={15} /> Get devnet SOL</DropdownMenu.Item>}
-              <DropdownMenu.Item onSelect={() => void app.disconnect().catch(() => {})}><LogOut size={15} /> Disconnect</DropdownMenu.Item>
-            </DropdownMenu.Content>
-          </DropdownMenu.Root>
-        ) : (
-          <Button color="gray" variant="surface" disabled={app.connecting} onClick={() => setVisible(true)}>
-            <Wallet size={16} /> {app.connecting ? 'Connecting' : 'Connect wallet'}
-          </Button>
-        )}
-      </Flex>
+      {app && <WalletActions app={app} />}
     </header>
+  )
+}
+
+function WalletActions({ app }: { app: Shroud }) {
+  const { setVisible } = useWalletModal()
+  const { owner } = app
+  return (
+    <Flex align="center" gap="3" className="wallet-actions">
+      {isDevnet && <Badge className="network-label" variant="soft" color="gray">Devnet</Badge>}
+      {owner ? (
+        <DropdownMenu.Root>
+          <DropdownMenu.Trigger>
+            <Button color="gray" variant="surface" aria-label="Wallet actions">
+              {app.wallet?.adapter.icon && <img className="wallet-icon" src={app.wallet.adapter.icon} alt="" />}
+              {short(owner)}
+              <DropdownMenu.TriggerIcon />
+            </Button>
+          </DropdownMenu.Trigger>
+          <DropdownMenu.Content align="end" color="gray" variant="soft">
+            <DropdownMenu.Label>{owner.toBase58()}</DropdownMenu.Label>
+            {app.balance !== null && <DropdownMenu.Label>{app.balance.toFixed(3)} SOL</DropdownMenu.Label>}
+            <DropdownMenu.Separator />
+            <DropdownMenu.Item onSelect={() => void app.copyAddress()}><Copy size={15} /> Copy address</DropdownMenu.Item>
+            <DropdownMenu.Item asChild><Link color="gray" href={explorerAddr(owner.toBase58())} target="_blank" rel="noreferrer"><ExternalLink size={15} /> View on Explorer</Link></DropdownMenu.Item>
+            {isDevnet && <DropdownMenu.Item disabled={!!app.busy} onSelect={() => void app.airdropOwner()}><Droplets size={15} /> Get devnet SOL</DropdownMenu.Item>}
+            <DropdownMenu.Item onSelect={() => void app.disconnect().catch(() => {})}><LogOut size={15} /> Disconnect</DropdownMenu.Item>
+          </DropdownMenu.Content>
+        </DropdownMenu.Root>
+      ) : (
+        <Button color="gray" variant="surface" disabled={app.connecting} onClick={() => setVisible(true)}>
+          <Wallet size={16} /> {app.connecting ? 'Connecting' : 'Connect wallet'}
+        </Button>
+      )}
+    </Flex>
   )
 }
 
@@ -85,46 +91,53 @@ function useTick(value: number) {
   return tick
 }
 
-export function MarketBar({ app, stats, indexerOnline }: { app: Shroud; stats: MarketStats | null; indexerOnline: boolean | null }) {
-  const tick = useTick(app.mark)
-  const change = app.mark > 0 && indexerOnline && stats?.change24h != null ? stats.change24h * 100 : null
+export function MarketBar({ app, stats, indexerOnline }: { app?: Shroud; stats: MarketStats | null; indexerOnline?: boolean | null }) {
+  const mark = app ? app.mark : stats?.mark ?? 0
+  const tick = useTick(mark)
+  const change = mark > 0 && (!app || indexerOnline) && stats?.change24h != null ? stats.change24h * 100 : null
   const oi = stats?.openInterest
   const oiTotal = oi ? oi.long + oi.short : 0
   const offline = indexerOnline === false
   return (
-    <section className="market-bar" aria-label="Market overview">
+    <section className="market-bar" data-read-only={!app || undefined} aria-label="Market overview">
       <div className="instrument">
         <MarketPicker />
       </div>
       <div className="market-mark">
         <Text className="label">Mark price</Text>
         <Text className="market-price" weight="bold" data-tick={tick?.dir} key={tick?.key}>
-          <Skeleton loading={app.market === undefined && !app.rpcErr} minWidth="76px">{app.mark ? px(app.mark) : '—'}</Skeleton>
+          <Skeleton loading={!!app && app.market === undefined && !app.rpcErr} minWidth="76px">{mark ? px(mark) : '—'}</Skeleton>
         </Text>
         {change !== null && (
-          <Tooltip content="Change from the indexer's 24-hour opening price.">
+          <Tooltip content={app ? "Change from the indexer's 24-hour opening price." : 'Change from the previous day’s Phoenix mark.'}>
             <Text className={`market-change ${change > 0 ? 'long' : change < 0 ? 'short' : 'muted'}`} tabIndex={0}>{change < 0 ? '−' : '+'}{Math.abs(change).toFixed(2)}% 24h</Text>
           </Tooltip>
         )}
       </div>
       <dl className="market-stats" aria-label="Market statistics">
-        <Stat label="24h high" value={stats?.high24h ? px(stats.high24h) : '—'} offline={offline} />
-        <Stat label="24h low" value={stats?.low24h ? px(stats.low24h) : '—'} offline={offline} />
+        {app && <>
+          <Stat label="24h high" value={stats?.high24h ? px(stats.high24h) : '—'} offline={offline} />
+          <Stat label="24h low" value={stats?.low24h ? px(stats.low24h) : '—'} offline={offline} />
+        </>}
         <Stat label="24h volume" hint={isDevnet ? 'Notional of every devnet fill in the last 24 hours, including labelled bots.' : 'Total notional traded over the last 24 hours.'} value={stats ? compactUsd(stats.volume24h) : '—'} offline={offline} />
-        <Stat label="24h trades" value={stats ? stats.trades24h.toLocaleString() : '—'} offline={offline} />
-        <Stat
-          label="Open interest"
-          hint={isDevnet ? `Long and short ${market().ticker} held across all devnet accounts. The venue is the counterparty.` : `Long and short open position sizes in ${market().ticker}.`}
-          value={oi ? (
-            <span className="oi">
-              <span>{fmtSizeUnit(Math.round(oiTotal * LOTS_PER_UNIT))}</span>
-              <span className="oi-bar" aria-label={`${Math.round(oi.long / (oiTotal || 1) * 100)}% long`}>
-                <span style={{ width: `${(oi.long / (oiTotal || 1)) * 100}%` }} />
+        {app ? <>
+          <Stat label="24h trades" value={stats ? stats.trades24h.toLocaleString() : '—'} offline={offline} />
+          <Stat
+            label="Open interest"
+            hint={isDevnet ? `Long and short ${market().ticker} held across all devnet accounts. The venue is the counterparty.` : `Long and short open position sizes in ${market().ticker}.`}
+            value={oi ? (
+              <span className="oi">
+                <span>{fmtSizeUnit(Math.round(oiTotal * LOTS_PER_UNIT))}</span>
+                <span className="oi-bar" aria-label={`${Math.round(oi.long / (oiTotal || 1) * 100)}% long`}>
+                  <span style={{ width: `${(oi.long / (oiTotal || 1)) * 100}%` }} />
+                </span>
               </span>
-            </span>
-          ) : app.scanned.traders ? fmtSizeUnit(app.oi) : '—'}
-        />
-        <Stat label="Private stops" value={app.scanned.privateStops ? app.livePrivateStops : '—'} tone={app.livePrivateStops ? 'private' : undefined} />
+            ) : app.scanned.traders ? fmtSizeUnit(app.oi) : '—'}
+          />
+          <Stat label="Private stops" value={app.scanned.privateStops ? app.livePrivateStops : '—'} tone={app.livePrivateStops ? 'private' : undefined} />
+        </> : (
+          <Stat label="Open interest" value={stats?.totalOpenInterest == null ? '—' : `${stats.totalOpenInterest.toLocaleString('en-US', { maximumFractionDigits: market().sizeDecimals })} ${market().ticker}`} />
+        )}
       </dl>
     </section>
   )

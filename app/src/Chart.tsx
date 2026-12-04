@@ -16,7 +16,7 @@ import {
   type ISeriesApi,
   type UTCTimestamp,
 } from 'lightweight-charts'
-import { MICRO } from './config'
+import { isMainnet, MICRO } from './config'
 import { market } from './markets'
 import type { ChartBar } from './chartData'
 import type { Timeframe } from './marketApi'
@@ -153,7 +153,9 @@ export function Chart(props: ChartProps) {
     dot.setData(closes)
     vol.setData(bars.map((bar) => {
       const time = bar.t as UTCTimestamp
-      return 'c' in bar ? { time, value: bar.v, color: bar.ref ? c.refVol : bar.vb >= bar.vs ? c.upVol : c.downVol } : { time }
+      if (!('c' in bar)) return { time }
+      const up = isMainnet ? bar.c >= bar.o : bar.vb >= bar.vs
+      return { time, value: bar.v, color: bar.ref ? c.refVol : up ? c.upVol : c.downVol }
     }))
     const frame = bars.length ? `${tf}:${bars.length > 5 ? 'history' : 'live'}` : null
     if (frame && renderedTimeframe.current !== frame) {
@@ -199,7 +201,7 @@ export function Chart(props: ChartProps) {
 
   return (
     <Box className="chart-frame">
-      <Box className="chart-canvas" ref={host} role="img" aria-label={`${market().label} price candles, volume and price levels`} />
+      <Box className="chart-canvas" ref={host} role="img" aria-label={`${market().label} price candles, volume${isMainnet ? '' : ' and price levels'}`} />
       {!bars.length && (
         <Flex className="chart-empty muted" direction="column" align="center" justify="center" gap="3" role="status">
           {loading && <Skeleton width="84px" height="5px" aria-hidden="true" />}

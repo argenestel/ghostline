@@ -1,6 +1,7 @@
 import { useMemo, useState, type KeyboardEvent } from 'react'
 import { Popover, Text, TextField } from '@radix-ui/themes'
 import { ChevronDown, Search } from 'lucide-react'
+import { isMainnet } from '../config'
 import { compactUsd } from '../format'
 import { useMarketList } from '../marketApi'
 import { fmtPrice, KIND_LABEL, offeredMarkets, selectMarket, useMarket, type Kind } from '../markets'
@@ -33,15 +34,24 @@ export function MarketPicker() {
   const { rows } = useMarketList(open)
   const byMarket = useMemo(() => new Map((rows ?? []).map((row) => [row.symbol, row])), [rows])
   const q = query.trim().toLowerCase()
-  const shown = markets.filter((m) => !q || m.ticker.toLowerCase().includes(q) || m.name.toLowerCase().includes(q))
+  const groups = useMemo(() => {
+    const shown = markets.filter((m) => !q || m.ticker.toLowerCase().includes(q) || m.name.toLowerCase().includes(q))
+    return ORDER.map((kind) => {
+      const group = shown.filter((m) => m.kind === kind)
+      if (isMainnet) group.sort((a, b) => (byMarket.get(b.symbol)?.volume24h ?? -1) - (byMarket.get(a.symbol)?.volume24h ?? -1))
+      return { kind, group }
+    }).filter(({ group }) => group.length > 0)
+  }, [markets, q, byMarket])
+  const leverage = isMainnet ? current.specs?.maxLeverage : 10
+  const splitIcon = current.ticker.length === 6 || (isMainnet && current.ticker.length > 6)
   const title = (
     <>
-      <span className="market-icon" aria-hidden="true" data-len={current.ticker.length}>
-        {current.ticker.length === 6 ? <><span>{current.ticker.slice(0, 3)}</span><span>{current.ticker.slice(3)}</span></> : current.ticker}
+      <span className="market-icon" aria-hidden="true" data-len={splitIcon ? 6 : current.ticker.length}>
+        {splitIcon ? <><span>{current.ticker.slice(0, 3)}</span><span>{current.ticker.slice(3)}</span></> : current.ticker}
       </span>
       <div className="instrument-title">
         <h1>{current.label}</h1>
-        <Text className="label">{current.name} · 10x</Text>
+        <Text className="label">{current.name}{leverage != null && ` · ${leverage}x`}</Text>
       </div>
     </>
   )
@@ -60,9 +70,7 @@ export function MarketPicker() {
         </TextField.Root>
         <div className="market-picker-head" aria-hidden="true"><span>Market</span><span>Mark</span><span>24h</span><span>Volume</span></div>
         <div className="market-picker-list" role="listbox" aria-label="Markets">
-          {ORDER.map((kind) => {
-            const group = shown.filter((m) => m.kind === kind)
-            if (!group.length) return null
+          {groups.map(({ kind, group }) => {
             return (
               <div key={kind} role="group" aria-label={KIND_LABEL[kind]}>
                 <Text as="div" className="market-picker-group">{KIND_LABEL[kind]}</Text>
@@ -75,7 +83,9 @@ export function MarketPicker() {
                       className="market-picker-row" data-active={m === current || undefined}
                       onClick={() => { setOpen(false); selectMarket(m.symbol) }}
                     >
-                      <span className="market-picker-name"><strong>{m.ticker}</strong><span>{m.name}</span></span>
+                      <span className="market-picker-name">
+                        <strong>{m.logoUri && <img src={m.logoUri} alt="" width="16" height="16" loading="lazy" />}{m.ticker}</strong><span>{m.name}</span>
+                      </span>
                       <span>{row?.mark ? fmtPrice(row.mark, m) : row && !row.listed ? 'Not listed' : '—'}</span>
                       <span className={change === null ? 'muted' : change > 0 ? 'long' : change < 0 ? 'short' : ''}>
                         {change === null ? '—' : `${change < 0 ? '−' : '+'}${Math.abs(change).toFixed(2)}%`}
@@ -87,7 +97,7 @@ export function MarketPicker() {
               </div>
             )
           })}
-          {!shown.length && <Text as="p" className="muted market-picker-empty">No market matches “{query}”.</Text>}
+          {!groups.length && <Text as="p" className="muted market-picker-empty">No market matches “{query}”.</Text>}
         </div>
       </Popover.Content>
     </Popover.Root>
