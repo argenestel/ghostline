@@ -1,0 +1,48 @@
+.c2-veil {
+  position: absolute;
+  inset: 0;
+  overflow: hidden;
+  container-type: size;
+  background: #0e0e0d;
+  pointer-events: none;
+}
+
+.c2-veil-stage {
+  position: absolute;
+  width: min(62cqw, 113cqh, 1100px);
+  aspect-ratio: 1.18;
+  right: .3%;
+  top: 51.6%;
+  transform: translateY(-50%);
+  background: radial-gradient(ellipse 61% 57% at 58% 47%, #24221e, #171614 56%, transparent 94%);
+}
+
+.c2-veil--portrait .c2-veil-stage {
+  width: min(106cqw, 62cqh, 680px);
+  right: 50%;
+  top: auto;
+  bottom: 7.2%;
+  transform: translateX(50%);
+}
+
+@media (width < 768px) and (orientation: landscape) {
+  .c2-veil--portrait .c2-veil-stage {
+    width: min(57cqw, 106cqh);
+    right: 0;
+    top: 53%;
+    bottom: auto;
+    transform: translateY(-50%);
+  }
+}
+
+.c2-veil-stage canvas,
+.c2-veil-poster {
+  position: absolute;
+  inset: 0;
+  display: block;
+  width: 100%;
+  height: 100%;
+}
+
+.c2-veil-stage canvas:not([data-ready]) { visibility: hidden; }
+.c2-veil-stage:has(canvas[data-ready]) .c2-veil-poster { visibility: hidden; }

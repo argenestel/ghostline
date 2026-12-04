@@ -1,5 +1,5 @@
 .radix-themes {
-  --default-font-family: 'Instrument Sans Variable', system-ui, sans-serif;
+  --default-font-family: var(--shroud-font);
   --heading-font-family: var(--default-font-family);
   --font-size-1: .75rem;
   --font-size-2: .875rem;
@@ -10,13 +10,13 @@
   --raised: var(--shroud-raised);
   --rule: var(--shroud-rule);
   --rule-strong: var(--shroud-rule-strong);
-  --text: #eeeff0;
+  --text: var(--shroud-text);
   --muted: #a1a7ad;
   --long: #62cba0;
   --short: #ec8a92;
   --liquidation: #d1d4d7;
-  --private: #77d9e3;
-  --radius: 4px;
+  --private: var(--shroud-private);
+  --radius: var(--shroud-radius);
   --bar-height: 38px;
   --color-background: var(--ground);
   --color-panel-solid: var(--panel);
@@ -75,11 +75,11 @@
 .transaction-toast { width: 100%; padding: 12px; background: var(--raised); color: var(--text); border: 1px solid var(--rule-strong); border-radius: var(--radius); font-size: 14px; overflow-wrap: anywhere; }
 .transaction-toast .short { color: var(--text); font-weight: 600; }
 
-.wallet-adapter-modal { font-family: 'Instrument Sans Variable', system-ui, sans-serif; }
-.wallet-adapter-modal-wrapper { background: var(--shroud-panel); border: 1px solid var(--shroud-rule-strong); border-radius: 4px; box-shadow: none; }
+.wallet-adapter-modal { font-family: var(--shroud-font); }
+.wallet-adapter-modal-wrapper { background: var(--shroud-panel); border: 1px solid var(--shroud-rule-strong); border-radius: var(--shroud-radius); box-shadow: none; }
 .wallet-adapter-modal .wallet-adapter-button { font-family: inherit; }
 .wallet-adapter-modal-button-close,
 .wallet-adapter-modal .wallet-adapter-button:not([disabled]):hover { background: var(--shroud-raised); }
 .wallet-adapter-modal .wallet-adapter-button:not([disabled]):active { background: var(--shroud-rule); }
-.wallet-adapter-modal .wallet-adapter-button-trigger { background: var(--shroud-rule); color: #eeeff0; }
+.wallet-adapter-modal .wallet-adapter-button-trigger { background: var(--shroud-rule); color: var(--shroud-text); }
 .wallet-adapter-modal-overlay { background: color-mix(in srgb, var(--shroud-ground) 85%, transparent); }

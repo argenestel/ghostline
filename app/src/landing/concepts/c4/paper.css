@@ -1,0 +1,151 @@
+.c4-paper {
+  position: absolute;
+  inset: 0;
+  overflow: hidden;
+  pointer-events: none;
+  background: #11100e;
+  --c4-period: 10.6s;
+  --c4-lead-in: -.65s;
+  --c4-open: cubic-bezier(.26, .72, .24, 1);
+}
+
+.c4-sheet {
+  position: absolute;
+  top: 49%;
+  right: max(-1%, calc(50% - 790px));
+  width: min(64%, 1060px);
+  height: 88%;
+  transform: translateY(-50%);
+  overflow: visible;
+}
+
+@media (orientation: portrait) {
+  .c4-paper[data-mobile] {
+    /* Offset the shared bottom shade without altering the hero or the copy. */
+    --c4-mat: #3f362e;
+    --c4-fold-0: #484139;
+    --c4-fold-1: #50473d;
+    --c4-fold-2: #62564a;
+    --c4-fold-3: #403a34;
+    --c4-fold-4: #292620;
+    --c4-pocket: #275e62;
+    --c4-pocket-foot: #2e6a6e;
+    --c4-stamp-stock: #c5f7f0;
+    --c4-stop-weight: 4px;
+    --c4-coral: #de8980;
+    --c4-chalk: #f4e8d7;
+    --c4-price-weight: 4.2px;
+  }
+  .c4-paper[data-mobile] .c4-sheet {
+    top: auto;
+    right: 50%;
+    bottom: 1.8%;
+    width: min(100%, 740px);
+    height: 46%;
+    transform: translateX(50%);
+  }
+}
+
+@media (orientation: portrait) and (height < 730px) {
+  .c4-paper[data-mobile] .c4-sheet {
+    right: 34%;
+    bottom: 7%;
+    width: min(66%, 320px);
+    height: clamp(136px, 27%, 210px);
+  }
+}
+
+/* The base artwork is the proof frame. No animations are instantiated in still mode. */
+.c4-curtain-left { --c4-travel: -76px; }
+.c4-curtain-right { --c4-travel: 114px; }
+.c4-curtain { transform: translateX(var(--c4-travel)); }
+.c4-cut { transform: translate(15px, 19px) rotate(8deg); transform-origin: 262px 410px; opacity: .61; }
+.c4-public { opacity: .81; }
+.c4-sliver { opacity: 0; }
+.c4-seal { transform: rotate(-9deg); }
+.c4-price, .c4-stop { stroke-dasharray: 100 100; stroke-dashoffset: 0; }
+
+@media (prefers-reduced-motion: no-preference) {
+  .c4-paper[data-loop] :is(.c4-curtain, .c4-public, .c4-cut, .c4-sliver, .c4-price, .c4-ink, .c4-impression, .c4-stop, .c4-hit, .c4-seal) {
+    animation: var(--c4-track) var(--c4-period) linear var(--c4-lead-in) infinite paused;
+  }
+
+  .c4-paper[data-running] :is(.c4-curtain, .c4-public, .c4-cut, .c4-sliver, .c4-price, .c4-ink, .c4-impression, .c4-stop, .c4-hit, .c4-seal) {
+    animation-play-state: running;
+  }
+
+  .c4-curtain { --c4-track: c4-part; }
+  .c4-public { --c4-track: c4-exposed; }
+  .c4-cut { --c4-track: c4-shear; }
+  .c4-sliver { --c4-track: c4-offcut; }
+  .c4-price { --c4-track: c4-draw; }
+  .c4-ink { --c4-track: c4-ink; }
+  .c4-impression { --c4-track: c4-backplate; }
+  .c4-stop { --c4-track: c4-rule; }
+  .c4-hit { --c4-track: c4-hit; }
+  .c4-seal { --c4-track: c4-stamp; }
+}
+
+/* 0–37%: the wick takes the coral rules. The closed arch keeps its contents hidden. */
+@keyframes c4-draw {
+  0%, 3% { stroke-dashoffset: 100; }
+  18% { stroke-dashoffset: 65; animation-timing-function: ease-in; }
+  22% { stroke-dashoffset: 51.4; }
+  29% { stroke-dashoffset: 27; animation-timing-function: ease-out; }
+  37% { stroke-dashoffset: 17; }
+  49%, 100% { stroke-dashoffset: 0; }
+}
+
+@keyframes c4-exposed {
+  0%, 100% { opacity: 0; }
+  8%, 27% { opacity: 1; }
+  35%, 74% { opacity: .81; }
+  92% { opacity: 0; }
+}
+
+@keyframes c4-shear {
+  0%, 21% { transform: translate(0, 0) rotate(0); opacity: 1; }
+  24% { transform: translate(12px, 11px) rotate(5deg); opacity: .88; animation-timing-function: var(--c4-open); }
+  34%, 100% { transform: translate(15px, 19px) rotate(8deg); opacity: .61; }
+}
+
+@keyframes c4-offcut {
+  0%, 21% { opacity: 0; transform: translate(0, 0); }
+  22.5% { opacity: .76; }
+  33%, 100% { opacity: 0; transform: translate(43px, 36px); }
+}
+
+/* 40–74%: part the paper, strike the concealed rule, then stamp the proof. */
+@keyframes c4-part {
+  0%, 40%, 87%, 100% { transform: translateX(0); }
+  40% { animation-timing-function: var(--c4-open); }
+  51%, 73% { transform: translateX(var(--c4-travel)); }
+  73% { animation-timing-function: cubic-bezier(.45, .05, .27, 1); }
+}
+
+@keyframes c4-backplate {
+  0%, 48.5%, 88%, 100% { opacity: 0; }
+  50%, 84% { opacity: 1; }
+}
+
+@keyframes c4-rule {
+  0%, 48.5% { stroke-dashoffset: 100; }
+  50.6%, 100% { stroke-dashoffset: 0; }
+}
+
+@keyframes c4-hit {
+  0%, 48.5%, 82%, 100% { opacity: 0; }
+  49.5%, 72% { opacity: 1; }
+}
+
+@keyframes c4-stamp {
+  0%, 53% { transform: translate(4px, -24px) rotate(-15deg); opacity: 0; }
+  55% { transform: translate(0, 1px) rotate(-8deg); opacity: 1; }
+  57%, 100% { transform: translate(0, 0) rotate(-9deg); opacity: 1; }
+}
+
+/* Hold the paper closed while the spent ink clears; the dash resets out of sight. */
+@keyframes c4-ink {
+  0%, 5%, 95%, 100% { opacity: 0; }
+  9%, 77% { opacity: 1; }
+}

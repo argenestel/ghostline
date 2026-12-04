@@ -33,10 +33,10 @@ export const DEFAULT_MARKET = OFFERED[0]
 export const KIND_LABEL: Record<Kind, string> = { crypto: 'Crypto', stock: 'Stocks', etf: 'ETFs', commodity: 'Commodities', fx: 'FX' }
 /** Market hours shown for markets whose price feed pauses. */
 export const SESSION_NOTE: Partial<Record<Kind, string>> = {
-  stock: 'It trades in US equity hours, including extended sessions on weekdays.',
-  etf: 'It trades in US equity hours, including extended sessions on weekdays.',
-  commodity: 'It trades nearly 24 hours on weekdays, with a short daily break.',
-  fx: 'It trades 24 hours on weekdays.',
+  stock: 'US equity hours + extended sessions (weekdays)',
+  etf: 'US equity hours + extended sessions (weekdays)',
+  commodity: 'Weekdays, nearly 24h · short daily break',
+  fx: 'Weekdays, 24h',
 }
 /** Where the devnet mark comes from, for tooltips. */
 export const feedSource = (m = market()) => `The ${m.phoenix} mark from Phoenix perps, posted on-chain by the devnet price relayer.`

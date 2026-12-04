@@ -1,33 +1,29 @@
-import { useLayoutEffect, useRef, useState } from 'react'
-import { ArrowRight, ArrowUpRight, Eye, FileCheck2, LockKeyhole } from 'lucide-react'
+import { useLayoutEffect } from 'react'
+import { ArrowRight, ArrowUpRight } from 'lucide-react'
 import { Logo } from '../components/Logo'
-import { Hero, LaunchLink } from './Hero'
-import { StepDiagram, StopComparison } from './Diagrams'
-import { MarketCards, MarketStrip, type Quote } from './MarketSections'
 import { useMarketList } from '../marketApi'
+import { Hero, TerminalLink } from './Hero'
+import { StopComparison } from './Diagrams'
+import { MarketTable, type Quote } from './MarketSections'
 import './landing.css'
 
+const sample = { trigger: '$61.50', mark: '$61.40', fill: '$61.25', ciphertext: '0x9f3a…e12c', hash: '0x4b8d…73ae' }
+
 const steps = [
-  { number: 1, title: 'Encrypted in your browser', description: 'Set your stop level as usual. Your browser encrypts it before anything goes on-chain.' },
-  { number: 2, title: 'Checked privately by MPC', description: 'Arcium’s multi-party computation compares the encrypted trigger with the oracle mark without exposing your level.' },
-  { number: 3, title: 'Fires with a proof', description: 'A matching check reveals the trigger. When the stop closes the position, Shroud writes a public Proof account on Solana.' },
+  { title: 'Arm the stop', text: 'Your browser encrypts the trigger price and stop type. The GhostStop account stores the ciphertext.', fields: [['trigger (browser)', sample.trigger], ['↓ Encrypt', ''], ['ct_price', sample.ciphertext]] },
+  { title: 'Check the mark', text: 'A keeper submits the oracle mark. Arcium MPC checks the position binding and evaluates the trigger in private.', fields: [['Long stop-loss', ''], ['mark', sample.mark], ['mark ≤ trigger', 'true']] },
+  { title: 'Close and record', text: 'The keeper submits a reduce-only close within your slippage limit. A completed close writes a Proof account.', fields: [['trigger_price', sample.trigger], ['fired_mark', sample.mark], ['fill_price', sample.fill], ['ct_hash', sample.hash]] },
 ] as const
 
-const visibility = [
-  { icon: Eye, phase: 'Public when armed', title: 'Stop, owner and market', text: 'The stop account shows position side, max slippage, status and check history. The public Trader account shows position size, entry price and collateral.' },
-  { icon: LockKeyhole, phase: 'Private until it fires', title: 'Trigger price and type', text: 'Public check history can narrow the price range. The trigger is revealed when the stop fires, even if the close fails.' },
-  { icon: FileCheck2, phase: 'Public after execution', title: 'Fill and Proof account', text: 'The record includes the revealed trigger, fired mark, fill price and ciphertext hash.' },
+const account = [
+  { state: 'Public', fields: [['armed_is_long', 'true'], ['Trader.base_lots', '2,000'], ['slippage_bps', '50'], ['last_check_mark', '$62.05']] },
+  { state: 'Sealed', fields: [['ct_price', sample.ciphertext], ['ct_is_tp', '0x0d72…a614']] },
+  { state: 'Revealed on fire', fields: [['revealed_price', '—'], ['revealed_is_tp', '—']] },
 ] as const
 
 function LandingHeader() {
-  const [scrolled, setScrolled] = useState(() => window.scrollY > 16)
-  useLayoutEffect(() => {
-    const update = () => setScrolled(window.scrollY > 16)
-    window.addEventListener('scroll', update, { passive: true })
-    return () => window.removeEventListener('scroll', update)
-  }, [])
   return (
-    <header className="sl-header" data-scrolled={scrolled}>
+    <header className="sl-header">
       <div className="sl-wrap sl-nav-layout">
         <a className="sl-brand" href="/" aria-label="Shroud home"><Logo label={null} /></a>
         <nav aria-label="Landing navigation">
@@ -35,9 +31,55 @@ function LandingHeader() {
           <a href="#markets">Markets</a>
           <a href="#transparency">Transparency</a>
         </nav>
-        <LaunchLink />
+        <TerminalLink />
       </div>
     </header>
+  )
+}
+
+function StopTimeline() {
+  return (
+    <section id="how-it-works" className="sl-wrap sl-mechanics" aria-labelledby="how-title">
+      <div className="sl-spread-head">
+        <h2 id="how-title">How a private stop executes</h2>
+        <p>Example · SOL long</p>
+      </div>
+      <ol className="sl-steps" role="list">
+        {steps.map(({ title, text, fields }, index) => (
+          <li key={title}>
+            <div className="sl-step-heading"><span aria-hidden="true">{index + 1}</span><h3>{title}</h3></div>
+            <p>{text}</p>
+            <dl className="sl-artifact">
+              {fields.map(([key, value]) => <div key={key} data-value={!!value}><dt>{key}</dt><dd>{value}</dd></div>)}
+            </dl>
+          </li>
+        ))}
+      </ol>
+    </section>
+  )
+}
+
+function Transparency() {
+  return (
+    <section id="transparency" className="sl-transparency" aria-labelledby="proof-title">
+      <div className="sl-wrap sl-proof-layout">
+        <div className="sl-proof-copy">
+          <h2 id="proof-title">What can the chain see?</h2>
+          <p>Position side, size and max slippage are public. Public check history can narrow the price range.</p>
+          <p>The trigger is revealed when the stop fires, even if the close fails.</p>
+          <a className="sl-text-link" href="#proofs">Explore proofs <ArrowRight size={16} aria-hidden="true" /></a>
+        </div>
+        <div className="sl-proof-record" role="group" aria-label="Example GhostStop account before fire">
+          <div className="sl-record-top"><code>GhostStop</code><span>Example · armed</span></div>
+          {account.map(({ state, fields }) => (
+            <div key={state} className="sl-record-row">
+              <span className="sl-state" data-state={state}>{state}</span>
+              <dl>{fields.map(([key, value]) => <div key={key}><dt>{key}</dt><dd>{value}</dd></div>)}</dl>
+            </div>
+          ))}
+        </div>
+      </div>
+    </section>
   )
 }
 
@@ -49,125 +91,52 @@ export default function Landing() {
     const change = row.change24h
     quotes.set(row.symbol, { mark: row.mark, change: change != null && Number.isFinite(change) ? change : null })
   }
-  const root = useRef<HTMLDivElement>(null)
 
   useLayoutEffect(() => {
     // A landing anchor may already be in the URL before the lazy chunk mounts.
     const id = window.location.hash.slice(1)
     if (id) document.getElementById(id)?.scrollIntoView({ behavior: 'instant' })
     else window.scrollTo({ top: 0, behavior: 'instant' })
-
-    if (!root.current || typeof IntersectionObserver === 'undefined') return
-    const elements = root.current.querySelectorAll<HTMLElement>('[data-reveal]')
-    const observer = new IntersectionObserver((entries) => {
-      for (const { target, isIntersecting } of entries) {
-        if (!isIntersecting) continue
-        target.setAttribute('data-reveal', 'visible')
-        observer.unobserve(target)
-      }
-    }, { threshold: 0.12 })
-    for (const element of elements) {
-      element.dataset.reveal = 'pending'
-      observer.observe(element)
-    }
-    return () => {
-      observer.disconnect()
-      for (const element of elements) delete element.dataset.reveal
-    }
   }, [])
 
   return (
-    <div className="shroud-landing" ref={root}>
+    <div className="shroud-landing">
       <a className="sl-skip" href="#landing-main" onClick={(event) => { event.preventDefault(); document.getElementById('landing-main')?.focus() }}>Skip to content</a>
       <LandingHeader />
       <main id="landing-main" tabIndex={-1}>
-        <Hero />
-        <MarketStrip quotes={quotes} />
-
-        <section id="how-it-works" className="sl-wrap sl-section" aria-labelledby="how-title">
-          <div className="sl-section-head" data-reveal>
-            <p className="sl-eyebrow sl-chapter"><span>01</span> / How it works</p>
-            <h2 id="how-title">From stop to proof.</h2>
-            <p>A private stop closes a position like a public stop. The difference is who can see your trigger before it fires.</p>
-          </div>
-          <ol className="sl-steps">
-            {steps.map(({ number, title, description }) => (
-              <li key={number} data-reveal data-delay={number - 1}>
-                <StepDiagram step={number} />
-                <div className="sl-step-copy">
-                  <span className="sl-eyebrow">Step 0{number}</span>
-                  <h3>{title}</h3>
-                  <p>{description}</p>
-                </div>
-              </li>
-            ))}
-          </ol>
-        </section>
-
-        <section className="sl-section sl-section-divided" aria-labelledby="compare-title">
+        <Hero quotes={quotes} />
+        <StopTimeline />
+        <section className="sl-compare-section" aria-labelledby="compare-title">
           <div className="sl-wrap">
-            <div className="sl-section-head" data-reveal>
-              <p className="sl-eyebrow sl-chapter"><span>02</span> / Public vs. private</p>
-              <h2 id="compare-title">Hide the level, not the trade.</h2>
-              <p>A visible stop gives others a price to target. An encrypted one doesn’t disclose its exact level.</p>
-            </div>
+            <h2 id="compare-title">Anatomy of a stop hunt</h2>
             <StopComparison />
-            <p className="sl-chart-note" data-reveal>Illustration only. A private stop can still fire if a checked mark crosses its trigger.</p>
           </div>
         </section>
-
-        <section id="markets" className="sl-section sl-section-divided" aria-labelledby="markets-title">
-          <div className="sl-wrap">
-            <div className="sl-section-head" data-reveal>
-              <p className="sl-eyebrow sl-chapter"><span>03</span> / Markets</p>
-              <h2 id="markets-title">Eight devnet markets.</h2>
-              <p>Crypto, stocks, an ETF, gold and FX. All markets use Phoenix perps marks and trade with dUSDC test funds.</p>
-            </div>
-            <MarketCards quotes={quotes} />
+        <section id="markets" className="sl-wrap sl-markets-section" aria-labelledby="markets-title">
+          <div className="sl-spread-head">
+            <h2 id="markets-title">Perp markets</h2>
+            <p>Marks from Phoenix perps</p>
           </div>
+          <MarketTable quotes={quotes} />
         </section>
-
-        <section id="transparency" className="sl-section sl-section-divided" aria-labelledby="proof-title">
-          <div className="sl-wrap sl-proof-layout">
-            <div className="sl-section-head" data-reveal>
-              <p className="sl-eyebrow sl-chapter"><span>04</span> / Transparency</p>
-              <h2 id="proof-title">Private trigger.<br />Public execution.</h2>
-              <p>Solana records the stop’s lifecycle. After a successful close, anyone can inspect the fill and its on-chain proof.</p>
-              <a className="sl-button sl-secondary" href="#proofs">Explore proofs <ArrowRight size={16} aria-hidden="true" /></a>
-            </div>
-            <div className="sl-proof-record" data-reveal data-delay={1}>
-              <div className="sl-record-top sl-eyebrow"><span><FileCheck2 size={16} aria-hidden="true" /> Stop visibility</span><span>Solana devnet</span></div>
-              <dl>
-                {visibility.map(({ icon: Icon, phase, title, text }) => (
-                  <div className="sl-record-row" key={phase}>
-                    <dt><Icon size={20} aria-hidden="true" /><span className="sl-eyebrow">{phase}</span><strong>{title}</strong></dt>
-                    <dd>{text}</dd>
-                  </div>
-                ))}
-              </dl>
-            </div>
-          </div>
-        </section>
-
+        <Transparency />
         <section className="sl-final" aria-labelledby="final-title">
-          <div className="sl-wrap sl-final-inner" data-reveal>
+          <div className="sl-wrap sl-final-inner">
             <div>
-              <p className="sl-eyebrow sl-chapter"><span>05</span> / Trade on devnet</p>
-              <h2 id="final-title">Set your first private stop.</h2>
-              <p>Get devnet SOL for fees from <a href="https://faucet.solana.com">faucet.solana.com</a>, then claim dUSDC from the in-app faucet to trade with test funds.</p>
+              <h2 id="final-title">Try a stop on your next trade</h2>
+              <p>Get devnet SOL for fees from <a href="https://faucet.solana.com">faucet.solana.com</a>, then claim dUSDC in the terminal.</p>
             </div>
-            <LaunchLink />
+            <TerminalLink>Get test funds and trade</TerminalLink>
           </div>
         </section>
       </main>
       <footer className="sl-footer">
-        <div className="sl-wrap sl-footer-inner" data-reveal>
+        <div className="sl-wrap sl-footer-inner">
           <a className="sl-brand" href="/" aria-label="Shroud home"><Logo label={null} size={21} /></a>
           <nav aria-label="Footer navigation">
             <a href="#trade">Trade</a><a href="#leaderboard">Leaderboard</a><a href="#proofs">Proofs</a>
             <a href="https://github.com/argenestel/ghostline">GitHub <ArrowUpRight size={12} aria-hidden="true" /></a>
           </nav>
-          <p>Devnet: test funds only, no real value.</p>
         </div>
       </footer>
     </div>

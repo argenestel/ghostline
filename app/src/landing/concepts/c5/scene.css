@@ -1,0 +1,5 @@
+.c5-portrait .sl-hero-media { object-position: 48% center; }
+
+@media (orientation: landscape) {
+  .c5-portrait .sl-hero-media { object-position: center 83%; }
+}

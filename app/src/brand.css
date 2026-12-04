@@ -8,8 +8,8 @@
   --shroud-rule-strong: #514f48;
   --shroud-text: #edebe6;
   --shroud-muted: #8c8a84;
-  --shroud-cyan: #00a2c7;
   --shroud-private: #4ccce6;
+  --shroud-radius: 4px;
   --shroud-long: #3dd68c;
   --shroud-short: #f2777a;
   --shroud-font: 'Instrument Sans Variable', system-ui, sans-serif;
@@ -17,7 +17,7 @@
   --shroud-tracking: -.04em;
 }
 body { margin: 0; }
-.shroud-logo { display: inline-flex; align-items: center; gap: 8px; line-height: 1; }
+.shroud-logo { display: inline-flex; align-items: center; gap: 8px; line-height: 1; font-weight: 600; letter-spacing: -.025em; }
 .shroud-logo svg { flex: none; }
 .shroud-loading {
   display: grid;
