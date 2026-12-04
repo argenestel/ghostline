@@ -3,7 +3,7 @@ import { Heading, Link, SegmentedControl } from '@radix-ui/themes'
 import { Chart, type ChartStyle } from '../Chart'
 import { chartBars } from '../chartData'
 import { useCandles, type Timeframe } from '../marketApi'
-import { MARKET_SYMBOL } from '../config'
+import { isDevnet, MARKET_SYMBOL } from '../config'
 import type { Shroud } from '../hooks/useShroud'
 import type { Level } from '../types'
 import { ChartStatus } from './Header'
@@ -21,12 +21,15 @@ export function ChartPane({ app }: { app: Shroud }) {
   const setTf = (value: Timeframe) => { localStorage.setItem('shroud.chart.tf', String(value)); setTfState(value) }
   const setChartStyle = (value: ChartStyle) => { localStorage.setItem('shroud.chart.style', value); setStyleState(value) }
   const { candles } = useCandles(tf)
-  const { mode, pos, me, liq, natives, live, stopTrigger, attach, trigOk, trig, kind, afterLots, mark, marketObservedAt } = app
-  const history = candles?.length ? null : app.history
-  const bars = useMemo(() => chartBars(candles, history ?? [], tf, mark, marketObservedAt), [candles, history, tf, mark, marketObservedAt])
-  const hasReference = bars.some((bar) => 'c' in bar && bar.ref)
+  const { mode, pos, me, liq, natives, live, stopTrigger, attachStop, orderStop, mark, marketObservedAt } = app
+  const { valid, price, kind } = orderStop
+  const bars = useMemo(() => {
+    const indexed = isDevnet ? candles : candles?.filter((candle) => !candle.ref) ?? null
+    return chartBars(indexed, indexed?.length ? [] : app.history, tf, mark, marketObservedAt)
+  }, [candles, app.history, tf, mark, marketObservedAt])
+  const hasReference = isDevnet && bars.some((bar) => 'c' in bar && bar.ref)
   const entry = pos ? me?.entry : null
-  const stopPrice = stopTrigger?.price
+  const stopPrice = live ? stopTrigger?.price : undefined
   const stopKind = stopTrigger?.isTp ? 'TP' : 'SL'
   const revealed = stopTrigger?.revealed
   const levels = useMemo(() => {
@@ -42,9 +45,9 @@ export function ChartPane({ app }: { app: Shroud }) {
       if (axisLabelVisible) labeledStops.push(trigger)
     }
     if (stopPrice) list.push({ price: stopPrice, label: `${revealed ? 'Revealed' : 'Private'} ${stopKind}`, kind: 'private' })
-    if (mode === 'wallet' && !live && attach && trigOk && afterLots) list.push({ price: trig, label: `${kind === 'sl' ? 'SL' : 'TP'} preview`, kind: 'preview' })
+    if (mode === 'wallet' && attachStop && valid) list.push({ price, label: `${kind === 'sl' ? 'SL' : 'TP'} preview`, kind: 'preview' })
     return list
-  }, [entry, liq, natives, mode, live, stopPrice, stopKind, revealed, attach, trigOk, afterLots, trig, kind, mark])
+  }, [entry, liq, natives, mode, stopPrice, stopKind, revealed, attachStop, valid, price, kind, mark])
 
   return (
     <section className={styles.root} aria-label={`${MARKET_SYMBOL} chart`}>
@@ -64,8 +67,8 @@ export function ChartPane({ app }: { app: Shroud }) {
       <Chart bars={bars} tf={tf} style={chartStyle} levels={levels} mark={mark} loading={app.market === undefined && !app.rpcErr} />
       <div className={styles.legend} aria-label="Chart legend">
         <span>Mark</span>
-        <span className={styles.volumeKey}>Volume (devnet fills)</span>
-        {hasReference && <span className={styles.referenceKey}>Coinbase reference (no devnet marks)</span>}
+        <span className={styles.volumeKey}>{isDevnet ? 'Volume (devnet fills)' : 'Volume'}</span>
+        {isDevnet && hasReference && <span className={styles.referenceKey}>Coinbase reference (no devnet marks)</span>}
         {!!entry && <span className={styles.entryKey}>Entry</span>}
         {!!liq && <span className={styles.liquidationKey}>Liquidation</span>}
         {levels.some((level) => level.kind === 'exposed') && <span className={styles.publicKey}>Public stops</span>}

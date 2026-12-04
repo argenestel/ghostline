@@ -1,11 +1,11 @@
 import { Badge, Button, Flex, Table, Text, Tooltip } from '@radix-ui/themes'
-import { MARKET_SYMBOL, sol, usd } from '../config'
+import { isDevnet, MARKET_SYMBOL, sol, usd } from '../config'
 import { dollars, money } from '../format'
 import { stopStatusLabel } from '../ghost'
 import type { Shroud } from '../hooks/useShroud'
 
 export function Positions({ app }: { app: Shroud }) {
-  const { busy, closePosition, collateral, equity, liq, live, mark, market, me, owner, receipt, setTab, stop, upnl } = app
+  const { busy, closePosition, collateral, equity, liq, live, mark, market, me, owner, stopTrigger, stopMatchesPosition, setTab, stop, upnl } = app
   const pnlTone = upnl > 0 ? 'long' : upnl < 0 ? 'short' : undefined
   const pnl = upnl ? money(upnl) : dollars(0)
   return (
@@ -31,10 +31,10 @@ export function Positions({ app }: { app: Shroud }) {
             <Table.Cell justify="end" className={pnlTone}>{pnl}</Table.Cell>
             <Table.Cell justify="end" className={liq ? 'liquidation' : 'muted'}>{liq ? usd(liq) : 'None'}</Table.Cell>
             <Table.Cell justify="end">
-              {stop && (live || stop.status === 6) ? (
+              {stop && live && stopMatchesPosition ? (
                 <Button size="1" variant="ghost" color="cyan" onClick={() => setTab('stop')}>
-                  <Badge color={stop.status === 6 ? 'gray' : 'cyan'}>{stopStatusLabel(stop, app.slot)}</Badge>
-                  {receipt && `${receipt.isTp ? 'TP' : 'SL'} ${usd(receipt.price)}`}
+                  <Badge color="cyan">{stopStatusLabel(stop, app.slot)}</Badge>
+                  {stopTrigger && `${stopTrigger.isTp ? 'TP' : 'SL'} ${usd(stopTrigger.price)}`}
                 </Button>
               ) : <Text className="muted">Unprotected</Text>}
             </Table.Cell>
@@ -48,7 +48,7 @@ export function Positions({ app }: { app: Shroud }) {
       ) : (
         <Text as="div" className="panel-empty">
           No open position
-          <small>{!owner ? 'Connect a wallet to see your positions.' : me?.collateral ? 'Open a position from the order ticket.' : 'Add dUSDC collateral from the order ticket.'}</small>
+          <small>{!owner ? 'Connect a wallet to see your positions.' : me?.collateral ? 'Open a position from the order ticket.' : isDevnet ? 'Add dUSDC collateral from the order ticket.' : 'USDC collateral is required to trade.'}</small>
         </Text>
       )}
     </>

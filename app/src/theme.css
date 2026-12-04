@@ -38,7 +38,7 @@
   --normal-border: var(--rule);
   font-family: var(--default-font-family);
 }
-.transaction-toast { width: 100%; padding: 12px 15px; background: var(--raised); border: 1px solid var(--rule); border-radius: 8px; font-size: 14px; overflow-wrap: anywhere; }
+.transaction-toast { width: 100%; padding: 14px; background: var(--raised); color: var(--text); border: 1px solid var(--rule); border-radius: var(--radius-4); font-size: 14px; overflow-wrap: anywhere; }
 
 /* The Wallet Standard adapter owns the wallet picker and its controls. */
 .wallet-adapter-modal { font-family: 'Instrument Sans Variable', system-ui, sans-serif; }

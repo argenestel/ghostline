@@ -1,10 +1,10 @@
 import type { ReactNode } from 'react'
 import { Badge, Button, Flex, Switch, Text, Tooltip } from '@radix-ui/themes'
 import { Check } from 'lucide-react'
-import { usd } from '../config'
+import { isDevnet, usd } from '../config'
 import { fireExpired, STATUS } from '../ghost'
 import type { Shroud } from '../hooks/useShroud'
-import { KEEPER_MIN, KEEPER_TOPUP } from '../hooks/useShroudEngine'
+import { KEEPER_ACTION_MIN, KEEPER_MIN, KEEPER_TOPUP } from '../hooks/useShroudEngine'
 import { findStopProof, stopProofHref } from '../proofRoute'
 
 export function PrivateStopDetails({ app }: { app: Shroud }) {
@@ -30,7 +30,8 @@ export function PrivateStopDetails({ app }: { app: Shroud }) {
     { label: 'Fired', done: stopFired }, { label: 'Closed', done: executed },
     { label: 'Proof', done: !!proof },
   ]
-  const keeperReady = !keeperWorking && keeperBal >= 0.0002
+  const keeperLow = isDevnet && keeperBal < KEEPER_ACTION_MIN
+  const actionReady = isDevnet ? !keeperWorking && !keeperLow : !busy
   const eventLabel = describeStop(stop, app.pendingAt, app.now, app.slot)
   return (
     <div className="details">
@@ -43,27 +44,28 @@ export function PrivateStopDetails({ app }: { app: Shroud }) {
         <div><dt>Private checks</dt><dd>{checks}</dd></div>
       </dl>
       <Flex gap="2" wrap="wrap">
-        {canExecuteStop && <Button size="1" variant="outline" color="gray" disabled={!keeperReady} onClick={() => void app.executeNow()}>Close now</Button>}
+        {canExecuteStop && <Button size="1" variant="outline" color="gray" disabled={!actionReady} aria-describedby={keeperLow ? 'keeper-funds-hint' : undefined} onClick={() => void app.executeNow()}>Close now</Button>}
         {live && <Button size="1" variant="outline" color="gray" disabled={!!busy} onClick={() => void app.cancelStop()}>Cancel stop</Button>}
         {executed && <Button size="1" variant="soft" color="cyan" asChild><a href={stopProofHref(address, stop.createdSlot)}>View proof</a></Button>}
-        {!live && <Tooltip content="Clear the stop account and reclaim its rent."><Button size="1" variant="outline" color="gray" disabled={!!busy} onClick={() => void app.clearStop()}>Clear stop</Button></Tooltip>}
+        {!live && <Tooltip content={isDevnet ? 'Clear the stop account and reclaim its rent.' : 'Remove this finished stop.'}><Button size="1" variant="outline" color="gray" disabled={!!busy} onClick={() => void app.clearStop()}>Clear stop</Button></Tooltip>}
       </Flex>
+      {isDevnet && canExecuteStop && keeperLow && <Text size="1" color="amber" id="keeper-funds-hint">Close now needs at least {KEEPER_ACTION_MIN} SOL in the in-tab keeper. Use Fund keeper under Automation.</Text>}
       <Automation>
         <dl className="automation-metrics">
-          <div><dt>Keeper balance</dt><dd>{keeperBal.toFixed(4)} SOL</dd></div>
+          {isDevnet && <div><dt>Keeper balance</dt><dd>{keeperBal.toFixed(4)} SOL</dd></div>}
           <div><dt>Max slippage</dt><dd>{stop.slippageBps / 100}%</dd></div>
           <div><dt>Trading permission</dt><dd>{delegated ? 'Shroud, close only' : 'Your wallet'}</dd></div>
         </dl>
-        <Flex align="center" gap="2" wrap="wrap">
+        {isDevnet && <Flex align="center" gap="2" wrap="wrap">
           <Tooltip content="Keep this tab open to check and execute your private stop.">
             <Text as="label" highContrast><Flex as="span" align="center" gap="2"><Switch size="1" color="cyan" checked={keeperOn} onCheckedChange={app.setKeeperOn} /> In-tab keeper</Flex></Text>
           </Tooltip>
           {keeperWorking && <Text className="label" role="status">Keeper transaction pending</Text>}
-        </Flex>
+        </Flex>}
         <Flex gap="2" wrap="wrap">
-          {app.mode === 'wallet' && keeperBal < KEEPER_MIN && live && <Tooltip content={`Top up the keeper with ${KEEPER_TOPUP} SOL.`}><Button size="1" variant="outline" color="gray" disabled={!!busy} onClick={() => void app.fundKeeper()}>Fund keeper</Button></Tooltip>}
-          {canCheckStop && <Button size="1" variant="outline" color="gray" disabled={!keeperReady || app.markStale} onClick={() => void app.checkNow()}>{stop.status === 2 ? 'Retry check' : 'Check now'}</Button>}
-          {canRetireStop && <Button size="1" variant="outline" color="gray" disabled={!keeperReady} onClick={() => void app.retireNow()}>Retire stop</Button>}
+          {isDevnet && app.mode === 'wallet' && keeperBal < KEEPER_MIN && live && <Tooltip content={`Top up the keeper with ${KEEPER_TOPUP} SOL.`}><Button size="1" variant="outline" color="gray" disabled={!!busy} onClick={() => void app.fundKeeper()}>Fund keeper</Button></Tooltip>}
+          {canCheckStop && <Button size="1" variant="outline" color="gray" disabled={!actionReady || app.markStale} onClick={() => void app.checkNow()}>{stop.status === 2 ? 'Retry check' : 'Check now'}</Button>}
+          {canRetireStop && <Button size="1" variant="outline" color="gray" disabled={!actionReady} onClick={() => void app.retireNow()}>Retire stop</Button>}
           {delegated && !live && <Button size="1" variant="outline" color="gray" disabled={!!busy} onClick={() => void app.revoke()}>Revoke permission</Button>}
         </Flex>
       </Automation>

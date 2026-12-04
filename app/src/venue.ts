@@ -46,7 +46,7 @@ export class Venue {
   provider: AnchorProvider
   constructor(provider: AnchorProvider) {
     this.provider = provider
-    this.program = new Program<PaperPerps>(idl as PaperPerps, provider)
+    this.program = new Program<PaperPerps>({ ...idl, address: PAPER_PERPS_ID.toBase58() } as PaperPerps, provider)
   }
   get me() { return this.provider.wallet.publicKey }
   get market() { return marketPda() }

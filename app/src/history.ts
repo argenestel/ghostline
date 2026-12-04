@@ -1,12 +1,13 @@
 import { EventParser } from '@anchor-lang/core'
+import { CLUSTER, isDevnet, PAPER_PERPS_ID } from './config'
 import type { Venue } from './venue'
 import type { Point } from './types'
 
-const HISTORY_KEY = 'shroud.history.v4' // v3 mixed Coinbase and devnet prices without source tags.
+const HISTORY_KEY = isDevnet && !import.meta.env.VITE_VENUE_PROGRAM_ID ? 'shroud.history.v4' : `shroud.history.v4.${CLUSTER}.${PAPER_PERPS_ID.toBase58()}`
 const LIMIT = 1200
 
 export function mergeHistory(...histories: Point[][]): Point[] {
-  const points = histories.flat().filter((point) => Number.isFinite(point.t) && point.t > 0 && Number.isFinite(point.price) && point.price > 0)
+  const points = histories.flat().filter((point) => (isDevnet || !point.ref) && Number.isFinite(point.t) && point.t > 0 && Number.isFinite(point.price) && point.price > 0)
   const unique = new Map<number, Point>()
   for (const point of points.sort((a, b) => a.t - b.t)) {
     const second = Math.floor(point.t / 1000)
@@ -47,6 +48,7 @@ export function seedHistory(venue: Venue): Promise<Point[]> {
  */
 let referenceRequest: Promise<Point[]> | undefined
 export function seedReference(): Promise<Point[]> {
+  if (!isDevnet) return Promise.resolve([])
   referenceRequest ??= fetch('https://api.exchange.coinbase.com/products/SOL-USD/candles?granularity=60', { signal: AbortSignal.timeout(6000) })
     .then((response) => response.json())
     .then((rows: [number, number, number, number, number, number][]) =>

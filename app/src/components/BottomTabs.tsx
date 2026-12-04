@@ -17,7 +17,7 @@ export function BottomTabs({ app, compact }: { app: Shroud; compact: boolean }) 
     stop: <PrivateStopDetails app={app} />,
     public: <PublicRecords app={app} />,
     activity: <Activity log={app.log} />,
-    ...(compact && { book: <StopBook app={app} embedded /> }),
+    ...(compact && { book: <StopBook app={app} /> }),
   }
   return (
     <section className="bottom-panel" id="account-tabs" aria-label="Positions and stops">

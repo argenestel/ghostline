@@ -1,18 +1,13 @@
-import { useMemo, useState, useSyncExternalStore } from 'react'
+import { useMemo, useState } from 'react'
+import { utils } from '@anchor-lang/core'
 import { Badge, Button, Heading, Link, SegmentedControl, Skeleton, Table, Tooltip } from '@radix-ui/themes'
-import { explorerAddr, explorerTx, sol, usd } from '../config'
+import { explorerAddr, explorerTx, isDevnet, sol, usd } from '../config'
 import { money, short } from '../format'
 import { hex, type ProofState } from '../ghost'
-import { findStopProof } from '../proofRoute'
+import { findStopProof, proofHref, traderProofsHref, type proofRoute } from '../proofRoute'
 import { unrealized } from '../venue'
 import type { Shroud } from '../hooks/useShroud'
 import s from './Board.module.css'
-
-// Which trader the Proofs view is filtered to, shared across views without a router.
-let traderFilter: string | null = null
-const listeners = new Set<() => void>()
-const setTraderFilter = (value: string | null) => { traderFilter = value; listeners.forEach((listener) => listener()) }
-const useTraderFilter = () => useSyncExternalStore((cb) => { listeners.add(cb); return () => listeners.delete(cb) }, () => traderFilter)
 
 const SLOT_MS = 400
 const ago = (now: number, slot: number) => {
@@ -40,9 +35,9 @@ export function LeaderboardView({ app }: { app: Shroud }) {
     .filter((trader) => trader.trades > 0)
     .map((trader) => {
       const key = trader.address.toBase58()
-      return { trader, key, pnl: (trader.realizedPnl + unrealized(trader, app.mark)) / 1e6, bot: app.bots.get(key), fired: fired.get(key) ?? 0, you: !!app.owner && trader.address.equals(app.venue.trader) }
+      return { trader, key, pnl: (trader.realizedPnl + unrealized(trader, app.mark)) / 1e6, bot: isDevnet ? app.bots.get(key) : undefined, fired: fired.get(key) ?? 0, you: !!app.owner && trader.address.equals(app.venue.trader) }
     })
-    .filter((row) => !peopleOnly || !row.bot)
+    .filter((row) => !isDevnet || !peopleOnly || !row.bot)
     .sort((a, b) => b.pnl - a.pnl), [app.allTraders, app.mark, app.bots, app.owner, app.venue, fired, peopleOnly])
   const volume = rows.reduce((sum, row) => sum + row.trader.volume, 0) / 1e6
 
@@ -51,12 +46,12 @@ export function LeaderboardView({ app }: { app: Shroud }) {
       <div className={s.head}>
         <div>
           <Heading as="h1" size="5" id="board-title">Leaderboard</Heading>
-          <p className={s.lede}>{app.scanned.traders ? `${rows.length} ${rows.length === 1 ? 'trader' : 'traders'} · ${volumeUsd(volume)} traded on devnet` : 'Devnet traders'}</p>
+          <p className={s.lede}>{app.scanned.traders ? `${rows.length} ${rows.length === 1 ? 'trader' : 'traders'} · ${volumeUsd(volume)} traded${isDevnet ? ' on devnet' : ''}` : isDevnet ? 'Devnet traders' : 'Traders'}</p>
         </div>
-        <SegmentedControl.Root size="1" aria-label="Who to show" value={peopleOnly ? 'people' : 'all'} onValueChange={(value) => setPeopleOnly(value === 'people')}>
+        {isDevnet && <SegmentedControl.Root size="1" aria-label="Who to show" value={peopleOnly ? 'people' : 'all'} onValueChange={(value) => setPeopleOnly(value === 'people')}>
           <SegmentedControl.Item value="all">Everyone</SegmentedControl.Item>
           <SegmentedControl.Item value="people">People only</SegmentedControl.Item>
-        </SegmentedControl.Root>
+        </SegmentedControl.Root>}
       </div>
       {!app.scanned.traders ? <p className={s.empty} role="status">Loading traders…</p>
         : rows.length === 0 ? <p className={s.empty}>No trades yet.</p>
@@ -76,8 +71,8 @@ export function LeaderboardView({ app }: { app: Shroud }) {
                   <Table.Cell justify="end">{index + 1}</Table.Cell>
                   <Table.RowHeaderCell>
                     <span className={s.who}>
-                      {row.bot?.name ?? short(row.trader.authority)}
-                      {row.bot && <Badge color="gray" variant="outline">Bot</Badge>}
+                      {(isDevnet && row.bot?.name) || short(row.trader.authority)}
+                      {isDevnet && row.bot && <Badge color="gray" variant="outline">Bot</Badge>}
                       {row.you && <Badge color="cyan">You</Badge>}
                     </span>
                   </Table.RowHeaderCell>
@@ -87,39 +82,35 @@ export function LeaderboardView({ app }: { app: Shroud }) {
                   <Table.Cell justify="end">{row.trader.baseLots ? `${row.trader.baseLots > 0 ? 'Long' : 'Short'} ${sol(Math.abs(row.trader.baseLots))} SOL` : '—'}</Table.Cell>
                   <Table.Cell justify="end" aria-busy={!app.scanned.proofs}>
                     {!app.scanned.proofs ? <Skeleton width="3ch" height="1em" aria-label="Loading proofs" />
-                      : row.fired ? <Link href="#proofs" underline="always" onClick={() => setTraderFilter(row.key)}>{row.fired} {row.fired === 1 ? 'proof' : 'proofs'}</Link> : '—'}
+                      : row.fired ? <Link href={traderProofsHref(row.key)} underline="always">{row.fired} {row.fired === 1 ? 'proof' : 'proofs'}</Link> : '—'}
                   </Table.Cell>
                 </Table.Row>
               ))}
             </Table.Body>
           </Table.Root>
         )}
-      <p className={s.note}>PnL is realized plus open PnL at the current mark. Bots are automated devnet accounts run by Shroud to keep the market active.</p>
+      <p className={s.note}>PnL is realized plus open PnL at the current mark.{isDevnet && ' Bots are automated devnet accounts run by Shroud to keep the market active.'}</p>
     </section>
   )
 }
 
-export function ProofsView({ app, query }: { app: Shroud; query?: string }) {
-  const trader = useTraderFilter()
-  const [open, setOpen] = useState<number | null>(null)
+export function ProofsView({ app, route }: { app: Shroud; route: ReturnType<typeof proofRoute> }) {
+  const trader = route?.kind === 'list' ? route.trader : null
   const proofs = useMemo(() => trader ? app.proofs.filter((proof) => proof.trader.toBase58() === trader) : app.proofs, [app.proofs, trader])
-  const name = (key: string) => app.bots.get(key)?.name
-  const params = new URLSearchParams(query)
-  const stop = params.get('stop')
-  if (stop) {
-    const selected = findStopProof(app.proofs, stop, Number(params.get('armed')))
-    const back = () => { setOpen(null); setTraderFilter(null); window.location.hash = '#proofs' }
-    if (selected) return <ProofDetail key={selected.index} app={app} proof={selected} onBack={back} />
+  const name = (key: string) => isDevnet ? app.bots.get(key)?.name : undefined
+  if (route && route.kind !== 'list') {
+    const selected = route.kind === 'stop'
+      ? findStopProof(app.proofs, route.stop, route.armed)
+      : app.proofs.find((proof) => proof.index === route.index)
+    if (selected) return <ProofDetail key={selected.index} app={app} proof={selected} />
     return (
       <section className={s.page} aria-labelledby="proof-title">
-        <Button type="button" size="1" color="gray" variant="surface" mb="2" onClick={back}>Back to proofs</Button>
+        <BackToProofs />
         <Heading as="h1" size="5" id="proof-title">Stop proof</Heading>
-        <p className={s.empty} role="status">{app.scanned.proofs ? 'Proof not available yet.' : 'Loading proof…'}</p>
+        <p className={s.empty} role="status">{!app.scanned.proofs || app.proofRefreshing ? 'Loading proof…' : 'Proof not available yet.'}</p>
       </section>
     )
   }
-  const selected = open === null ? undefined : app.proofs.find((proof) => proof.index === open)
-  if (selected) return <ProofDetail key={selected.index} app={app} proof={selected} onBack={() => setOpen(null)} />
 
   return (
     <section className={s.page} aria-labelledby="proofs-title">
@@ -128,7 +119,7 @@ export function ProofsView({ app, query }: { app: Shroud; query?: string }) {
           <Heading as="h1" size="5" id="proofs-title">{trader ? `Proofs for ${name(trader) ?? short(trader)}` : 'Proofs'}</Heading>
           <p className={s.lede}>Private stops that closed a position. Each level stayed encrypted on-chain until it fired.</p>
         </div>
-        {trader && <Button type="button" size="1" color="gray" variant="surface" onClick={() => setTraderFilter(null)}>Show all proofs</Button>}
+        {trader && <Button size="1" color="gray" variant="surface" asChild><a href="#proofs">Show all proofs</a></Button>}
       </div>
       {!app.scanned.proofs ? <p className={s.empty} role="status">Loading proofs…</p>
         : proofs.length === 0 ? <p className={s.empty}>No private stops filled.</p>
@@ -150,11 +141,9 @@ export function ProofsView({ app, query }: { app: Shroud; query?: string }) {
                 return (
                   <Table.Row key={proof.index} className={s.proofRow}>
                     <Table.RowHeaderCell>
-                      <Link asChild underline="always" className={s.rowAction}>
-                        <button type="button" aria-label={`Open proof ${proof.index + 1}`} onClick={() => setOpen(proof.index)}>#{proof.index + 1}</button>
-                      </Link>
+                      <Link href={proofHref(proof.index)} underline="always" className={s.rowAction} aria-label={`Open proof ${proof.index + 1}`}>#{proof.index + 1}</Link>
                     </Table.RowHeaderCell>
-                    <Table.Cell><span className={s.who}>{bot ?? short(proof.owner)}{bot && <Badge color="gray" variant="outline">Bot</Badge>}</span></Table.Cell>
+                    <Table.Cell><span className={s.who}>{(isDevnet && bot) || short(proof.owner)}{isDevnet && bot && <Badge color="gray" variant="outline">Bot</Badge>}</span></Table.Cell>
                     <Table.Cell>{kind(proof)} on {proof.isLong ? 'long' : 'short'}</Table.Cell>
                     <Table.Cell justify="end">{usd(proof.triggerPrice)}</Table.Cell>
                     <Table.Cell justify="end">{usd(proof.fillPrice)}</Table.Cell>
@@ -191,9 +180,13 @@ async function retry<T>(call: () => Promise<T>, attempts = 6): Promise<T> {
   }
 }
 
-function ProofDetail({ app, proof, onBack }: { app: Shroud; proof: ProofState; onBack: () => void }) {
+function BackToProofs() {
+  return <Button size="1" color="gray" variant="surface" mb="2" asChild><a href="#proofs">Back to proofs</a></Button>
+}
+
+function ProofDetail({ app, proof }: { app: Shroud; proof: ProofState }) {
   const [scan, setScan] = useState<Scan>({ state: 'idle' })
-  const botName = app.bots.get(proof.trader.toBase58())?.name
+  const botName = isDevnet ? app.bots.get(proof.trader.toBase58())?.name : undefined
 
   /** Reads every transaction that touched the stop between arming and firing and searches it for the level. */
   const verify = async () => {
@@ -218,7 +211,7 @@ function ProofDetail({ app, proof, onBack }: { app: Shroud; proof: ProofState; o
         const transaction = await retry(() => connection.getTransaction(item.signature, { commitment: 'confirmed', maxSupportedTransactionVersion: 0 }))
         const datas = [
           ...(transaction?.transaction.message.compiledInstructions.map((ix) => ix.data) ?? []),
-          ...(transaction?.meta?.innerInstructions?.flatMap((inner) => inner.instructions.map((ix) => Uint8Array.from(atob(ix.data), (c) => c.charCodeAt(0)))) ?? []),
+          ...(transaction?.meta?.innerInstructions?.flatMap((inner) => inner.instructions.map((ix) => utils.bytes.bs58.decode(ix.data))) ?? []),
         ]
         const logs = transaction?.meta?.logMessages?.join('\n') ?? ''
         results.push({ signature: item.signature, slot: item.slot, found: datas.some((data) => contains(data, needle)) || text.some((t) => logs.includes(t)) })
@@ -233,10 +226,10 @@ function ProofDetail({ app, proof, onBack }: { app: Shroud; proof: ProofState; o
 
   return (
     <section className={s.page} aria-labelledby="proof-title">
-      <Button type="button" size="1" color="gray" variant="surface" mb="2" onClick={onBack}>Back to proofs</Button>
+      <BackToProofs />
       <Heading as="h1" size="5" id="proof-title">Proof #{proof.index + 1}</Heading>
       <p className={s.lede}>
-        {kind(proof)} on a {sol(proof.baseLots)} SOL {proof.isLong ? 'long' : 'short'} by {botName ? `${botName} (bot)` : short(proof.owner)}.
+        {kind(proof)} on a {sol(proof.baseLots)} SOL {proof.isLong ? 'long' : 'short'} by {isDevnet && botName ? `${botName} (bot)` : short(proof.owner)}.
         Filled at {usd(proof.fillPrice)}, {money(proof.realizedPnl / 1e6)}.
       </p>
       <ol className={s.timeline}>

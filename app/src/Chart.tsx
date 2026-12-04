@@ -195,7 +195,7 @@ export function Chart(props: ChartProps) {
 
   return (
     <Box className="chart-frame">
-      <Box className="chart-canvas" ref={host} role="img" aria-label={`${MARKET_SYMBOL} price candles, devnet volume and price levels`} />
+      <Box className="chart-canvas" ref={host} role="img" aria-label={`${MARKET_SYMBOL} price candles, volume and price levels`} />
       {!bars.length && (
         <Flex className="chart-empty muted" direction="column" align="center" justify="center" gap="3" role="status">
           {loading && <Skeleton width="84px" height="5px" aria-hidden="true" />}

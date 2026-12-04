@@ -1,5 +1,5 @@
 import { useEffect, useState, useSyncExternalStore } from 'react'
-import { Link } from '@radix-ui/themes'
+import { Callout, Link } from '@radix-ui/themes'
 import { useShroud } from './hooks/useShroud'
 import { LeaderboardView, ProofsView } from './pages/Board'
 import { Header, MarketBar, Notices } from './components/Header'
@@ -9,13 +9,16 @@ import { StatusBar } from './components/StatusBar'
 import { Ticket } from './components/Ticket'
 import { BottomTabs } from './components/BottomTabs'
 import { useMarketStats } from './marketApi'
+import { proofRoute } from './proofRoute'
+import { deploymentConfigured } from './config'
 
 const views = ['Trade', 'Leaderboard', 'Proofs'] as const
 
 function getRoute() {
-  const [path, query] = window.location.hash.split('?')
-  const view = views.find((name) => `#${name.toLowerCase()}` === path) ?? 'Trade'
-  return { view, query }
+  const hash = window.location.hash
+  const proof = proofRoute(hash)
+  const view = proof ? 'Proofs' : hash === '#leaderboard' ? 'Leaderboard' : 'Trade'
+  return { view, proof } as const
 }
 
 const marketColumnQuery = '(width < 1200px)'
@@ -32,7 +35,7 @@ export default function App() {
   const { data, error } = useMarketStats()
   const stats = error ? null : data
   const indexerOnline = error ? false : data ? true : null
-  const [{ view, query }, setRoute] = useState(getRoute)
+  const [{ view, proof }, setRoute] = useState(getRoute)
   useEffect(() => {
     const onHash = () => {
       if (window.location.hash === '#main') return
@@ -47,7 +50,11 @@ export default function App() {
     <div className="app">
       <Link className="skip-link" color="gray" href="#main">Skip to content</Link>
       <Header app={app} view={view} views={views} />
-      {view === 'Trade' ? (
+      {!deploymentConfigured ? (
+        <main id="main" tabIndex={-1} className="secondary-view">
+          <Callout.Root color="amber"><Callout.Text>This deployment is not configured. Trading and market data are unavailable.</Callout.Text></Callout.Root>
+        </main>
+      ) : view === 'Trade' ? (
         <>
           <MarketBar app={app} stats={stats} indexerOnline={indexerOnline} />
           <Notices app={app} />
@@ -60,7 +67,7 @@ export default function App() {
         </>
       ) : (
         <main id="main" tabIndex={-1} className="secondary-view">
-          {view === 'Leaderboard' ? <LeaderboardView app={app} /> : <ProofsView app={app} query={query} />}
+          {view === 'Leaderboard' ? <LeaderboardView app={app} /> : <ProofsView app={app} route={proof} />}
         </main>
       )}
       <StatusBar app={app} stats={stats} indexerOnline={indexerOnline} />

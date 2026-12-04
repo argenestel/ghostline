@@ -1,7 +1,7 @@
 import { useState } from 'react'
 import { Flex, ScrollArea, Skeleton, Text, Tooltip } from '@radix-ui/themes'
 import { Eye, LockKeyhole, TriangleAlert } from 'lucide-react'
-import { explorerTx, usd } from '../config'
+import { explorerTx, isDevnet, usd } from '../config'
 import { useTrades, type Trade } from '../marketApi'
 
 const time = (t: number) => new Date(t).toLocaleTimeString(undefined, { hour12: false })
@@ -29,10 +29,10 @@ export function Trades() {
     <div className="trades">
       <div className="trades-head" aria-hidden="true"><span>Price</span><span>Size (SOL)</span><span>Time</span></div>
       <ScrollArea type="auto" scrollbars="vertical" className="trades-scroll">
-        <ol className="trades-list" aria-label="Recent devnet trades" aria-live="off">
+        <ol className="trades-list" aria-label="Recent trades" aria-live="off">
           {trades.map((trade) => (
             <li key={trade.sig + trade.t} className="trade-row" data-side={trade.side} data-new={trade.t > since || undefined}>
-              <a href={explorerTx(trade.sig)} target="_blank" rel="noreferrer" title={`${trade.side === 'buy' ? 'Buy' : 'Sell'} ${size(trade.size)} SOL at ${usd(trade.price)}${trade.bot ? ` · ${trade.bot} (bot)` : ''}${trade.closes ? ' · closing' : ''}`}>
+              <a href={explorerTx(trade.sig)} target="_blank" rel="noreferrer" title={`${trade.side === 'buy' ? 'Buy' : 'Sell'} ${size(trade.size)} SOL at ${usd(trade.price)}${isDevnet && trade.bot ? ` · ${trade.bot} (bot)` : ''}${trade.closes ? ' · closing' : ''}`}>
                 <span className="trade-price">{usd(trade.price)}</span>
                 <span className="trade-size"><ViaIcon trade={trade} />{size(trade.size)}</span>
                 <span className="trade-time">{time(trade.t)}</span>

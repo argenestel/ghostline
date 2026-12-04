@@ -1,7 +1,6 @@
 import { useEffect, useState } from 'react'
 
-/** Read-only devnet indexer (onchain/ghostline_mxe/scripts/api.ts). Same-origin `/api` via the Vercel or Vite proxy. */
-export const API_BASE = (import.meta.env.VITE_API_BASE as string | undefined) ?? '/api'
+import { API_BASE, deploymentConfigured } from './config'
 
 export type Timeframe = 60 | 300 | 900 | 3600
 export type Candle = { t: number; o: number; h: number; l: number; c: number; v: number; vb: number; vs: number; n: number; first?: number; ref?: true }
@@ -28,7 +27,7 @@ async function get<T>(path: string, signal: AbortSignal): Promise<T> {
 function usePoll<T>(path: string | null, everyMs: number): { data: T | null; error: boolean; at: number } {
   const [state, setState] = useState<{ data: T | null; error: boolean; at: number; path: string | null }>({ data: null, error: false, at: 0, path })
   useEffect(() => {
-    if (!path) return
+    if (!path || !deploymentConfigured) return
     const controller = new AbortController()
     let timer: ReturnType<typeof setTimeout>
     const tick = async () => {
