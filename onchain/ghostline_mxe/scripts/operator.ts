@@ -176,7 +176,8 @@ async function keeper(keeperKp: Keypair) {
     stopRetries.set(key, { action, delayMs, retryAt: Date.now() + delayMs });
   };
 
-  const run = (key: string, label: string, fn: () => Promise<string>, retryStop = false) => {
+  // `fn` resolves to null when the action turned out to be unnecessary (nothing sent, nothing logged).
+  const run = (key: string, label: string, fn: () => Promise<string | null>, retryStop = false) => {
     if (inflight.has(key)) return;
     const retry = stopRetries.get(key);
     if (retry?.action === label && Date.now() < retry.retryAt) return;
@@ -184,6 +185,7 @@ async function keeper(keeperKp: Keypair) {
     const address = short(new PublicKey(key.split(":")[1]));
     return Promise.resolve().then(fn)
       .then((sig) => {
+        if (sig === null) return;
         // A check is successful once the computation returns a decision.
         if (label !== "check") stopRetries.delete(key);
         log("keeper", label, address, sig.slice(0, 12));
@@ -252,9 +254,14 @@ async function keeper(keeperKp: Keypair) {
           || !trader.positionEpoch.eq(s.armedEpoch)
           || !trader.positionAuthority.equals(delegate)
         ))) {
-          run(key, "retire", () => ghost.methods.retireStop()
-            .accountsPartial({ config, trader: s.trader, delegate, stop: publicKey })
-            .rpc(OPTS), true);
+          // The owner may have canceled the stop while closing (same transaction) after the stop list was read.
+          run(key, "retire", async () => {
+            const now = await ghost.account.ghostStop.fetchNullable(publicKey);
+            if (!now || ![ARMED, PENDING, FIRED].includes(now.status) || !now.createdSlot.eq(s.createdSlot)) return null;
+            return ghost.methods.retireStop()
+              .accountsPartial({ config, trader: s.trader, delegate, stop: publicKey })
+              .rpc(OPTS);
+          }, true);
           continue;
         }
         if (!trader || !freshMark) continue;
