@@ -58,8 +58,8 @@ const ATA_PROGRAM = new PublicKey("ATokenGPvbdGVxr1b2hvZbsiqW5xWH25efTNsLJA8knL"
 
 const log = (role: string, ...args: unknown[]) => console.log(new Date().toISOString().slice(11, 19), role.padEnd(7), ...args);
 const short = (k: PublicKey) => `${k.toBase58().slice(0, 4)}…${k.toBase58().slice(-4)}`;
-const stopKey = (address: PublicKey, ctHash: number[]) =>
-  `stop:${address.toBase58()}:${Buffer.from(ctHash).toString("hex")}`;
+const stopKey = (address: PublicKey, createdSlot: anchor.BN, ctHash: number[]) =>
+  `stop:${address.toBase58()}:${createdSlot.toString()}:${Buffer.from(ctHash).toString("hex")}`;
 const errText = (e: unknown) => {
   const raw = (e as { message?: unknown })?.message ?? e;
   let s = typeof raw === "string" ? raw : String(raw);
@@ -153,6 +153,13 @@ async function keeper(keeperKp: Keypair) {
   const inflight = new Set<string>();
   const heartbeat = new Map<string, number>();
   const stopRetries = new Map<string, { action: string; delayMs: number; retryAt: number }>();
+  const observedStops = new Map<string, {
+    status: number;
+    checks: number;
+    lastCheckSlot: anchor.BN;
+    pendingOffset: string;
+    failedOffset?: string;
+  }>();
   const botTraders = () => {
     try { return new Set<string>(JSON.parse(readFileSync(join(DATA_DIR, "bots.json"), "utf8")).bots.map((b: { trader: string }) => b.trader)); }
     catch { return new Set<string>(); }
@@ -161,23 +168,28 @@ async function keeper(keeperKp: Keypair) {
   let tick = 0;
   let executing = false;
 
+  const recordStopFailure = (key: string, action: string) => {
+    const retry = stopRetries.get(key);
+    const delayMs = retry?.action === action
+      ? Math.min(MAX_STOP_RETRY_MS, retry.delayMs * 2)
+      : INITIAL_STOP_RETRY_MS;
+    stopRetries.set(key, { action, delayMs, retryAt: Date.now() + delayMs });
+  };
+
   const run = (key: string, label: string, fn: () => Promise<string>, retryStop = false) => {
     if (inflight.has(key)) return;
     const retry = stopRetries.get(key);
-    const previousDelay = retry?.action === label ? retry.delayMs : 0;
     if (retry?.action === label && Date.now() < retry.retryAt) return;
     inflight.add(key);
     const address = short(new PublicKey(key.split(":")[1]));
     return Promise.resolve().then(fn)
       .then((sig) => {
-        stopRetries.delete(key);
+        // A check is successful once the computation returns a decision.
+        if (label !== "check") stopRetries.delete(key);
         log("keeper", label, address, sig.slice(0, 12));
       })
       .catch((e) => {
-        if (retryStop) {
-          const delayMs = Math.min(MAX_STOP_RETRY_MS, previousDelay ? previousDelay * 2 : INITIAL_STOP_RETRY_MS);
-          stopRetries.set(key, { action: label, delayMs, retryAt: Date.now() + delayMs });
-        }
+        if (retryStop) recordStopFailure(key, label);
         log("keeper", label, address, "failed", errText(e));
       })
       .finally(() => inflight.delete(key));
@@ -197,10 +209,30 @@ async function keeper(keeperKp: Keypair) {
         && slot.sub(m.markUpdatedSlot).lte(m.maxStalenessSlots);
       const active = stops
         .filter(({ account: s }) => [ARMED, PENDING, FIRED].includes(s.status))
-        .map(({ publicKey, account: stop }) => ({ publicKey, stop, key: stopKey(publicKey, stop.ctHash) }));
+        .map(({ publicKey, account: stop }) => ({ publicKey, stop, key: stopKey(publicKey, stop.createdSlot, stop.ctHash) }));
       const activeKeys = new Set(active.map(({ key }) => key));
       for (const key of stopRetries.keys()) if (!activeKeys.has(key)) stopRetries.delete(key);
       for (const key of heartbeat.keys()) if (!activeKeys.has(key)) heartbeat.delete(key);
+      for (const key of observedStops.keys()) if (!activeKeys.has(key)) observedStops.delete(key);
+      for (const { publicKey, stop, key } of active) {
+        const previous = observedStops.get(key);
+        let failedOffset = previous?.failedOffset;
+        const returnedFromPending = previous?.status === PENDING && previous.pendingOffset !== failedOffset;
+        // A verification failure can advance the cooldown even when both polls see ARMED.
+        if (previous && stop.status === ARMED && stop.checks === previous.checks
+          && (returnedFromPending || stop.lastCheckSlot.gt(previous.lastCheckSlot))) {
+          if (previous.status === PENDING) failedOffset = previous.pendingOffset;
+          recordStopFailure(key, "check");
+          log("keeper", "check", short(publicKey), "failed", "returned to armed without a decision");
+        } else if (stopRetries.get(key)?.action === "check"
+          && (stop.status === FIRED || (previous && stop.checks > previous.checks))) {
+          stopRetries.delete(key);
+        }
+        observedStops.set(key, {
+          status: stop.status, checks: stop.checks, lastCheckSlot: stop.lastCheckSlot,
+          pendingOffset: stop.pendingOffset.toString(), failedOffset,
+        });
+      }
       const eligible = active.filter(({ stop: s, key }) =>
         !inflight.has(key)
         && (s.status !== PENDING || slot.gt(s.pendingSinceSlot.add(settings.pendingTimeoutSlots)))
@@ -213,7 +245,7 @@ async function keeper(keeperKp: Keypair) {
       for (const [index, { publicKey, stop: s, key }] of eligible.entries()) {
         const trader = traders[index];
         const delegate = getDelegateAddress(ghost.programId, s.trader);
-        const fireExpired = s.status === FIRED && slot.gt(s.firedSlot.addn(FIRE_TTL_SLOTS));
+        const fireExpired = s.status === FIRED && slot.gt(s.lastCheckSlot.addn(FIRE_TTL_SLOTS));
         if (fireExpired || (trader && (
           trader.baseLots.isZero()
           || trader.baseLots.gtn(0) !== s.armedIsLong
@@ -459,9 +491,9 @@ async function bots(admin: Keypair, count: number) {
               const dist = between(prof.stopDist);
               const below = long !== tp;
               const level = Math.round(mark * (below ? 1 - dist : 1 + dist));
-              const { ctPrice, ctIsTp, ctIsLong, ctBind, clientPubkey, nonce } = encryptStopTrigger(mxeKey, stop, BigInt(level), tp, long);
+              const { ctPrice, ctIsTp, ctIsLong, ctBind, clientPubkey, nonce, expectedIsLong } = encryptStopTrigger(mxeKey, stop, BigInt(level), tp, long);
               ixs.push(await b.venue.methods.delegateTrader().accountsPartial({ authority: b.kp.publicKey, trader: b.trader, newPositionAuthority: delegate }).instruction());
-              ixs.push(await b.ghost.methods.createStop(ctPrice, ctIsTp, ctIsLong, ctBind, clientPubkey, nonce, 150)
+              ixs.push(await b.ghost.methods.createStop(ctPrice, ctIsTp, ctIsLong, ctBind, clientPubkey, nonce, 150, expectedIsLong, null)
                 .accountsPartial({ owner: b.kp.publicKey, config: getConfigAddress(b.ghost.programId), trader: b.trader, delegate, stop }).instruction());
               note = "private stop";
             } else if (roll < prof.privateStop + prof.publicStop) {

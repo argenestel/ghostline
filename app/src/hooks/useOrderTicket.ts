@@ -1,7 +1,7 @@
 import { useState } from 'react'
 import type { TransactionInstruction } from '@solana/web3.js'
 import { LOTS_PER_SOL, MICRO, sol, usd } from '../config'
-import { forgetReceipt } from '../ghost'
+import { forgetReceipt, PRIVATE_STOPS_UPGRADING } from '../ghost'
 import { liqPrice } from '../venue'
 import { KEEPER_MIN, KEEPER_TOPUP, type ShroudEngine } from './useShroudEngine'
 
@@ -95,7 +95,7 @@ export function useOrderTicket(engine: ShroudEngine) {
     : !Number.isFinite(Number(size)) || lots <= 0 || !Number.isSafeInteger(lots) ? 'Enter a size of at least 0.001 SOL.'
     : Math.abs(Number(size) * LOTS_PER_SOL - lots) > 0.000001 ? 'Use size increments of 0.001 SOL.'
     : afterCollateral < 0 || (marginUsed > projectedEquity && (sameSide || lots > Math.abs(pos))) ? 'Estimated fill uses more than your available margin. Lower the size.'
-    : attachStop && configured !== true ? 'Waiting for Shroud on this devnet cluster.'
+    : attachStop && configured !== true ? PRIVATE_STOPS_UPGRADING
     : attachStop && !afterLots ? 'A private stop needs an open position.'
     : liquidationWarning ? liquidationWarning
     : attachStop && !trigOk ? triggerReason
@@ -105,7 +105,7 @@ export function useOrderTicket(engine: ShroudEngine) {
   const protectLiquidationWarning = stopLiquidationWarning(currentLiquidation, pos > 0)
   const protectReason = busy ? 'Your transaction is pending.' : !pos ? 'Open a position first.'
     : markStale ? 'Price feed paused. Private stops resume when the next price lands.'
-    : configured !== true ? 'Waiting for Shroud on this devnet cluster.'
+    : configured !== true ? PRIVATE_STOPS_UPGRADING
     : balance === null || balance < ORDER_SOL_MIN ? 'Get devnet SOL to cover transaction fees.'
     : live ? 'Your position already has a live private stop.'
     : !Number.isSafeInteger(trig) || trig <= 0 || !(protectBelow ? trig < mark : trig > mark) ? `Trigger must be ${protectBelow ? 'below' : 'above'} ${usd(mark)} for your open position.`
@@ -120,7 +120,8 @@ export function useOrderTicket(engine: ShroudEngine) {
       instructions.push(await venue.orderIx(side, lots, mark))
       let save: (() => void) | undefined
       if (attachStop) {
-        const armed = await ghost.armIxs(trig, kind === 'tp', stopLong, slip)
+        const expectedEpoch = me && pos && Math.sign(afterLots) === Math.sign(pos) ? me.positionEpoch : null
+        const armed = await ghost.armIxs(trig, kind === 'tp', stopLong, slip, expectedEpoch)
         instructions.push(...armed.ixs, ...keeperTopUp()); save = armed.save
       }
       const signature = await send(instructions)
@@ -130,9 +131,9 @@ export function useOrderTicket(engine: ShroudEngine) {
     })
   }
   const protectOnly = () => {
-    if (protectReason) return
+    if (protectReason || !me) return
     return run(`Added private ${kind === 'sl' ? 'SL' : 'TP'} to your open position`, async () => {
-      const armed = await ghost.armIxs(trig, kind === 'tp', pos > 0, slip)
+      const armed = await ghost.armIxs(trig, kind === 'tp', pos > 0, slip, me.positionEpoch)
       const signature = await send([...armed.ixs, ...keeperTopUp()])
       armed.save()
       return signature

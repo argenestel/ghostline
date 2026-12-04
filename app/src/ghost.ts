@@ -1,9 +1,10 @@
-import { BN, Program, type AnchorProvider } from '@anchor-lang/core'
-import { PublicKey, type TransactionInstruction } from '@solana/web3.js'
+import { BN, Program, type AnchorProvider, type IdlAccounts } from '@anchor-lang/core'
+import { PublicKey, type AccountInfo, type TransactionInstruction } from '@solana/web3.js'
 import {
   RescueCipher, x25519, deserializeLE, getMXEPublicKey,
   getMXEAccAddress, getMempoolAccAddress, getExecutingPoolAccAddress, getComputationAccAddress,
   getCompDefAccAddress, getCompDefAccOffset, getClusterAccAddress,
+  getArciumProgram, getCircuitState, type ArciumIdlType,
 } from '@arcium-hq/client'
 import idl from './idl/ghostline_mxe.json'
 import type { GhostlineMxe } from './idl/ghostline_mxe'
@@ -14,6 +15,7 @@ import type { Venue } from './venue'
 export const STATUS = { 1: 'Armed', 2: 'Checking', 3: 'Fired', 4: 'Executed', 5: 'Canceled', 6: 'Retired' } as Record<number, string>
 export const GHOSTLINE_ID = new PublicKey((idl as { address: string }).address)
 export const FIRE_TTL_SLOTS = 1500
+export const PRIVATE_STOPS_UPGRADING = 'Private stops are being upgraded.'
 
 export type GhostStopState = {
   address: PublicKey; owner: PublicKey; trader: PublicKey; status: number; slippageBps: number
@@ -41,14 +43,16 @@ export const proofPda = (index: number) => {
   const b = new Uint8Array(8); new DataView(b.buffer).setBigUint64(0, BigInt(index), true)
   return PublicKey.findProgramAddressSync([enc.encode('proof'), b], GHOSTLINE_ID)[0]
 }
-const compDefOffset = () => new DataView(Uint8Array.from(getCompDefAccOffset('check_stop_bound')).buffer).getUint32(0, true)
+const compDefOffset = new DataView(Uint8Array.from(getCompDefAccOffset('check_stop_bound')).buffer).getUint32(0, true)
+export const boundCompDef = getCompDefAccAddress(GHOSTLINE_ID, compDefOffset)
 
 const n = (x: BN | number) => (typeof x === 'number' ? x : Number(x.toString()))
 const randomOffset = () => new BN(crypto.getRandomValues(new Uint8Array(8)), 'le')
 
 export function fireExpired(stop: GhostStopState, slot: number) {
   if (stop.firedSlot === 0 || (stop.status !== 3 && stop.status !== 6)) return false
-  return (stop.status === 6 ? stop.retiredSlot : slot) > stop.firedSlot + FIRE_TTL_SLOTS
+  // A fired stop stores the sample slot in lastCheckSlot and the callback slot in firedSlot.
+  return (stop.status === 6 ? stop.retiredSlot : slot) > stop.lastCheckSlot + FIRE_TTL_SLOTS
 }
 
 export function stopStatusLabel(stop: GhostStopState, slot: number) {
@@ -96,6 +100,7 @@ export function discardLegacyReceipts() {
 
 export class Ghost {
   program: Program<GhostlineMxe>
+  private arcium: Program<ArciumIdlType>
   /** Checks and executions are permissionless: a separate in-browser keeper key pays for them, so a real wallet is never prompted. */
   keeper: Program<GhostlineMxe>
   provider: AnchorProvider
@@ -105,12 +110,29 @@ export class Ghost {
     this.venue = venue
     this.program = new Program<GhostlineMxe>(idl as GhostlineMxe, provider)
     this.keeper = new Program<GhostlineMxe>(idl as GhostlineMxe, keeperProvider)
+    this.arcium = getArciumProgram(provider)
   }
   get trader() { return this.venue.trader }
   get stop() { return stopPda(this.trader) }
   get delegate() { return delegatePda(this.trader) }
 
-  async configExists() { return !!(await this.program.account.config.fetchNullable(configPda())) }
+  decodeConfig(info: AccountInfo<Buffer> | null) {
+    if (!info?.owner.equals(this.program.programId)) return null
+    try {
+      const config = this.program.coder.accounts.decode<IdlAccounts<GhostlineMxe>['config']>('config', info.data)
+      return { checkCooldownSlots: n(config.checkCooldownSlots), pendingTimeoutSlots: n(config.pendingTimeoutSlots) }
+    } catch { return null }
+  }
+
+  isBoundCompDefFinalized(info: AccountInfo<Buffer> | null) {
+    if (!info?.owner.equals(this.arcium.programId)) return false
+    try {
+      const definition = this.arcium.coder.accounts.decode<IdlAccounts<ArciumIdlType>['computationDefinitionAccount']>(
+        'computationDefinitionAccount', info.data,
+      )
+      return definition.deactivationSlot === null && getCircuitState(definition.circuitSource) === 'OnchainFinalized'
+    } catch { return false }
+  }
 
   decodeStop(addr: PublicKey, data: Uint8Array | null | undefined) {
     if (!data || data.length !== this.program.account.ghostStop.size) return null
@@ -140,7 +162,7 @@ export class Ghost {
    * make Shroud the close-only signer and store the ciphertext. `save` keeps the private
    * receipt; call it once the transaction lands.
    */
-  async armIxs(priceMicro: number, isTp: boolean, isLong: boolean, slippageBps: number): Promise<{ ixs: TransactionInstruction[]; save: () => void }> {
+  async armIxs(priceMicro: number, isTp: boolean, isLong: boolean, slippageBps: number, expectedEpoch: bigint | null): Promise<{ ixs: TransactionInstruction[]; save: () => void }> {
     const mxePub = await getMXEPublicKey(this.provider, GHOSTLINE_ID)
     if (!mxePub) throw new Error('The Arcium MXE key is not available on devnet right now. Try again in a minute.')
     const secret = x25519.utils.randomSecretKey()
@@ -155,7 +177,10 @@ export class Ghost {
     const [ctPrice, ctIsTp, ctIsLong, ctBind] = cipher.encrypt([BigInt(price), isTp ? 1n : 0n, isLong ? 1n : 0n, bind], nonce)
     const ctHash = hex(await sha256(ctPrice, ctIsTp, ctIsLong, ctBind, nonce, pub))
     const create = await this.program.methods
-      .createStop(ctPrice, ctIsTp, ctIsLong, ctBind, Array.from(pub), new BN(deserializeLE(nonce).toString()), slippageBps)
+      .createStop(
+        ctPrice, ctIsTp, ctIsLong, ctBind, Array.from(pub), new BN(deserializeLE(nonce).toString()), slippageBps,
+        isLong, expectedEpoch === null ? null : new BN(expectedEpoch.toString()),
+      )
       .accountsPartial({ owner: this.provider.wallet.publicKey, config: configPda(), trader: this.trader, delegate: this.delegate, stop })
       .instruction()
     return {
@@ -173,7 +198,7 @@ export class Ghost {
       payer: this.keeper.provider.publicKey!,
       config: configPda(), market: this.venue.market, trader, delegate: delegatePda(trader), stop: stopPda(trader),
       mxeAccount: getMXEAccAddress(GHOSTLINE_ID), mempoolAccount: getMempoolAccAddress(c), executingPool: getExecutingPoolAccAddress(c),
-      computationAccount: getComputationAccAddress(c, offset), compDefAccount: getCompDefAccAddress(GHOSTLINE_ID, compDefOffset()),
+      computationAccount: getComputationAccAddress(c, offset), compDefAccount: boundCompDef,
       clusterAccount: getClusterAccAddress(c),
     }).rpc()
   }

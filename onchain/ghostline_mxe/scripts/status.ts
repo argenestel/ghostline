@@ -20,7 +20,7 @@ const usd = (micro: { toNumber(): number }) => `$${(micro.toNumber() / 1e6).toFi
   console.log(`mark ${usd(m.markPrice)} age ${slot - m.markUpdatedSlot.toNumber()} slots; proofs ${cfg.proofCount.toString()}`);
   const currentSlot = new BN(slot);
   for (const { publicKey, account: s } of stops) {
-    const fireDeadline = s.firedSlot.addn(FIRE_TTL_SLOTS);
+    const fireDeadline = s.lastCheckSlot.addn(FIRE_TTL_SLOTS);
     const expired = (s.status === 3 && currentSlot.gt(fireDeadline))
       || (s.status === 6 && !s.firedSlot.isZero() && s.retiredSlot.gt(fireDeadline));
     console.log(

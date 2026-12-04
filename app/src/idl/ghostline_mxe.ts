@@ -100,6 +100,28 @@ export type GhostlineMxe = {
             "An account closed before the callback arrives is also accepted."
           ],
           "writable": true
+        },
+        {
+          "name": "config",
+          "optional": true,
+          "pda": {
+            "seeds": [
+              {
+                "kind": "const",
+                "value": [
+                  99,
+                  111,
+                  110,
+                  102,
+                  105,
+                  103,
+                  95,
+                  118,
+                  50
+                ]
+              }
+            ]
+          }
         }
       ],
       "args": [
@@ -501,6 +523,16 @@ export type GhostlineMxe = {
         {
           "name": "slippageBps",
           "type": "u16"
+        },
+        {
+          "name": "expectedIsLong",
+          "type": "bool"
+        },
+        {
+          "name": "expectedEpoch",
+          "type": {
+            "option": "u64"
+          }
         }
       ]
     },
@@ -1120,6 +1152,16 @@ export type GhostlineMxe = {
       "code": 6021,
       "name": "invalidStopNonce",
       "msg": "The encryption nonce is not bound to this stop and client public key"
+    },
+    {
+      "code": 6022,
+      "name": "sideMismatch",
+      "msg": "The trader's position side differs from the expected side"
+    },
+    {
+      "code": 6023,
+      "name": "epochMismatch",
+      "msg": "The trader's position epoch differs from the expected epoch"
     }
   ],
   "types": [

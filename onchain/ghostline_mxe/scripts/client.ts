@@ -120,6 +120,7 @@ export function encryptStopTrigger(
     ctBind: Array.from(ctBind),
     clientPubkey: Array.from(clientPubkey),
     nonce: new anchor.BN(nonce, "le"),
+    expectedIsLong: isLong,
   };
 }
 

@@ -4,7 +4,7 @@ import { useAnchorWallet, useWallet } from '@solana/wallet-adapter-react'
 import { notifications } from '@mantine/notifications'
 import { connection, loadBurner, makeProvider, makeWalletProvider } from '../wallet'
 import { Venue, liqPrice, type MarketState, type NativeStopState, type TraderState } from '../venue'
-import { Ghost, loadReceipt, forgetReceipt, discardLegacyReceipts, fireExpired, configPda, type GhostStopState, type ProofState } from '../ghost'
+import { Ghost, loadReceipt, forgetReceipt, discardLegacyReceipts, fireExpired, configPda, boundCompDef, hex, type GhostStopState, type ProofState } from '../ghost'
 import { explorerTx, LOTS_PER_SOL, MICRO, sol, usd } from '../config'
 import { API_BASE } from '../marketApi'
 import { appendHistory, loadHistory, mergeHistory, saveHistory, seedHistory, seedReference } from '../history'
@@ -17,7 +17,19 @@ export type BotInfo = { owner: string; trader: string; name: string; strategy: s
 export const LIVE = [1, 2, 3]
 export const KEEPER_MIN = 0.005
 export const KEEPER_TOPUP = 0.02
-const PENDING_TIMEOUT_SLOTS = 150
+const KEEPER_RETRY_MIN_MS = 15_000
+const KEEPER_RETRY_MAX_MS = 300_000
+const KEEPER_ACTIONS = ['check', 'execute', 'retire'] as const
+type KeeperAction = typeof KEEPER_ACTIONS[number]
+type KeeperRetry = { delay: number; retryAt: number }
+
+const keeperStopKey = (stop: GhostStopState) => `${stop.address.toBase58()}:${stop.createdSlot}:${hex(stop.ctHash)}`
+
+function recordKeeperFailure(retries: Map<string, KeeperRetry>, key: string) {
+  const previous = retries.get(key)
+  const delay = previous ? Math.min(previous.delay * 2, KEEPER_RETRY_MAX_MS) : KEEPER_RETRY_MIN_MS
+  retries.set(key, { delay, retryAt: Date.now() + delay })
+}
 
 export function useShroudEngine() {
   const burner = useMemo(() => loadBurner(), [])
@@ -37,6 +49,7 @@ export function useShroudEngine() {
   const [keeperBal, setKeeperBal] = useState(0)
   const [market, setMarket] = useState<MarketState | null | undefined>()
   const [marketObservedAt, setMarketObservedAt] = useState<number | null>(null)
+  const [config, setConfig] = useState<ReturnType<Ghost['decodeConfig']>>(null)
   const [configured, setConfigured] = useState<boolean | null>(null)
   const [polledMe, setMe] = useState<TraderState | null>(null)
   const [polledStop, setStop] = useState<GhostStopState | null>(null)
@@ -68,7 +81,8 @@ export function useShroudEngine() {
   const scanSource = useRef(0)
   const lastPollAt = useRef(0)
   const previousStop = useRef<GhostStopState | null>(null)
-  const requested = useRef<{ checks: number; at: number } | null>(null)
+  const requested = useRef<{ key: string; at: number } | null>(null)
+  const keeperRetries = useRef(new Map<string, KeeperRetry>())
   const lastMarkSlot = useRef<number | null>(null)
 
   const push = useCallback((text: string, sig?: string, err = false) => setLog((items) => [{ t: Date.now(), text, sig, err }, ...items].slice(0, 80)), [])
@@ -111,9 +125,9 @@ export function useShroudEngine() {
       polling.current = true
       lastPollAt.current = Date.now()
       try {
-        // The only account poll: six accounts, one RPC, every 2.5 seconds.
-        const { context, value: [ma, ta, sa, ca, wa, ka] } = await connection.getMultipleAccountsInfoAndContext(
-          [venue.market, venue.trader, ghost.stop, configPda(), owner, burner.publicKey], 'confirmed')
+        // The only account poll: one RPC every 2.5 seconds.
+        const { context, value: [ma, ta, sa, ca, wa, ka, da] } = await connection.getMultipleAccountsInfoAndContext(
+          [venue.market, venue.trader, ghost.stop, configPda(), owner, burner.publicKey, boundCompDef], 'confirmed')
         if (disposed) return
         if (firstPoll) {
           firstPoll = false
@@ -121,13 +135,15 @@ export function useShroudEngine() {
         }
         const currentMarket = venue.decodeMarket(ma?.data)
         const currentStop = ghost.decodeStop(ghost.stop, sa?.data)
+        const currentConfig = ghost.decodeConfig(ca)
+        const ready = !!currentConfig && ghost.isBoundCompDefFinalized(da)
         if (currentStop && !LIVE.includes(currentStop.status)) forgetReceipt(currentStop)
         if (!currentStop && lastObservedStop) forgetReceipt(lastObservedStop)
         lastObservedStop = currentStop
         setSlot(context.slot); setMarket(currentMarket)
         setMe(venue.decodeTrader(venue.trader, ta?.data)); setStop(currentStop)
         setBalance((wa?.lamports ?? 0) / LAMPORTS_PER_SOL); setBalanceOwner(owner.toBase58()); setKeeperBal((ka?.lamports ?? 0) / LAMPORTS_PER_SOL)
-        setConfigured(!!ca); setRpcErr(null); failures = 0
+        setConfig(currentConfig); setConfigured(ready); setRpcErr(null); failures = 0
         if (!currentMarket) {
           lastMarkSlot.current = null
           setMarketObservedAt(null)
@@ -172,7 +188,20 @@ export function useShroudEngine() {
 
   useEffect(() => {
     const previous = previousStop.current
-    if (previous && stop && previous.createdSlot === stop.createdSlot && previous.status !== stop.status) {
+    previousStop.current = stop
+    if (!previous) return
+    const previousKey = keeperStopKey(previous)
+    if (!stop || keeperStopKey(stop) !== previousKey || !LIVE.includes(stop.status)) {
+      for (const action of KEEPER_ACTIONS) keeperRetries.current.delete(`${previousKey}:${action}`)
+    }
+    if (!stop || keeperStopKey(stop) !== previousKey) return
+    const checkKey = `${previousKey}:check`
+    if (stop.checks > previous.checks || stop.status === 3) {
+      keeperRetries.current.delete(checkKey)
+    } else if (stop.status === 1 && (previous.status === 2 || stop.lastCheckSlot > previous.lastCheckSlot)) {
+      recordKeeperFailure(keeperRetries.current, checkKey)
+    }
+    if (previous.status !== stop.status) {
       setPendingAt(null)
       if (previous.status === 2 && stop.status === 1) {
         push(stop.checks > previous.checks
@@ -186,7 +215,6 @@ export function useShroudEngine() {
         push(fireExpired(stop, slot) ? 'Private stop retired after the fire expired without a fill.' : 'Private stop retired.')
       }
     }
-    previousStop.current = stop
   }, [stop, slot, push])
 
   /** Keeper transactions use their own lane and activity log. They never lock the ticket or toast. */
@@ -221,6 +249,28 @@ export function useShroudEngine() {
       // The next regular tick reads the result. No extra account polling after actions.
     }
   }, [push])
+  const runKeeper = useCallback((stop: GhostStopState, action: KeeperAction, label: string, submit: () => Promise<string>, automatic = false) => {
+    if (keeperBusy.current) return
+    const key = `${keeperStopKey(stop)}:${action}`
+    const requestKey = `${key}:${stop.status}:${stop.checks}`
+    const at = Date.now()
+    if (automatic && (
+      at < (keeperRetries.current.get(key)?.retryAt ?? 0) ||
+      (requested.current?.key === requestKey && at - requested.current.at < KEEPER_RETRY_MIN_MS)
+    )) return
+    requested.current = { key: requestKey, at }
+    return run(label, async () => {
+      try {
+        const signature = await submit()
+        // A queued check succeeds only once its result is observed.
+        if (action !== 'check') keeperRetries.current.delete(key)
+        return signature
+      } catch (error) {
+        recordKeeperFailure(keeperRetries.current, key)
+        throw error
+      }
+    }, true)
+  }, [run])
   const send = useCallback((instructions: TransactionInstruction[]) => provider.sendAndConfirm(new Transaction().add(...instructions)), [provider])
   const privateCheck = useCallback(() => { setPendingAt(Date.now()); return ghost.check() }, [ghost])
   /** Orders and private checks need a mark newer than the market's staleness window. */
@@ -230,8 +280,9 @@ export function useShroudEngine() {
   const delegated = !!me && me.positionAuthority.equals(ghost.delegate)
   const live = !!stop && LIVE.includes(stop.status)
   const stopMatchesPosition = !!(stop && me && pos && delegated && (pos > 0) === stop.armedIsLong && me.positionEpoch === stop.armedEpoch)
-  const pendingTimedOut = !!stop && stop.status === 2 && slot > stop.pendingSince + PENDING_TIMEOUT_SLOTS
-  const canCheckStop = !!stop && (stop.status === 1 || pendingTimedOut) && stopMatchesPosition
+  const pendingTimedOut = !!config && !!stop && stop.status === 2 && slot > stop.pendingSince + config.pendingTimeoutSlots
+  const canCheckStop = !!config && !!configured && !!stop && (stop.status === 1 || pendingTimedOut) && stopMatchesPosition &&
+    slot >= stop.lastCheckSlot + config.checkCooldownSlots
   const canRetireStop = !!stop && (
     (stop.status === 3 && fireExpired(stop, slot)) ||
     (!stopMatchesPosition && (stop.status === 1 || stop.status === 3 || pendingTimedOut))
@@ -246,29 +297,21 @@ export function useShroudEngine() {
       if (disposed) return
       if (!keeperOn || !stop || !market || keeperBusy.current || keeperBal < 0.0002) return
       if (canRetireStop) {
-        if (requested.current && requested.current.checks === -3 && Date.now() - requested.current.at < 15_000) return
-        requested.current = { checks: -3, at: Date.now() }
-        void run('Keeper retired the private stop', () => ghost.retire(stop), true)
+        void runKeeper(stop, 'retire', 'Keeper retired the private stop', () => ghost.retire(stop), true)
       } else if (stop.status === 1 && canCheckStop && !markStale) {
-        if (requested.current && requested.current.checks === stop.checks && Date.now() - requested.current.at < 15_000) return
         const outside = stop.checks === 0 || market.mark < stop.lowChecked || market.mark > stop.highChecked
         const stale = slot > 0 && slot - stop.lastCheckSlot > 50
         if (outside || stale) {
-          requested.current = { checks: stop.checks, at: Date.now() }
-          void run(outside ? `Keeper requested a private check at ${usd(market.mark)}` : 'Keeper requested a heartbeat check', privateCheck, true)
+          void runKeeper(stop, 'check', outside ? `Keeper requested a private check at ${usd(market.mark)}` : 'Keeper requested a heartbeat check', privateCheck, true)
         }
       } else if (pendingTimedOut && canCheckStop && !markStale) {
-        if (requested.current && requested.current.checks === -2 && Date.now() - requested.current.at < 15_000) return
-        requested.current = { checks: -2, at: Date.now() }
-        void run('Keeper replaced a private check that timed out', privateCheck, true)
+        void runKeeper(stop, 'check', 'Keeper replaced a private check that timed out', privateCheck, true)
       } else if (canExecuteStop) {
-        if (requested.current && requested.current.checks === -1 && Date.now() - requested.current.at < 15_000) return
-        requested.current = { checks: -1, at: Date.now() }
-        void run('Keeper submitted the reduce-only close', () => ghost.execute(stop), true)
+        void runKeeper(stop, 'execute', 'Keeper submitted the reduce-only close', () => ghost.execute(stop), true)
       }
     })
     return () => { disposed = true }
-  }, [keeperOn, stop, market, markStale, keeperBal, slot, ghost, run, privateCheck, now, canRetireStop, canCheckStop, canExecuteStop, pendingTimedOut])
+  }, [keeperOn, stop, market, markStale, keeperBal, slot, ghost, runKeeper, privateCheck, now, canRetireStop, canCheckStop, canExecuteStop, pendingTimedOut])
 
   const receipt = live ? loadReceipt(stop) : null
   const stopBelow = receipt?.isTp ? !stop?.armedIsLong : stop?.armedIsLong
@@ -301,18 +344,15 @@ export function useShroudEngine() {
   const fundKeeper = () => run(`Funded the in-tab keeper with ${KEEPER_TOPUP} SOL`, () => send([SystemProgram.transfer({ fromPubkey: owner, toPubkey: burner.publicKey, lamports: KEEPER_TOPUP * LAMPORTS_PER_SOL })]))
   const checkNow = () => {
     if (!stop || !canCheckStop || markStale || keeperBusy.current) return
-    requested.current = { checks: stop.status === 2 ? -2 : stop.checks, at: Date.now() }; setPendingAt(Date.now())
-    return run('Requested a private check', () => ghost.check(), true)
+    return runKeeper(stop, 'check', 'Requested a private check', privateCheck)
   }
   const executeNow = () => {
     if (!stop || !canExecuteStop || keeperBusy.current) return
-    requested.current = { checks: -1, at: Date.now() }
-    return run('Submitted the reduce-only close', () => ghost.execute(stop), true)
+    return runKeeper(stop, 'execute', 'Submitted the reduce-only close', () => ghost.execute(stop))
   }
   const retireNow = () => {
     if (!stop || !canRetireStop || keeperBusy.current) return
-    requested.current = { checks: -3, at: Date.now() }
-    return run('Retired the private stop', () => ghost.retire(stop), true)
+    return runKeeper(stop, 'retire', 'Retired the private stop', () => ghost.retire(stop))
   }
   const cancelStop = () => stop && run('Canceled private stop', () => ghost.cancel(stop))
   const revoke = () => run('Revoked Shroud’s close permission', () => venue.revoke())

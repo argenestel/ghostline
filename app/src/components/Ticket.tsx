@@ -11,7 +11,6 @@ import { Funding } from './Header'
 function orderReason(reason: string) {
   if (reason.startsWith('Estimated fill')) return 'Insufficient margin. Lower the size.'
   if (reason.startsWith('Get more devnet')) return 'Fund the keeper with devnet SOL.'
-  if (reason.startsWith('Waiting for Shroud')) return 'Waiting for private stops.'
   return reason
 }
 

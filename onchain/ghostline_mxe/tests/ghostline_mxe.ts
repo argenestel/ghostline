@@ -125,16 +125,19 @@ describe("Shroud private stop (reveal-on-fire, proofs)", () => {
     mxePublicKey = await waitForMxePublicKey(provider, program.programId);
   });
 
-  it("rejects an impersonator and arms the owner's atomically delegated stop", async () => {
+  it("rejects an impersonator, the wrong side, and a stale epoch before arming", async () => {
+    const { positionEpoch } = await venue.account.trader.fetch(trader, "confirmed");
     await expectProgramError(
-      createStop(keeperProgram, keeper.publicKey).rpc(options),
+      createStop(keeperProgram, keeper.publicKey, true, positionEpoch).rpc(options),
       "UnauthorizedOwner"
     );
+    await expectProgramError(armStop(positionEpoch, false), "SideMismatch");
+    await expectProgramError(armStop(positionEpoch.subn(1)), "EpochMismatch");
     expect(
       await program.account.ghostStop.fetchNullable(stop, "confirmed")
     ).to.equal(null);
 
-    await armStop();
+    await armStop(positionEpoch);
     const armed = await program.account.ghostStop.fetch(stop, "confirmed");
     const position = await venue.account.trader.fetch(trader, "confirmed");
     expect(armed.status).to.equal(ARMED);
@@ -183,12 +186,13 @@ describe("Shroud private stop (reveal-on-fire, proofs)", () => {
     );
 
     const firedOffset = randomComputationOffset();
-    await checkStop(keeperProgram, firedOffset).rpc(options);
+    const queuedSignature = await checkStop(keeperProgram, firedOffset).rpc(options);
     const events = await callbackEvents(firedOffset);
     const fired = await program.account.ghostStop.fetch(stop, "confirmed");
 
     expect(fired.status).to.equal(FIRED);
     expect(fired.firedMark.toNumber()).to.equal(TRIGGER_MARK);
+    expect(fired.lastCheckSlot.toNumber()).to.equal((await fetchTransaction(queuedSignature))?.slot);
     expect(fired.firedSlot.toNumber()).to.be.greaterThan(0);
     const firedEvent = events.find(({ name }) => name === "stopFired");
     assert.ok(firedEvent, "StopFired event missing from callback");
@@ -241,8 +245,8 @@ describe("Shroud private stop (reveal-on-fire, proofs)", () => {
   });
 
   it("rejects a fire after the position flips twice and leaves the next Proof PDA free", async () => {
-    await openLong();
-    await armStop();
+    await postMark(TRIGGER_MARK);
+    await armStop(null, true, [await order(0, POSITION_LOTS).instruction()]);
     const offset = randomComputationOffset();
     await checkStop(keeperProgram, offset).rpc(options);
     await callbackEvents(offset);
@@ -254,11 +258,11 @@ describe("Shroud private stop (reveal-on-fire, proofs)", () => {
     await expectProgramError(retire().rpc(options), "StopStillExecutable");
 
     await postMark(TRIGGER_MARK);
-    await placeOrder(1, POSITION_LOTS * 2);
+    await order(1, POSITION_LOTS * 2).rpc(options);
     const short = await venue.account.trader.fetch(trader, "confirmed");
     expect(short.baseLots.toNumber()).to.equal(-POSITION_LOTS);
     expect(short.positionEpoch.eq(fired.armedEpoch.addn(1))).to.equal(true);
-    await placeOrder(0, POSITION_LOTS * 2);
+    await order(0, POSITION_LOTS * 2).rpc(options);
     const long = await venue.account.trader.fetch(trader, "confirmed");
     expect(long.baseLots.toNumber()).to.equal(POSITION_LOTS);
     expect(long.positionEpoch.eq(fired.armedEpoch.addn(2))).to.equal(true);
@@ -277,7 +281,7 @@ describe("Shroud private stop (reveal-on-fire, proofs)", () => {
   });
 
   it("re-arms a terminal stop, ignores a late firing callback after cancellation, and closes the stop", async () => {
-    await armStop();
+    await armStop((await venue.account.trader.fetch(trader, "confirmed")).positionEpoch);
     const armed = await program.account.ghostStop.fetch(stop, "confirmed");
     expect(armed.status).to.equal(ARMED);
     expect(armed.checks).to.equal(0);
@@ -309,9 +313,14 @@ describe("Shroud private stop (reveal-on-fire, proofs)", () => {
     ).to.equal(null);
   });
 
-  function createStop(client: typeof program, signer: anchor.web3.PublicKey) {
+  function createStop(
+    client: typeof program,
+    signer: anchor.web3.PublicKey,
+    expectedIsLong: boolean,
+    expectedEpoch: anchor.BN | null
+  ) {
     const trigger = encryptStopTrigger(
-      mxePublicKey, stop, BigInt(TRIGGER_MARK), false, true
+      mxePublicKey, stop, BigInt(TRIGGER_MARK), false, expectedIsLong
     );
 
     return client.methods
@@ -322,18 +331,24 @@ describe("Shroud private stop (reveal-on-fire, proofs)", () => {
         trigger.ctBind,
         trigger.clientPubkey,
         trigger.nonce,
-        SLIPPAGE_BPS
+        SLIPPAGE_BPS,
+        trigger.expectedIsLong,
+        expectedEpoch
       )
       .accountsPartial({ owner: signer, config, trader, delegate, stop });
   }
 
-  async function armStop() {
+  async function armStop(
+    expectedEpoch: anchor.BN | null,
+    expectedIsLong = true,
+    openingOrder: anchor.web3.TransactionInstruction[] = []
+  ) {
     const delegateTrader = await venue.methods
       .delegateTrader()
       .accountsPartial({ trader, authority: owner, newPositionAuthority: delegate })
       .instruction();
-    await createStop(program, owner)
-      .preInstructions([delegateTrader])
+    return createStop(program, owner, expectedIsLong, expectedEpoch)
+      .preInstructions([...openingOrder, delegateTrader])
       .rpc(options);
   }
 
@@ -349,19 +364,18 @@ describe("Shroud private stop (reveal-on-fire, proofs)", () => {
   async function openLong() {
     // Orders need a fresh mark; refresh it at the current price first.
     await postMark((await venue.account.market.fetch(market, "confirmed")).markPrice.toNumber());
-    await placeOrder(0, POSITION_LOTS);
+    await order(0, POSITION_LOTS).rpc(options);
   }
 
-  async function placeOrder(side: number, lots: number) {
-    await venue.methods
+  function order(side: number, lots: number) {
+    return venue.methods
       .placeMarketOrder(
         side,
         new anchor.BN(lots),
         new anchor.BN(side === 0 ? 200_000_000 : 1),
         0
       )
-      .accountsPartial({ market, trader, signer: owner })
-      .rpc(options);
+      .accountsPartial({ market, trader, signer: owner });
   }
 
   function checkStop(client: typeof program, offset: anchor.BN) {

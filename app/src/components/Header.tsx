@@ -4,6 +4,7 @@ import { Badge, Button, Callout, DropdownMenu, Flex, Link, Skeleton, TabNav, Tex
 import { CircleAlert, Copy, Droplets, ExternalLink, LogOut, Wallet } from 'lucide-react'
 import { explorerAddr, MARKET_SYMBOL, sol, usd } from '../config'
 import { compactUsd, short } from '../format'
+import { PRIVATE_STOPS_UPGRADING } from '../ghost'
 import type { Shroud } from '../hooks/useShroud'
 import type { MarketStats } from '../marketApi'
 
@@ -133,7 +134,7 @@ export function Notices({ app }: { app: Shroud }) {
       )}
       {app.rpcErr && <Callout.Root size="1" color="amber"><Callout.Icon><CircleAlert size={15} /></Callout.Icon><Callout.Text><Tooltip content={app.rpcErr}><Text tabIndex={0}>Devnet RPC unavailable. Retrying…</Text></Tooltip></Callout.Text></Callout.Root>}
       {app.market === null && <Callout.Root size="1" color="gray"><Callout.Icon><CircleAlert size={15} /></Callout.Icon><Text>Devnet market unavailable</Text></Callout.Root>}
-      {app.configured === false && <Callout.Root size="1" color="gray"><Callout.Icon><CircleAlert size={15} /></Callout.Icon><Text>Private stops unavailable. Switch off to trade.</Text></Callout.Root>}
+      {app.configured === false && <Callout.Root size="1" color="gray"><Callout.Icon><CircleAlert size={15} /></Callout.Icon><Text>{PRIVATE_STOPS_UPGRADING} Switch off to trade.</Text></Callout.Root>}
     </Flex>
   )
 }

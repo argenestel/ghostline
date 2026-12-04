@@ -80,6 +80,8 @@ pub mod ghostline_mxe {
         client_pubkey: [u8; 32],
         nonce: u128,
         slippage_bps: u16,
+        expected_is_long: bool,
+        expected_epoch: Option<u64>,
     ) -> Result<()> {
         let stop = &mut ctx.accounts.stop;
         require!(
@@ -88,6 +90,10 @@ pub mod ghostline_mxe {
         );
         let trader = &ctx.accounts.trader;
         require!(trader.base_lots != 0, ErrorCode::NoPosition);
+        require!((trader.base_lots > 0) == expected_is_long, ErrorCode::SideMismatch);
+        if let Some(epoch) = expected_epoch {
+            require_eq!(trader.position_epoch, epoch, ErrorCode::EpochMismatch);
+        }
         require!(
             slippage_bps <= ctx.accounts.config.max_slippage_bps,
             ErrorCode::SlippageTooHigh
@@ -177,10 +183,10 @@ pub mod ghostline_mxe {
             .plaintext_bool(stop.armed_is_long)
             .plaintext_u128(first_u128(stop_key.as_array()))
             .build();
-        let callback_accounts = [CallbackAccount {
-            pubkey: stop_key,
-            is_writable: true,
-        }];
+        let callback_accounts = [
+            CallbackAccount { pubkey: stop_key, is_writable: true },
+            CallbackAccount { pubkey: config.key(), is_writable: false },
+        ];
 
         stop.status = PENDING;
         stop.pending_offset = computation_offset;
@@ -228,6 +234,7 @@ pub mod ghostline_mxe {
         .map_err(|_| ErrorCode::InvalidStop)?;
         require_keys_eq!(stop_account.key(), stop_key, ErrorCode::InvalidStop);
 
+        let now = Clock::get()?.slot;
         let output = output.verify_output(
             &ctx.accounts.cluster_account,
             &ctx.accounts.computation_account,
@@ -236,13 +243,21 @@ pub mod ghostline_mxe {
             field_0: CheckStopBoundOutputStruct0 { field_0: fired, field_1: revealed_price, field_2: revealed_is_tp },
         }) = output else {
             stop.status = ARMED;
+            stop.last_check_slot = now;
             stop.clear_pending();
             return stop.try_serialize(&mut data.as_mut());
         };
-        let now = Clock::get()?.slot;
+        if ctx.accounts.config.as_ref().is_none_or(|config| {
+            stop.pending_timed_out(config.pending_timeout_slots, now)
+        }) {
+            stop.status = ARMED;
+            stop.clear_pending();
+            return stop.try_serialize(&mut data.as_mut());
+        }
         if fired {
             stop.status = FIRED;
             stop.fired_mark = stop.pending_mark;
+            stop.last_check_slot = stop.pending_since_slot;
             stop.fired_slot = now;
             stop.revealed_price = revealed_price;
             stop.revealed_is_tp = revealed_is_tp;
@@ -431,6 +446,7 @@ pub struct GhostStop {
     pub pending_since_slot: u64,
     pub pending_mark: u64,
     pub checks: u32,
+    // When a fire is recorded, this holds the slot at which its mark was sampled.
     pub last_check_slot: u64,
     pub last_check_mark: u64,
     pub low_checked_mark: u64,
@@ -490,14 +506,20 @@ impl GhostStop {
             && trader.position_authority == *delegate
     }
 
+    fn pending_timed_out(&self, timeout_slots: u64, now: u64) -> bool {
+        now > self.pending_since_slot.saturating_add(timeout_slots)
+    }
+
     fn require_pending_timeout(&self, config: &Config, now: u64) -> Result<()> {
-        let deadline = self.pending_since_slot.saturating_add(config.pending_timeout_slots);
-        require!(now > deadline, ErrorCode::CheckPending);
+        require!(
+            self.pending_timed_out(config.pending_timeout_slots, now),
+            ErrorCode::CheckPending
+        );
         Ok(())
     }
 
     fn fire_expired(&self, now: u64) -> bool {
-        now > self.fired_slot.saturating_add(FIRE_TTL_SLOTS)
+        now > self.last_check_slot.saturating_add(FIRE_TTL_SLOTS)
     }
 
     fn clear_pending(&mut self) {
@@ -623,6 +645,9 @@ pub struct CheckStopBoundCallback<'info> {
     /// An account closed before the callback arrives is also accepted.
     #[account(mut)]
     pub stop: UncheckedAccount<'info>,
+    // Checks queued before the upgrade lack this account. Their decisions are discarded.
+    #[account(seeds = [CONFIG_SEED], bump = config.bump)]
+    pub config: Option<Box<Account<'info, Config>>>,
 }
 
 #[init_computation_definition_accounts("check_stop_reveal", payer)]
@@ -816,11 +841,30 @@ pub enum ErrorCode {
     StopStillExecutable,
     #[msg("The encryption nonce is not bound to this stop and client public key")]
     InvalidStopNonce,
+    #[msg("The trader's position side differs from the expected side")]
+    SideMismatch,
+    #[msg("The trader's position epoch differs from the expected epoch")]
+    EpochMismatch,
 }
 
 #[cfg(test)]
 mod tests {
     use super::*;
+
+    #[test]
+    fn check_and_fire_deadlines_use_the_sample_slot() {
+        let mut stop = GhostStop::try_from_slice(&[0; GhostStop::INIT_SPACE]).unwrap();
+        let sample = 100;
+        let timeout = 150;
+        stop.pending_since_slot = sample;
+        assert!(!stop.pending_timed_out(timeout, sample + timeout));
+        assert!(stop.pending_timed_out(timeout, sample + timeout + 1));
+
+        stop.last_check_slot = sample;
+        stop.fired_slot = sample + timeout;
+        assert!(!stop.fire_expired(sample + FIRE_TTL_SLOTS));
+        assert!(stop.fire_expired(sample + FIRE_TTL_SLOTS + 1));
+    }
 
     #[test]
     fn close_price_intersects_both_mark_bounds() {
