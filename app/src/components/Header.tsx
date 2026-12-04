@@ -9,6 +9,7 @@ import type { Shroud } from '../hooks/useShroud'
 import type { MarketStats } from '../marketApi'
 import { feedSource, fmtPrice as px, fmtSizeUnit, LOTS_PER_UNIT, market, SESSION_NOTE } from '../markets'
 import { MarketPicker } from './MarketPicker'
+import { Logo } from './Logo'
 
 const navIcons = { Trade: ChartNoAxesCombined, Leaderboard: ListOrdered, Proofs: ShieldCheck } as const
 
@@ -17,11 +18,8 @@ export function Header({ app, view, views }: { app: Shroud; view: string; views:
   const { owner } = app
   return (
     <header className="topbar">
-      <Link className="wordmark" color="gray" href="#trade" aria-label="Shroud trade">
-        <svg width="26" height="26" viewBox="0 0 26 26" fill="none" aria-hidden="true">
-          <path d="M3 11 13 3l10 8-10 8-5-4 5-4 3 2.4M3 16l10 8 10-8" stroke="currentColor" strokeWidth="1.65" strokeLinecap="round" strokeLinejoin="round" />
-        </svg>
-        Shroud
+      <Link className="wordmark" color="gray" href="/" aria-label="Shroud home">
+        <Logo size={25} label={null} />
       </Link>
       <TabNav.Root className="top-nav" color="gray" aria-label="Main navigation" size="2">
         {views.map((name) => {

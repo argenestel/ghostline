@@ -30,8 +30,6 @@ export default defineConfig(({ mode }) => {
     },
     plugins: [anchorDefaultForArcium(), react(), nodePolyfills({ include: ['buffer', 'crypto', 'stream', 'util', 'events', 'vm'], globals: { Buffer: true, process: true } })],
     optimizeDeps: { exclude: ['@arcium-hq/client'] },
-    // Currently public/ only contains the fallback devnet bot registry.
-    publicDir: isDevnet ? 'public' : false,
     server: isDevnet ? { proxy: { '/api': { target: env.SHROUD_API || 'http://129.225.107.145:8787', changeOrigin: true } } } : undefined,
   }
 })

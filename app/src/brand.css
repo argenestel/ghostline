@@ -1,0 +1,27 @@
+:root {
+  color-scheme: dark;
+  background: #0e0e0d;
+  --shroud-ground: #0e0e0d;
+  --shroud-panel: #161514;
+  --shroud-raised: #1e1d1b;
+  --shroud-text: #edebe6;
+  --shroud-muted: #8c8a84;
+  --shroud-cyan: #00a2c7;
+  --shroud-private: #4ccce6;
+  --shroud-long: #3dd68c;
+  --shroud-short: #f2777a;
+  --shroud-font: 'Instrument Sans Variable', system-ui, sans-serif;
+  --shroud-mono: ui-monospace, 'SFMono-Regular', Consolas, monospace;
+  --shroud-tracking: -.065em;
+}
+body { margin: 0; }
+.shroud-logo { display: inline-flex; align-items: center; gap: 8px; line-height: 1; }
+.shroud-logo svg { flex: none; }
+.shroud-loading {
+  display: grid;
+  min-height: 100svh;
+  place-items: center;
+  background: var(--shroud-ground);
+  color: var(--shroud-muted);
+  font: 14px var(--shroud-font);
+}

@@ -1,6 +1,6 @@
 import { useEffect, useState } from 'react'
 
-import { API_BASE, deploymentConfigured } from './config'
+import { API_BASE, deploymentConfigured } from './deployment'
 import { market } from './markets'
 
 export type Timeframe = 60 | 300 | 900 | 3600
@@ -81,5 +81,6 @@ export type MarketRow = {
 /** Every listed market's mark and 24h change, for the market picker. */
 export function useMarketList(enabled: boolean) {
   const poll = usePoll<{ markets: MarketRow[] }>(enabled ? '/markets' : null, 10_000)
-  return { rows: poll.data?.markets ?? null, error: poll.error }
+  const rows = poll.data?.markets
+  return { rows: Array.isArray(rows) ? rows : null, error: poll.error }
 }

@@ -1,6 +1,6 @@
 import { useSyncExternalStore } from 'react'
 import list from './markets.json'
-import { isDevnet } from './config'
+import { isDevnet } from './deployment'
 
 /**
  * Listed venue markets and the one being traded. The choice lives in `?market=` (shareable) and
@@ -39,7 +39,7 @@ export const SESSION_NOTE: Partial<Record<Kind, string>> = {
   fx: 'It trades 24 hours on weekdays.',
 }
 /** Where the devnet mark comes from, for tooltips. */
-export const feedSource = (m = current) => `The ${m.phoenix} mark from Phoenix perps, posted on-chain by the devnet price relayer.`
+export const feedSource = (m = market()) => `The ${m.phoenix} mark from Phoenix perps, posted on-chain by the devnet price relayer.`
 
 const STORAGE_KEY = 'shroud:market'
 const find = (symbol: string | null | undefined) => OFFERED.find((m) => m.symbol === symbol || m.label === symbol || m.ticker === symbol)
@@ -51,15 +51,15 @@ function initial(): Market {
   return find(fromUrl) ?? find(stored) ?? DEFAULT_MARKET
 }
 
-let current = initial()
+let current: Market | undefined
 const listeners = new Set<() => void>()
 
 /** The market being traded. Safe to call anywhere: the trading subtree remounts when it changes. */
-export const market = () => current
+export const market = () => current ??= initial()
 
 export function selectMarket(symbol: string) {
   const next = find(symbol)
-  if (!next || next === current) return
+  if (!next || next === market()) return
   current = next
   try { localStorage.setItem(STORAGE_KEY, next.symbol) } catch { /* private mode */ }
   const url = new URL(window.location.href)
@@ -79,10 +79,10 @@ export const offeredMarkets = () => OFFERED
 export const LOTS_PER_UNIT = 1_000
 
 /** Size in base units from lots, at the market's precision. */
-export const fmtSize = (lots: number, m = current) =>
+export const fmtSize = (lots: number, m = market()) =>
   (lots / LOTS_PER_UNIT).toLocaleString('en-US', { maximumFractionDigits: Math.max(m.sizeDecimals, 3) })
 /** Size with its unit, e.g. "0.250 BTC". */
-export const fmtSizeUnit = (lots: number, m = current) => `${fmtSize(lots, m)} ${m.ticker}`
+export const fmtSizeUnit = (lots: number, m = market()) => `${fmtSize(lots, m)} ${m.ticker}`
 /** A price in micro-USD at the market's precision, e.g. "$97,215" or "$1.17342". */
-export const fmtPrice = (micro: number | bigint, m = current) => '$' + (Number(micro) / 1e6)
+export const fmtPrice = (micro: number | bigint, m = market()) => '$' + (Number(micro) / 1e6)
   .toLocaleString('en-US', { minimumFractionDigits: m.priceDecimals, maximumFractionDigits: m.priceDecimals })
