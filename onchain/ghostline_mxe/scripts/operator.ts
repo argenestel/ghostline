@@ -54,7 +54,9 @@ const ATA_PROGRAM = new PublicKey("ATokenGPvbdGVxr1b2hvZbsiqW5xWH25efTNsLJA8knL"
 const log = (role: string, ...args: unknown[]) => console.log(new Date().toISOString().slice(11, 19), role.padEnd(7), ...args);
 const short = (k: PublicKey) => `${k.toBase58().slice(0, 4)}…${k.toBase58().slice(-4)}`;
 const errText = (e: unknown) => {
-  const s = String((e as { message?: string })?.message ?? e);
+  const raw = (e as { message?: unknown })?.message ?? e;
+  let s = typeof raw === "string" ? raw : String(raw);
+  if (s === "[object Object]") try { s = JSON.stringify(raw); } catch { /* keep the default text */ }
   const m = s.match(/Error Message: ([^.]+)/);
   return m ? m[1] : s.split("\n")[0].slice(0, 160);
 };
@@ -155,7 +157,7 @@ async function keeper(keeperKp: Keypair) {
     inflight.add(key);
     fn()
       .then((sig) => log("keeper", label, short(new PublicKey(key.split(":")[1])), sig.slice(0, 12)))
-      .catch((e) => log("keeper", label, "failed", errText(e)))
+      .catch((e) => log("keeper", label, short(new PublicKey(key.split(":")[1])), "failed", errText(e)))
       .finally(() => inflight.delete(key));
   };
 
