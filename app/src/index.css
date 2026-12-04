@@ -5,8 +5,7 @@
 body { margin: 0; }
 h1, h2, h3, dl, dd { margin: 0; }
 svg { flex-shrink: 0; }
-.label, .market-stats dt, .metric dt, .details dt, .position-summary dt { color: var(--muted); font-size: var(--font-size-1); }
-.key-number { font-size: var(--font-size-3); font-weight: 600; }
+.label, .market-stats dt, .details dt, .position-summary dt { color: var(--muted); font-size: var(--font-size-1); }
 
 .app { display: flex; flex-direction: column; height: 100dvh; }
 .skip-link:not(:focus) { position: absolute; clip-path: inset(50%); }
@@ -65,14 +64,10 @@ svg { flex-shrink: 0; }
 .ticket-form { height: 100%; display: flex; flex-direction: column; }
 .ticket-scroll { flex: 1; }
 .ticket-content { display: grid; gap: 11px; padding: 14px 16px 10px; }
-.full-control { width: 100%; }
 .leverage { display: grid; gap: 3px; }
-.scale-labels { padding-inline: 1px; }
 .decimal-field input { font-size: 17px; font-weight: 550; }
 .decimal-field:has([aria-invalid='true']) { box-shadow: inset 0 0 0 1px var(--tomato-9); }
 .ticket-metrics { padding: 8px 0 0; border-top: 1px solid var(--rule); display: grid; gap: 3px; }
-.metric { display: flex; justify-content: space-between; align-items: baseline; gap: 8px; }
-.metric dd { text-align: end; }
 .presets { display: grid; grid-template-columns: repeat(4, minmax(0, 1fr)); gap: 6px; }
 .funding { padding: 8px 10px; border: 1px solid var(--rule); border-radius: var(--radius-3); }
 
@@ -84,7 +79,7 @@ svg { flex-shrink: 0; }
 .live-dot { width: 6px; height: 6px; border-radius: 50%; background: var(--cyan-9); margin-left: 6px; }
 .tab-content { flex: 1; min-height: 0; }
 .tab-content > .rt-ScrollAreaRoot { height: 100%; }
-.panel-empty, .position-summary, .details, .public-stop-management, .public-record-note, .public-inference { padding: 16px; }
+.panel-empty, .position-summary, .public-record-note, .public-inference { padding: 16px; }
 .position-summary, .position-summary div { display: flex; gap: 8px; align-items: baseline; }
 .position-summary { flex-wrap: wrap; column-gap: 24px; }
 .account-table { white-space: nowrap; }
@@ -92,18 +87,17 @@ svg { flex-shrink: 0; }
 .activity-list { list-style: none; padding: 0; margin: 0; }
 .activity-list li { padding: 10px 16px; border-bottom: 1px solid var(--rule); overflow-wrap: anywhere; }
 .activity-time { margin-inline-start: auto; }
-.details, .public-stop-management { display: grid; gap: 12px; }
+.details { display: grid; gap: 8px; padding: 10px 16px; }
 .public-inference { display: flex; flex-wrap: wrap; align-items: baseline; gap: 4px 12px; }
 .lifecycle { margin: 0; padding: 0 0 8px; display: flex; flex-wrap: wrap; gap: 6px 16px; border-bottom: 1px solid var(--rule); list-style: none; }
 .lifecycle li { display: inline-flex; align-items: center; gap: 4px; color: var(--muted); font-size: var(--font-size-1); }
 .lifecycle li[data-complete], .lifecycle li[aria-current] { color: var(--private); }
 .lifecycle li[aria-current] { font-weight: 700; }
-.details-metrics { display: grid; grid-template-columns: repeat(3, minmax(0, 1fr)); gap: 12px; }
-.keeper-row, .cipher-list, .public-stop-management { border-top: 1px solid var(--rule); }
-.keeper-row, .cipher-list { padding-top: 12px; }
-.cipher-list { display: grid; gap: 6px; }
-.cipher-list dd { overflow-wrap: anywhere; }
-.public-trigger { width: 128px; }
+.details-metrics, .automation-metrics { display: flex; flex-wrap: wrap; gap: 6px 24px; }
+.automation { border-top: 1px solid var(--rule); padding-top: 6px; }
+.automation summary { width: fit-content; cursor: pointer; color: var(--gray-11); }
+.automation summary:hover { color: var(--gray-12); }
+.automation summary:focus-visible { outline: 2px solid var(--gray-8); outline-offset: 2px; }
 .transaction-toast { width: 100%; padding: 14px; border-radius: var(--radius-4); background: var(--raised); color: var(--text); border: 1px solid var(--rule); overflow-wrap: anywhere; }
 
 @media (width < 1200px) {
@@ -121,10 +115,10 @@ svg { flex-shrink: 0; }
   .chart-frame { flex: none; height: 300px; }
   .ticket { border-left: 0; border-top: 1px solid var(--rule); }
   .bottom-panel { min-height: 150px; }
-  .details-metrics { grid-template-columns: repeat(2, minmax(0, 1fr)); }
 }
-/* Empty states sit in the middle of the panel instead of a lone line at the top. */
-.panel-empty { min-height: 140px; display: grid; place-content: center; gap: 4px; text-align: center; font-size: var(--font-size-3); }
+/* Size the Radix content wrapper only for a standalone empty state, not when it shares the panel. */
+.bottom-tabs .rt-ScrollAreaViewport > div:has(> .panel-empty:only-child) { height: 100%; }
+.panel-empty { min-height: 100%; box-sizing: border-box; display: grid; place-content: center; gap: 4px; text-align: center; font-size: var(--font-size-3); }
 .panel-empty small { display: block; margin-top: 4px; font-size: var(--font-size-2); color: var(--muted); max-width: 52ch; }
 
 /* Active account tab: bright label and underline (cyan stays reserved for private stops). */
@@ -233,6 +227,7 @@ svg { flex-shrink: 0; }
   .terminal { display: flex; flex-direction: column; }
   .ticket-content { padding: 12px; }
   .submit-wrap { position: static; padding-inline: 12px; }
+  .panel-empty { min-height: 120px; }
   .tab-content > .trades { height: 240px; }
   .status-bar { flex-wrap: wrap; padding: 6px 12px max(6px, env(safe-area-inset-bottom)); }
 }

@@ -21,7 +21,6 @@ export function StatusBar({ app, stats, indexerOnline }: { app: Shroud; stats: M
       <span className="status-services">
         <Service label="Price feed" live={app.market ? !app.markStale : null} detail="Median SOL/USD of Coinbase, Binance and Kraken, posted on-chain by the devnet relayer." />
         <Service label="Keeper" live={stats ? serviceLive(services, 'keeper', 60_000) : null} detail={`Runs Arcium private-stop checks, executes fired stops and liquidations. ${services ? `${services.keeperChecks} checks since restart.` : ''}`} />
-        <Service label={`Bots${services?.botCount ? ` (${services.botCount})` : ''}`} live={stats ? serviceLive(services, 'bots', 5 * 60_000) : null} detail="Labelled devnet trading bots that keep the market active. Their fills are real on-chain trades and count toward volume." />
         <Service label="Indexer" live={indexerOnline} detail={indexerOnline === false ? 'Indexer offline. Retrying…' : 'Builds candles, volume and the trade feed from on-chain venue events.'} />
       </span>
     </footer>

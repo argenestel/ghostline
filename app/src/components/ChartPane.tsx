@@ -21,13 +21,14 @@ export function ChartPane({ app }: { app: Shroud }) {
   const setTf = (value: Timeframe) => { localStorage.setItem('shroud.chart.tf', String(value)); setTfState(value) }
   const setChartStyle = (value: ChartStyle) => { localStorage.setItem('shroud.chart.style', value); setStyleState(value) }
   const { candles } = useCandles(tf)
-  const { mode, pos, me, liq, natives, live, receipt, attach, trigOk, trig, kind, afterLots, mark, marketObservedAt } = app
+  const { mode, pos, me, liq, natives, live, stopTrigger, attach, trigOk, trig, kind, afterLots, mark, marketObservedAt } = app
   const history = candles?.length ? null : app.history
   const bars = useMemo(() => chartBars(candles, history ?? [], tf, mark, marketObservedAt), [candles, history, tf, mark, marketObservedAt])
   const hasReference = bars.some((bar) => 'c' in bar && bar.ref)
   const entry = pos ? me?.entry : null
-  const receiptPrice = receipt?.price
-  const receiptKind = receipt?.isTp ? 'TP' : 'SL'
+  const stopPrice = stopTrigger?.price
+  const stopKind = stopTrigger?.isTp ? 'TP' : 'SL'
+  const revealed = stopTrigger?.revealed
   const levels = useMemo(() => {
     const list: Level[] = []
     if (entry) list.push({ price: entry, label: 'Entry', kind: 'entry' })
@@ -40,12 +41,10 @@ export function ChartPane({ app }: { app: Shroud }) {
       list.push({ price: trigger, label: labeledStops.length === 0 ? `Public ${kind === 1 ? 'SL' : 'TP'}` : '', kind: 'exposed', axisLabelVisible })
       if (axisLabelVisible) labeledStops.push(trigger)
     }
-    if (live && receiptPrice) list.push({ price: receiptPrice, label: `Private ${receiptKind}`, kind: 'private' })
+    if (stopPrice) list.push({ price: stopPrice, label: `${revealed ? 'Revealed' : 'Private'} ${stopKind}`, kind: 'private' })
     if (mode === 'wallet' && !live && attach && trigOk && afterLots) list.push({ price: trig, label: `${kind === 'sl' ? 'SL' : 'TP'} preview`, kind: 'preview' })
     return list
-  }, [entry, liq, natives, mode, live, receiptPrice, receiptKind, attach, trigOk, afterLots, trig, kind, mark])
-
-  const showPrivate = levels.some((level) => level.kind === 'private' || level.kind === 'preview')
+  }, [entry, liq, natives, mode, live, stopPrice, stopKind, revealed, attach, trigOk, afterLots, trig, kind, mark])
 
   return (
     <section className={styles.root} aria-label={`${MARKET_SYMBOL} chart`}>
@@ -70,7 +69,8 @@ export function ChartPane({ app }: { app: Shroud }) {
         {!!entry && <span className={styles.entryKey}>Entry</span>}
         {!!liq && <span className={styles.liquidationKey}>Liquidation</span>}
         {levels.some((level) => level.kind === 'exposed') && <span className={styles.publicKey}>Public stops</span>}
-        {showPrivate && <span className={styles.privateKey}>{live ? 'Your private stop' : 'Private stop preview'}</span>}
+        {!!stopPrice && <span className={styles.privateKey}>{revealed ? 'Revealed trigger' : 'Your private stop'}</span>}
+        {levels.some((level) => level.kind === 'preview') && <span className={styles.privateKey}>Private stop preview</span>}
         <Link className={styles.attribution} color="gray" href="https://www.tradingview.com/" target="_blank" rel="noreferrer">Lightweight Charts™ © TradingView, Inc.</Link>
       </div>
     </section>

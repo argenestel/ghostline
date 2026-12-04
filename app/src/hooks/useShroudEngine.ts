@@ -17,6 +17,7 @@ export type BotInfo = { owner: string; trader: string; name: string; strategy: s
 export const LIVE = [1, 2, 3]
 export const KEEPER_MIN = 0.005
 export const KEEPER_TOPUP = 0.02
+const SCAN_SOURCES = ['traders', 'privateStops', 'natives', 'proofs'] as const
 const KEEPER_RETRY_MIN_MS = 15_000
 const KEEPER_RETRY_MAX_MS = 300_000
 const KEEPER_ACTIONS = ['check', 'execute', 'retire'] as const
@@ -77,6 +78,8 @@ export function useShroudEngine() {
   const scanning = useRef(false)
   const scanTick = useRef(0)
   const scanSource = useRef(0)
+  const completedScans = useRef(new Set<typeof SCAN_SOURCES[number]>())
+  const proofRefreshPending = useRef(false)
   const lastPollAt = useRef(0)
   const previousStop = useRef<GhostStopState | null>(null)
   const requested = useRef<{ key: string; at: number } | null>(null)
@@ -97,24 +100,30 @@ export function useShroudEngine() {
     const scan = async () => {
       if (document.hidden || scanning.current) return
       scanning.current = true
-      const source = scanSource.current++ % 4
+      const refreshProofs = proofRefreshPending.current
+      proofRefreshPending.current = false
+      const nextSource = () => SCAN_SOURCES[scanSource.current++ % SCAN_SOURCES.length]
+      let source = refreshProofs ? 'proofs' : nextSource()
+      if (!refreshProofs && completedScans.current.size < SCAN_SOURCES.length) {
+        // Round-robin among unfinished sources so one failing RPC can't block the others.
+        while (completedScans.current.has(source)) source = nextSource()
+      }
       try {
         // These scans are market-wide and remain valid if the selected wallet changes.
-        if (source === 0) {
-          setTraders(await venue.fetchAllTraders())
-          setScanned((state) => state.traders ? state : { ...state, traders: true })
-        } else if (source === 1) {
-          setPrivateStops(await ghost.fetchAllStops())
-          setScanned((state) => state.privateStops ? state : { ...state, privateStops: true })
-        } else if (source === 2) {
-          setNatives(await venue.fetchAllNativeStops())
-          setScanned((state) => state.natives ? state : { ...state, natives: true })
-        } else {
-          setProofs(await ghost.fetchAllProofs())
-          setScanned((state) => state.proofs ? state : { ...state, proofs: true })
-        }
-      } catch { /* A later scheduled scan retries. */ }
-      finally { scanning.current = false }
+        if (source === 'traders') setTraders(await venue.fetchAllTraders())
+        else if (source === 'privateStops') setPrivateStops(await ghost.fetchAllStops())
+        else if (source === 'natives') setNatives(await venue.fetchAllNativeStops())
+        else setProofs(await ghost.fetchAllProofs())
+        completedScans.current.add(source)
+        setScanned((state) => state[source] ? state : { ...state, [source]: true })
+      } catch {
+        // Retry an execution refresh on the fast cycle without hiding already loaded proofs.
+        if (refreshProofs) completedScans.current.delete('proofs')
+      } finally {
+        scanning.current = false
+        // An execution may have arrived while this scan was already in flight.
+        if (proofRefreshPending.current) void scan()
+      }
     }
 
     const poll = async () => {
@@ -137,6 +146,9 @@ export function useShroudEngine() {
         const ready = !!currentConfig && ghost.isBoundCompDefFinalized(da)
         if (currentStop && !LIVE.includes(currentStop.status)) forgetReceipt(currentStop)
         if (!currentStop && lastObservedStop) forgetReceipt(lastObservedStop)
+        if (currentStop?.status === 4 && (lastObservedStop?.status !== 4 || keeperStopKey(lastObservedStop) !== keeperStopKey(currentStop))) {
+          proofRefreshPending.current = true
+        }
         lastObservedStop = currentStop
         setSlot(context.slot); setMarket(currentMarket)
         setMe(owner ? venue.decodeTrader(venue.trader, ta?.data) : null); setStop(currentStop)
@@ -157,7 +169,7 @@ export function useShroudEngine() {
         }
 
         const tick = scanTick.current++
-        if (tick < 4 || tick % 5 === 0) void scan()
+        if (proofRefreshPending.current || completedScans.current.size < SCAN_SOURCES.length || tick % 5 === 0) void scan()
       } catch (error) {
         if (!disposed && ++failures >= 3) setRpcErr(errText(error))
       } finally { polling.current = false }
@@ -315,11 +327,14 @@ export function useShroudEngine() {
   }, [keeperOn, stop, market, markStale, keeperBal, slot, ghost, runKeeper, privateCheck, now, canRetireStop, canCheckStop, canExecuteStop, pendingTimedOut])
 
   const receipt = live ? loadReceipt(stop) : null
+  const stopFired = !!stop && (stop.firedSlot > 0 || stop.status === 3 || stop.status === 4)
+  const stopTrigger = stopFired && stop.revealedPrice > 0
+    ? { price: stop.revealedPrice, isTp: stop.revealedIsTp, revealed: true }
+    : receipt ? { price: receipt.price, isTp: receipt.isTp, revealed: false } : null
   const stopBelow = receipt?.isTp ? !stop?.armedIsLong : stop?.armedIsLong
   const stopReached = !!(receipt && stopMatchesPosition && mark && (stopBelow ? mark <= receipt.price : mark >= receipt.price))
   const liq = me && market ? liqPrice(me, market.maintenanceBps) : null
   const upnl = pos ? ((mark - (me?.entry ?? 0)) * pos) / LOTS_PER_SOL / MICRO : 0
-  const myNative = owner ? natives.find((native) => native.trader.equals(venue.trader) && native.active) : undefined
   // Scans lag. Always replace the owner's scanned row, including deletion after clearing a stop.
   const allTraders = useMemo(() => owner ? [...traders.filter((trader) => !trader.address.equals(venue.trader)), ...(me ? [me] : [])] : traders, [traders, venue, me, owner])
   const allPrivateStops = useMemo(() => owner ? [...privateStops.filter((item) => !item.address.equals(ghost.stop)), ...(stop ? [stop] : [])] : privateStops, [privateStops, ghost, stop, owner])
@@ -361,7 +376,6 @@ export function useShroudEngine() {
   const cancelStop = () => stop && run('Canceled private stop', () => ghost.cancel(stop))
   const revoke = () => run('Revoked Shroud’s close permission', () => venue.revoke())
   const clearStop = () => stop && run('Cleared the stop and reclaimed rent', () => ghost.close(stop))
-  const cancelPublicStop = () => run('Canceled public stop', () => venue.cancelNativeStop())
   const copyAddress = async () => {
     if (!owner) return
     try { await navigator.clipboard.writeText(owner.toBase58()); notifications.show({ message: 'Copied wallet address', color: 'long' }) }
@@ -372,10 +386,10 @@ export function useShroudEngine() {
     wallet, disconnect, connecting, mode, owner, venue, ghost, provider,
     tab, setTab, balance, keeperBal, market, marketObservedAt, configured, me, stop, natives, proofs, bots, markStale,
     allTraders, allPrivateStops, scanned, history, rpcErr, slot, busy, keeperWorking, log, keeperOn, setKeeperOn, pendingAt, now,
-    mark, live, receipt, stopReached, pos, liq, upnl, delegated, myNative, oi, livePrivateStops, liveNatives,
+    mark, live, receipt, stopFired, stopTrigger, stopReached, pos, liq, upnl, delegated, oi, livePrivateStops, liveNatives,
     canCheckStop, canExecuteStop, canRetireStop, stopMatchesPosition,
     run, send, keeperTopUp, closePosition, getFunds, withdraw, airdropOwner, fundKeeper,
-    checkNow, executeNow, retireNow, cancelStop, revoke, clearStop, cancelPublicStop, copyAddress,
+    checkNow, executeNow, retireNow, cancelStop, revoke, clearStop, copyAddress,
   }
 }
 

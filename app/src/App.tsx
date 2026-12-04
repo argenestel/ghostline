@@ -12,8 +12,10 @@ import { useMarketStats } from './marketApi'
 
 const views = ['Trade', 'Leaderboard', 'Proofs'] as const
 
-function getView() {
-  return views.find((name) => `#${name.toLowerCase()}` === window.location.hash) ?? 'Trade'
+function getRoute() {
+  const [path, query] = window.location.hash.split('?')
+  const view = views.find((name) => `#${name.toLowerCase()}` === path) ?? 'Trade'
+  return { view, query }
 }
 
 const marketColumnQuery = '(width < 1200px)'
@@ -30,11 +32,11 @@ export default function App() {
   const { data, error } = useMarketStats()
   const stats = error ? null : data
   const indexerOnline = error ? false : data ? true : null
-  const [view, setView] = useState(getView)
+  const [{ view, query }, setRoute] = useState(getRoute)
   useEffect(() => {
     const onHash = () => {
       if (window.location.hash === '#main') return
-      setView(getView())
+      setRoute(getRoute())
       window.scrollTo(0, 0)
     }
     window.addEventListener('hashchange', onHash)
@@ -58,7 +60,7 @@ export default function App() {
         </>
       ) : (
         <main id="main" tabIndex={-1} className="secondary-view">
-          {view === 'Leaderboard' ? <LeaderboardView app={app} /> : <ProofsView app={app} />}
+          {view === 'Leaderboard' ? <LeaderboardView app={app} /> : <ProofsView app={app} query={query} />}
         </main>
       )}
       <StatusBar app={app} stats={stats} indexerOnline={indexerOnline} />

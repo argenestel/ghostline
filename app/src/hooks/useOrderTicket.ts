@@ -137,13 +137,12 @@ export function useOrderTicket(engine: ShroudEngine) {
       return signature
     })
   }
-  const placePublicStop = (price = trig, publicKind: 'sl' | 'tp' = kind, slippage = slip) => run(`Placed a public stop at ${usd(price)}`, () => venue.placeNativeStop(price, publicKind === 'tp' ? 2 : 1, slippage))
 
   return {
     side, setSide, size, setSize, attach, setAttach, kind, setKind, trigger, setTrigger, presetPct, applyPreset, slip, setSlip,
     lots, collateral, equity, fill, notional, leverage, setLeverage, afterLots, marginUsed, liqAfter, immediateLiquidation,
     stopLong, referencePrice, trig, below, trigOk, stopImpact, liquidationWarning, protectLiquidationWarning, submitReason, protectReason, submitLabel, cancelPrivateStop,
     needsWallet, needsCollateral, canClaimCollateral,
-    submitOrder, protectOnly, placePublicStop,
+    submitOrder, protectOnly,
   }
 }

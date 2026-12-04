@@ -135,13 +135,13 @@ export function Notices({ app }: { app: Shroud }) {
       )}
       {app.rpcErr && <Callout.Root size="1" color="amber"><Callout.Icon><CircleAlert size={15} /></Callout.Icon><Callout.Text><Tooltip content={app.rpcErr}><Text tabIndex={0}>Devnet RPC unavailable. Retrying…</Text></Tooltip></Callout.Text></Callout.Root>}
       {app.market === null && <Callout.Root size="1" color="gray"><Callout.Icon><CircleAlert size={15} /></Callout.Icon><Text>Devnet market unavailable</Text></Callout.Root>}
-      {app.configured === false && <Callout.Root size="1" color="gray"><Callout.Icon><CircleAlert size={15} /></Callout.Icon><Text>{PRIVATE_STOPS_UPGRADING} Switch off to trade.</Text></Callout.Root>}
+      {app.configured === false && <Callout.Root size="1" color="gray"><Callout.Icon><CircleAlert size={15} /></Callout.Icon><Callout.Text>{PRIVATE_STOPS_UPGRADING} Turn off Private stop to trade.</Callout.Text></Callout.Root>}
     </Flex>
   )
 }
 
 export function Funding({ app }: { app: Shroud }) {
-  if (app.needsWallet || app.balance === null || app.balance >= 0.02) return null
+  if (app.needsWallet || app.balance === null || app.balance >= 0.025) return null
   return (
     <Flex justify="between" align="center" gap="2" className="funding" role="group" aria-label="Fund devnet wallet">
       <Tooltip content="Wallet balance. SOL covers transaction fees.">

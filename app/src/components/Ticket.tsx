@@ -10,7 +10,7 @@ import { Funding } from './Header'
 
 function orderReason(reason: string) {
   if (reason.startsWith('Estimated fill')) return 'Insufficient margin. Lower the size.'
-  if (reason.startsWith('Get more devnet')) return 'Fund the keeper with devnet SOL.'
+  if (reason.startsWith('Get more devnet')) return 'Get devnet SOL: about 0.025 SOL covers the keeper and fees.'
   return reason
 }
 
@@ -20,7 +20,7 @@ export function Ticket({ app }: { app: Shroud }) {
     side, setSide, size, setSize, attach, setAttach, kind, setKind, trigger, setTrigger, presetPct, applyPreset, slip, setSlip,
     fill, notional, equity, marginUsed, liqAfter, immediateLiquidation, liquidationWarning, protectLiquidationWarning,
     leverage, setLeverage, referencePrice, below, trig, trigOk,
-    live, receipt, stop, stopImpact, pos, submitReason, protectReason, busy, needsWallet, needsCollateral, canClaimCollateral,
+    live, stopTrigger, stop, stopImpact, pos, submitReason, protectReason, busy, needsWallet, needsCollateral, canClaimCollateral,
   } = app
   const value = fill ? dollars(notional) : '—'
   const impact = !!fill && trigOk
@@ -87,8 +87,8 @@ export function Ticket({ app }: { app: Shroud }) {
               {live && stop ? (
                 <>
                   <Flex justify="between" align="baseline" gap="2">
-                    <Text className="label">{receipt ? receipt.isTp ? 'Take-profit' : 'Stop-loss' : 'Encrypted trigger'}</Text>
-                    {receipt && <Text className="ticket-number private">{usd(receipt.price)}</Text>}
+                    <Text className="label">{stopTrigger ? stopTrigger.isTp ? 'Take-profit' : 'Stop-loss' : app.stopFired ? 'Revealed trigger' : 'Encrypted trigger'}</Text>
+                    {stopTrigger && <Text className={stopTrigger.revealed ? 'ticket-number' : 'ticket-number private'}>{usd(stopTrigger.price)}</Text>}
                   </Flex>
                   {app.cancelPrivateStop && <Text size="1" className="muted">This order also cancels the private stop.</Text>}
                   <Button color="gray" variant="surface" type="button" onClick={() => { app.setTab('stop'); document.getElementById('account-tabs')?.scrollIntoView({ block: 'nearest' }) }}>View private stop</Button>

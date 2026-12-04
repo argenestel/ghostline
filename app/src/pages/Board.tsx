@@ -3,6 +3,7 @@ import { Badge, Button, Heading, Link, SegmentedControl, Skeleton, Table, Toolti
 import { explorerAddr, explorerTx, sol, usd } from '../config'
 import { money, short } from '../format'
 import { hex, type ProofState } from '../ghost'
+import { findStopProof } from '../proofRoute'
 import { unrealized } from '../venue'
 import type { Shroud } from '../hooks/useShroud'
 import s from './Board.module.css'
@@ -50,7 +51,7 @@ export function LeaderboardView({ app }: { app: Shroud }) {
       <div className={s.head}>
         <div>
           <Heading as="h1" size="5" id="board-title">Leaderboard</Heading>
-          <p className={s.lede}>{app.scanned.traders ? `${rows.length} traders · ${volumeUsd(volume)} traded on devnet` : 'Devnet traders'}</p>
+          <p className={s.lede}>{app.scanned.traders ? `${rows.length} ${rows.length === 1 ? 'trader' : 'traders'} · ${volumeUsd(volume)} traded on devnet` : 'Devnet traders'}</p>
         </div>
         <SegmentedControl.Root size="1" aria-label="Who to show" value={peopleOnly ? 'people' : 'all'} onValueChange={(value) => setPeopleOnly(value === 'people')}>
           <SegmentedControl.Item value="all">Everyone</SegmentedControl.Item>
@@ -98,13 +99,27 @@ export function LeaderboardView({ app }: { app: Shroud }) {
   )
 }
 
-export function ProofsView({ app }: { app: Shroud }) {
+export function ProofsView({ app, query }: { app: Shroud; query?: string }) {
   const trader = useTraderFilter()
   const [open, setOpen] = useState<number | null>(null)
   const proofs = useMemo(() => trader ? app.proofs.filter((proof) => proof.trader.toBase58() === trader) : app.proofs, [app.proofs, trader])
   const name = (key: string) => app.bots.get(key)?.name
+  const params = new URLSearchParams(query)
+  const stop = params.get('stop')
+  if (stop) {
+    const selected = findStopProof(app.proofs, stop, Number(params.get('armed')))
+    const back = () => { setOpen(null); setTraderFilter(null); window.location.hash = '#proofs' }
+    if (selected) return <ProofDetail key={selected.index} app={app} proof={selected} onBack={back} />
+    return (
+      <section className={s.page} aria-labelledby="proof-title">
+        <Button type="button" size="1" color="gray" variant="surface" mb="2" onClick={back}>Back to proofs</Button>
+        <Heading as="h1" size="5" id="proof-title">Stop proof</Heading>
+        <p className={s.empty} role="status">{app.scanned.proofs ? 'Proof not available yet.' : 'Loading proof…'}</p>
+      </section>
+    )
+  }
   const selected = open === null ? undefined : app.proofs.find((proof) => proof.index === open)
-  if (selected) return <ProofDetail app={app} proof={selected} onBack={() => setOpen(null)} />
+  if (selected) return <ProofDetail key={selected.index} app={app} proof={selected} onBack={() => setOpen(null)} />
 
   return (
     <section className={s.page} aria-labelledby="proofs-title">
@@ -240,7 +255,7 @@ function ProofDetail({ app, proof, onBack }: { app: Shroud; proof: ProofState; o
           : (
             <>
               <p className={s.verdict} data-tone={leaks ? 'short' : 'long'}>
-                {leaks ? `Found the level in ${leaks} of ${scan.before.length} transactions before the fire.` : `Not found in any of the ${scan.before.length} transactions before the fire.`}
+                {leaks ? `Found the level in ${leaks} of ${scan.before.length} transactions before the stop fired.` : `Not found in any of the ${scan.before.length} transactions before the stop fired.`}
               </p>
               <ul className={s.txList}>
                 {scan.before.map((item) => (

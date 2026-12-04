@@ -166,8 +166,9 @@ export function Chart(props: ChartProps) {
   }, [style])
 
   useLayoutEffect(() => {
+    const instance = chart.current
     const main = style === 'line' ? lineSeries.current : candleSeries.current
-    if (!main || !host.current) return
+    if (!instance || !main || !host.current) return
     const css = getComputedStyle(host.current)
     const lines: IPriceLine[] = levels.filter((level) => level.price > 0).map((level) => {
       const isPrivate = level.kind === 'private' || level.kind === 'preview'
@@ -181,7 +182,9 @@ export function Chart(props: ChartProps) {
         title: level.label,
       })
     })
-    return () => { lines.forEach((line) => { try { main.removePriceLine(line) } catch { /* chart already disposed */ } }) }
+    return () => {
+      if (chart.current === instance) lines.forEach((line) => main.removePriceLine(line))
+    }
   }, [levels, style])
 
   useLayoutEffect(() => {

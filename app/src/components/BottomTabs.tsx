@@ -20,7 +20,7 @@ export function BottomTabs({ app, compact }: { app: Shroud; compact: boolean }) 
     ...(compact && { book: <StopBook app={app} embedded /> }),
   }
   return (
-    <section className="bottom-panel" aria-label="Positions and stops">
+    <section className="bottom-panel" id="account-tabs" aria-label="Positions and stops">
       <Tabs.Root value={selected} onValueChange={(value) => app.setTab(value as Tab)} className="bottom-tabs">
         <ScrollArea className="tab-strip" scrollbars="horizontal" type="auto">
           <Tabs.List color="gray" aria-label="Account and market views">

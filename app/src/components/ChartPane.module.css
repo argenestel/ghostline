@@ -2,9 +2,6 @@
 .toolbar { display: flex; gap: 10px; align-items: center; padding: 10px 16px; border-bottom: 1px solid var(--rule); }
 .heading { margin-right: auto; }
 .chartBar { display: flex; align-items: center; gap: 10px; padding: 6px 12px; border-bottom: 1px solid var(--rule); }
-.frame { flex: 1; position: relative; min-width: 0; min-height: 0; }
-.canvas, .empty { position: absolute; inset: 0; }
-.empty { pointer-events: none; }
 .legend { display: flex; align-items: center; flex-wrap: wrap; gap: 6px 18px; min-height: 34px; padding: 5px 16px; border-top: 1px solid var(--rule); color: var(--muted); font-size: 13px; }
 .legend span { display: inline-flex; align-items: center; gap: 7px; }
 .legend span::before { content: ''; width: 14px; border-top: 2px solid var(--text); }
@@ -17,7 +14,6 @@
 .legend .attribution { margin-inline-start: auto; color: var(--muted); font-size: 11px; }
 @media (width < 820px) {
   .chartBar { flex-wrap: wrap; }
-  .frame { flex: none; height: 270px; }
 }
 @media (width < 365px) {
   .toolbar { gap: 6px; padding-inline: 10px; }
