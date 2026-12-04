@@ -5,8 +5,6 @@
 .frame { flex: 1; position: relative; min-width: 0; min-height: 0; }
 .canvas, .empty { position: absolute; inset: 0; }
 .empty { pointer-events: none; }
-.band { position: absolute; left: 0; display: none; align-items: center; padding-left: 12px; pointer-events: none; border-block: 1px dashed var(--cyan-8); background: var(--cyan-a3); }
-.bandLabel { color: var(--private); font-weight: 550; }
 .legend { display: flex; align-items: center; flex-wrap: wrap; gap: 6px 18px; min-height: 34px; padding: 5px 16px; border-top: 1px solid var(--rule); color: var(--muted); font-size: 13px; }
 .legend span { display: inline-flex; align-items: center; gap: 7px; }
 .legend span::before { content: ''; width: 14px; border-top: 2px solid var(--text); }
@@ -17,16 +15,10 @@
 .legend .volumeKey::before { width: 10px; height: 10px; border: 0; background: linear-gradient(90deg, var(--jade-a6) 50%, var(--tomato-a6) 50%); }
 .legend .referenceKey::before { border-color: var(--gray-8); border-top-width: 4px; }
 .legend .attribution { margin-inline-start: auto; color: var(--muted); font-size: 11px; }
-@media (820px <= width < 980px), (width < 550px) {
-  .toolbar { display: grid; grid-template-columns: 1fr auto; }
-  .heading { grid-column: 1 / -1; }
-}
 @media (width < 820px) {
   .chartBar { flex-wrap: wrap; }
   .frame { flex: none; height: 270px; }
 }
 @media (width < 365px) {
   .toolbar { gap: 6px; padding-inline: 10px; }
-  .toolbar :global(.rt-SegmentedControlItemLabel) { padding-inline: 6px; }
-  .toolbar :global(.rt-Button) { padding-inline: 6px; gap: 3px; }
 }

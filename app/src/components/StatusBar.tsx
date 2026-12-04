@@ -15,8 +15,8 @@ export function StatusBar({ app, stats, indexerOnline }: { app: Shroud; stats: M
   const services = stats?.services
   return (
     <footer className="status-bar" aria-label="Venue and service status">
-      <Tooltip content="Orders go to Shroud's devnet perps venue, built with Phoenix-style market orders and delegated position authority. On mainnet, private stops would route to Phoenix perps.">
-        <span className="venue" tabIndex={0}>Venue: Phoenix-style perps <span className="muted">(devnet stand-in)</span></span>
+      <Tooltip content="Shroud's devnet perps venue with Phoenix-style delegated trading. On mainnet, private stops route to Phoenix.">
+        <span className="venue" tabIndex={0}>SOL-PERP · Solana devnet</span>
       </Tooltip>
       <span className="status-services">
         <Service label="Price feed" live={app.market ? !app.markStale : null} detail="Median SOL/USD of Coinbase, Binance and Kraken, posted on-chain by the devnet relayer." />

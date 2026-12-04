@@ -1,24 +1,23 @@
 import { useState } from 'react'
 import { Badge, Button, Code, Flex, Heading, Link, Table, Text } from '@radix-ui/themes'
 import { explorerAddr, MICRO, sol, usd } from '../config'
-import { short } from '../format'
+import { publicStopInference, short } from '../format'
 import { hex } from '../ghost'
 import type { Shroud } from '../hooks/useShroud'
 import { LIVE } from '../hooks/useShroudEngine'
 import { Choice, DecimalField, Help } from './Controls'
 
-export function WatcherRecords({ app }: { app: Shroud }) {
+export function PublicRecords({ app }: { app: Shroud }) {
   const publicStops = new Map(app.natives.filter((stop) => stop.active).map((stop) => [stop.trader.toBase58(), stop]))
-  const encryptedStops = new Map(app.allPrivateStops.filter((stop) => LIVE.includes(stop.status)).map((stop) => [stop.trader.toBase58(), stop]))
-  const records = app.allTraders.filter((trader) => trader.baseLots || publicStops.has(trader.address.toBase58()) || encryptedStops.has(trader.address.toBase58()))
+  const privateStops = new Map(app.allPrivateStops.filter((stop) => LIVE.includes(stop.status)).map((stop) => [stop.trader.toBase58(), stop]))
+  const records = app.allTraders.filter((trader) => trader.baseLots || publicStops.has(trader.address.toBase58()) || privateStops.has(trader.address.toBase58()))
+  const ownTrader = app.owner ? app.venue.trader : null
+  const ownStop = app.live && !app.stop?.revealedPrice ? app.stop : null
   return (
     <>
-      <Flex align="center" justify="between" gap="2" className="watcher-heading">
-        <Heading size="3">Public records</Heading>
-        <Button variant="outline" color="gray" size="2" onClick={() => app.setWatcher(!app.watcher)}>{app.watcher ? 'Show your view' : 'Show watcher view'}</Button>
-      </Flex>
+      <Text as="p" className="public-record-note muted">Position sizes and entries are public. Private triggers stay encrypted until they fire.</Text>
       {records.length ? (
-        <Table.Root className="account-table" size="2" aria-label="Public records">
+        <Table.Root className="account-table" size="2" aria-label="Public record">
           <Table.Header><Table.Row>
             <Table.ColumnHeaderCell>Trader</Table.ColumnHeaderCell>
             <Table.ColumnHeaderCell justify="end">Position</Table.ColumnHeaderCell>
@@ -28,24 +27,27 @@ export function WatcherRecords({ app }: { app: Shroud }) {
           <Table.Body>{records.map((trader) => {
             const address = trader.address.toBase58()
             const native = publicStops.get(address)
-            const encrypted = encryptedStops.get(address)
+            const privateStop = privateStops.get(address)
             const side = trader.baseLots > 0 ? 'Long' : 'Short'
             return (
               <Table.Row key={address}>
-                <Table.Cell><Flex gap="2"><Link color="gray" underline="always" href={explorerAddr(address)} target="_blank" rel="noreferrer">{short(address)}</Link>{!app.watcher && trader.address.equals(app.venue.trader) && <Badge color="gray" variant="outline">Yours</Badge>}</Flex></Table.Cell>
+                <Table.Cell><Flex gap="2"><Link color="gray" underline="always" href={explorerAddr(address)} target="_blank" rel="noreferrer">{short(address)}</Link>{ownTrader?.equals(trader.address) && <Badge color="gray" variant="outline">Yours</Badge>}</Flex></Table.Cell>
                 <Table.Cell justify="end" className={trader.baseLots ? side.toLowerCase() : 'muted'}>{trader.baseLots ? `${side} ${sol(Math.abs(trader.baseLots))} SOL` : 'Flat'}</Table.Cell>
                 <Table.Cell justify="end">{trader.baseLots ? usd(trader.entry) : '—'}</Table.Cell>
                 <Table.Cell justify="end"><Flex justify="end" align="center" gap="2">
                   {native && <Text className="short">Public {native.kind === 1 ? 'SL' : 'TP'} {usd(native.trigger)}</Text>}
-                  {encrypted && <><Text className="private">Private stop</Text><Code color="cyan">{hex(encrypted.ctPrice, 6)}…</Code></>}
-                  {!native && !encrypted && <Text className="muted">No stop</Text>}
+                  {privateStop && (privateStop.revealedPrice
+                    ? <Text>Fired {privateStop.revealedIsTp ? 'TP' : 'SL'} {usd(privateStop.revealedPrice)}</Text>
+                    : <><Text className="private">Private stop</Text><Code color="cyan">{hex(privateStop.ctPrice, 6)}…</Code></>)}
+                  {!native && !privateStop && <Text className="muted">No stop</Text>}
                 </Flex></Table.Cell>
               </Table.Row>
             )
           })}</Table.Body>
         </Table.Root>
-      ) : <Text as="div" className="panel-empty">Nothing public yet<small>Open a position to see exactly what anyone reading the chain learns about it.</small></Text>}
-      <PublicStop app={app} />
+      ) : <Text as="div" className="panel-empty muted">{app.scanned.traders ? 'No public records yet' : 'Loading public records…'}</Text>}
+      {ownStop && <dl className="public-inference"><dt className="label">Public inference</dt><dd>{publicStopInference(ownStop)}</dd></dl>}
+      {app.owner && <PublicStop app={app} />}
     </>
   )
 }
@@ -57,12 +59,12 @@ function PublicStop({ app }: { app: Shroud }) {
   const below = kind === 'sl' ? app.pos > 0 : app.pos < 0
   const valid = trigger > 0 && Number.isSafeInteger(trigger) && (below ? trigger < app.mark : trigger > app.mark)
   return (
-    <section className="public-compare" aria-labelledby="compare-title">
+    <section className="public-stop-management" aria-labelledby="public-stop-title">
       <Flex align="center" gap="2">
-        <Heading id="compare-title" as="h3" size="3">Compare with a public stop</Heading>
+        <Heading id="public-stop-title" as="h2" size="3">Public stops</Heading>
         <Help label="About public stops" text="A public stop exposes its exact trigger price before it fires." />
       </Flex>
-      {!app.pos ? <Text className="muted">Open a position to compare</Text> : app.myNative ? (
+      {!app.pos ? <Text className="muted">Open a position to place a public stop.</Text> : app.myNative ? (
         <Flex justify="between" align="center" gap="2" wrap="wrap">
           <Text className="short">Public {app.myNative.kind === 1 ? 'SL' : 'TP'} {usd(app.myNative.trigger)}</Text>
           <Button variant="outline" color="tomato" disabled={!!app.busy} onClick={() => void app.cancelPublicStop()}>Cancel public stop</Button>

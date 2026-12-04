@@ -1,25 +1,22 @@
-import { Connection, Keypair, Transaction, VersionedTransaction } from '@solana/web3.js'
+import { Connection, Keypair, PublicKey, VersionedTransaction, type Transaction } from '@solana/web3.js'
 import { AnchorProvider } from '@anchor-lang/core'
 import type { AnchorWallet } from '@solana/wallet-adapter-react'
 import { RPC_URL } from './config'
 
-/**
- * Devnet test wallet: a throwaway keypair kept in this browser's localStorage.
- * Never send it anything of real value.
- */
-const KEY = 'ghostline.burner.v1'
+// Preserve the browser's existing keeper key and its devnet SOL balance.
+const KEEPER_KEY = 'ghostline.burner.v1'
 
-export function loadBurner(): Keypair {
+export function loadKeeperKey(): Keypair {
   try {
-    const raw = localStorage.getItem(KEY)
+    const raw = localStorage.getItem(KEEPER_KEY)
     if (raw) return Keypair.fromSecretKey(Uint8Array.from(JSON.parse(raw)))
   } catch { /* fall through and create a new one */ }
   const kp = Keypair.generate()
-  try { localStorage.setItem(KEY, JSON.stringify(Array.from(kp.secretKey))) } catch { /* storage unavailable */ }
+  try { localStorage.setItem(KEEPER_KEY, JSON.stringify(Array.from(kp.secretKey))) } catch { /* storage unavailable */ }
   return kp
 }
 
-export function burnerWallet(kp: Keypair) {
+function keeperWallet(kp: Keypair) {
   const sign = <T extends Transaction | VersionedTransaction>(tx: T): T => {
     if (tx instanceof VersionedTransaction) tx.sign([kp])
     else tx.partialSign(kp)
@@ -36,8 +33,15 @@ export function burnerWallet(kp: Keypair) {
 export const connection = new Connection(RPC_URL, { commitment: 'confirmed', disableRetryOnRateLimit: true })
 
 const OPTS = { commitment: 'confirmed', preflightCommitment: 'confirmed', skipPreflight: false } as const
-export function makeProvider(kp: Keypair) {
-  return new AnchorProvider(connection, burnerWallet(kp), OPTS)
+const rejectSigning = async (): Promise<never> => { throw new Error('Connect a wallet to sign transactions.') }
+export const readonlyProvider = new AnchorProvider(connection, {
+  publicKey: PublicKey.default,
+  signTransaction: rejectSigning,
+  signAllTransactions: rejectSigning,
+}, OPTS)
+
+export function makeKeeperProvider(kp: Keypair) {
+  return new AnchorProvider(connection, keeperWallet(kp), OPTS)
 }
 /** Provider for a connected browser wallet (Phantom, Solflare, Backpack, Jupiter…). */
 export function makeWalletProvider(w: AnchorWallet) {

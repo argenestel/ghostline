@@ -1,4 +1,6 @@
 import type { PublicKey } from '@solana/web3.js'
+import { usd } from './config'
+import type { GhostStopState } from './ghost'
 
 export const short = (key: PublicKey | string) => {
   const value = typeof key === 'string' ? key : key.toBase58()
@@ -18,7 +20,12 @@ export function errText(error: unknown): string {
   if (anchorMessage) return anchorMessage
   const message = detail?.message ?? String(error)
   if (/User rejected|rejected the request/i.test(message)) return 'You declined the request in your wallet.'
-  if (/429/.test(message)) return 'Devnet is rate limiting requests. Try again in a few seconds.'
+  if (/429/.test(message)) return 'Devnet is rate limiting requests. Retry in a few seconds.'
   return message.length > 200 ? message.slice(0, 200) + '…' : message
 }
 export const compactUsd = (value: number) => '$' + new Intl.NumberFormat(undefined, { notation: 'compact', maximumFractionDigits: 1 }).format(value)
+
+export function publicStopInference(stop: GhostStopState) {
+  const bound = stop.armedIsLong ? stop.lowChecked : stop.highChecked
+  return stop.checks && bound > 0 ? `If it is a stop-loss, the trigger is ${stop.armedIsLong ? 'below' : 'above'} ${usd(bound)}.` : 'No checked bound.'
+}

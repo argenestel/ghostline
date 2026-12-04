@@ -43,7 +43,7 @@ export function Ticket({ app }: { app: Shroud }) {
               <Heading as="h2" size="4" id="ticket-heading">Market order</Heading>
               <Badge color="gray" variant="outline" radius="full">dUSDC collateral</Badge>
             </Flex>
-            {needsCollateral && (
+            {!needsWallet && needsCollateral && (
               <Box className="ticket-funding">
                 <Flex justify="between" align="center" gap="2" wrap="wrap">
                   {equityRow}
@@ -87,8 +87,8 @@ export function Ticket({ app }: { app: Shroud }) {
               {live && stop ? (
                 <>
                   <Flex justify="between" align="baseline" gap="2">
-                    <Text className="label">{receipt && !app.watcher ? receipt.isTp ? 'Take-profit' : 'Stop-loss' : 'Encrypted trigger'}</Text>
-                    {receipt && !app.watcher && <Text className="ticket-number private">{usd(receipt.price)}</Text>}
+                    <Text className="label">{receipt ? receipt.isTp ? 'Take-profit' : 'Stop-loss' : 'Encrypted trigger'}</Text>
+                    {receipt && <Text className="ticket-number private">{usd(receipt.price)}</Text>}
                   </Flex>
                   {app.cancelPrivateStop && <Text size="1" className="muted">This order also cancels the private stop.</Text>}
                   <Button color="gray" variant="surface" type="button" onClick={() => { app.setTab('stop'); document.getElementById('account-tabs')?.scrollIntoView({ block: 'nearest' }) }}>View private stop</Button>
@@ -131,17 +131,14 @@ export function Ticket({ app }: { app: Shroud }) {
         <div className="submit-wrap">
           {!needsCollateral && <>{equityRow}<Funding app={app} /></>}
           {needsWallet ? (
-            <Button size="2" color="gray" variant="solid" highContrast type="button" disabled={app.connecting} onClick={() => setVisible(true)} aria-describedby="order-reason">{app.connecting ? 'Connecting' : 'Connect wallet'}</Button>
+            <Button size="2" color="gray" variant="solid" highContrast type="button" disabled={app.connecting} onClick={() => setVisible(true)}>{app.connecting ? 'Connecting…' : 'Connect wallet'}</Button>
           ) : (
             <Button size="2" color={side === 0 ? 'jade' : 'tomato'} highContrast type="submit" disabled={!!submitReason} aria-describedby={submitReason ? orderWarning ? 'stop-liquidation-warning' : 'order-reason' : undefined}>
               {busy ? 'Transaction pending…' : app.lots > 0 ? `${tradeSide} ${sol(app.lots)} SOL` : `${tradeSide} SOL`}
             </Button>
           )}
-          {submitReason && !orderWarning && (
-            <Flex justify="between" align="center" gap="2" wrap="wrap">
-              <Text className="label" id="order-reason" aria-live="polite">{orderReason(submitReason)}</Text>
-              {needsWallet && <Button size="1" type="button" color="gray" variant="outline" disabled={app.connecting} onClick={app.enableDemoWallet}>Use demo wallet</Button>}
-            </Flex>
+          {!needsWallet && submitReason && !orderWarning && (
+            <Text className="label" id="order-reason" aria-live="polite">{orderReason(submitReason)}</Text>
           )}
         </div>
       </form>

@@ -1,16 +1,17 @@
 import { Badge, Button, Code, Flex, Link, Switch, Text, Tooltip } from '@radix-ui/themes'
 import { Check } from 'lucide-react'
 import { explorerAddr, usd } from '../config'
+import { publicStopInference } from '../format'
 import { fireExpired, hex, STATUS } from '../ghost'
 import type { Shroud } from '../hooks/useShroud'
 import { KEEPER_MIN, KEEPER_TOPUP } from '../hooks/useShroudEngine'
 
 export function PrivateStopDetails({ app }: { app: Shroud }) {
-  const { stop, receipt, live, delegated, watcher, busy, keeperWorking, keeperBal, keeperOn, canCheckStop, canExecuteStop, canRetireStop } = app
+  const { stop, receipt, live, delegated, busy, keeperWorking, keeperBal, keeperOn, canCheckStop, canExecuteStop, canRetireStop } = app
   if (!stop) {
     return (
       <Flex className="panel-empty" direction="column" align="center" gap="3">
-        <Text>No private stop<small>Turn on Private stop in the order ticket. Its trigger is encrypted before it leaves your browser.</small></Text>
+        <Text>No private stop<small>{app.owner ? 'Add a private stop from the order ticket.' : 'Connect a wallet to see your private stop.'}</small></Text>
         {delegated && <Button size="2" variant="outline" color="gray" disabled={!!busy} onClick={() => void app.revoke()}>Revoke permission</Button>}
       </Flex>
     )
@@ -21,9 +22,6 @@ export function PrivateStopDetails({ app }: { app: Shroud }) {
     { label: 'Checking', done: stop.status === 2 || stop.checks > 0 },
     { label: 'Fired', done: stop.firedSlot > 0 }, { label: 'Closed', done: stop.status === 4 },
   ]
-  const isShort = !stop.armedIsLong
-  const checkedBound = isShort ? stop.highChecked : stop.lowChecked
-  const inference = stop.checks && checkedBound > 0 ? `If SL, ${isShort ? 'above' : 'below'} ${usd(checkedBound)}` : 'No checked bound'
   const keeperReady = !keeperWorking && keeperBal >= 0.0002
   const eventLabel = describeStop(stop, app.pendingAt, app.now, app.slot)
   return (
@@ -33,9 +31,9 @@ export function PrivateStopDetails({ app }: { app: Shroud }) {
       </ol>
       <Flex align="center" gap="3" wrap="wrap"><Badge color="cyan">{status}</Badge>{eventLabel && <Text className="muted">{eventLabel}</Text>}</Flex>
       <dl className="details-metrics">
-        <div><dt>Your trigger</dt><dd className={receipt && !watcher ? 'private' : 'muted'}>{!receipt ? 'Receipt unavailable' : watcher ? 'Hidden in watcher view' : `${receipt.isTp ? 'TP' : 'SL'} ${usd(receipt.price)}`}</dd></div>
+        <div><dt>Your trigger</dt><dd className={receipt ? 'private' : 'muted'}>{receipt ? `${receipt.isTp ? 'TP' : 'SL'} ${usd(receipt.price)}` : 'Receipt unavailable'}</dd></div>
         <div><dt>Private checks</dt><dd>{stop.checks}</dd></div>
-        <div><dt>Watcher inference</dt><dd>{inference}</dd></div>
+        <div><dt>Public inference</dt><dd>{publicStopInference(stop)}</dd></div>
         <div><dt>Max slippage</dt><dd>{stop.slippageBps / 100}%</dd></div>
         <div><dt>Trading permission</dt><dd>{delegated ? 'Shroud, close only' : 'Your wallet'}</dd></div>
         <div><dt>Keeper balance</dt><dd>{keeperBal.toFixed(4)} SOL</dd></div>

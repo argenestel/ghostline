@@ -42,7 +42,8 @@ function depth(size: number | undefined, largest: number): CSSProperties {
 }
 
 export function StopBook({ app, embedded = false }: { app: Shroud; embedded?: boolean }) {
-  const { market, allTraders, allPrivateStops, natives, venue, receipt, watcher, scanned } = app
+  const { market, allTraders, allPrivateStops, natives, owner, venue, receipt, scanned } = app
+  const ownTrader = owner ? venue.trader : null
   const publicStops = natives.filter((stop) => stop.active).sort((a, b) => b.trigger - a.trigger)
   const privateStops = allPrivateStops.filter((stop) => LIVE.includes(stop.status))
   const sizes = new Map(allTraders.map((row) => [row.address.toBase58(), Math.abs(row.baseLots)]))
@@ -66,11 +67,11 @@ export function StopBook({ app, embedded = false }: { app: Shroud; embedded?: bo
       <StopRows label="Public stops" count={publicStops.length} scanned={scanned.natives}>
         {publicStops.map((stop) => {
           const size = sizes.get(stop.trader.toBase58())
-          const owner = stop.trader.equals(venue.trader) ? 'Yours' : short(stop.trader)
+          const trader = ownTrader?.equals(stop.trader) ? 'Yours' : short(stop.trader)
           const kind = stop.kind === 1 ? 'SL' : 'TP'
           return (
             <Table.Row key={stop.address.toBase58()} className="book-depth" style={depth(size, largest)}>
-              <Table.Cell>{owner}</Table.Cell>
+              <Table.Cell>{trader}</Table.Cell>
               <Table.Cell justify="end" className="short"><Text className="label">{kind}</Text> {usd(stop.trigger)}</Table.Cell>
               <Table.Cell justify="end">{size === undefined ? '—' : size === 0 ? <Text className="muted">flat</Text> : sol(size)}</Table.Cell>
             </Table.Row>
@@ -80,7 +81,7 @@ export function StopBook({ app, embedded = false }: { app: Shroud; embedded?: bo
       <StopRows label="Private stops" encrypted count={privateStops.length} scanned={scanned.privateStops}>
         {privateStops.map((stop) => {
           const address = stop.address.toBase58()
-          const yours = stop.trader.equals(venue.trader) && !watcher
+          const yours = ownTrader?.equals(stop.trader)
           const price = yours && receipt?.stop === address ? receipt.price : null
           const size = sizes.get(stop.trader.toBase58())
           return (
@@ -102,7 +103,7 @@ export function StopBook({ app, embedded = false }: { app: Shroud; embedded?: bo
         <>
           <Flex className="book-top" justify="between" align="center">
             <Heading as="h2" size="3">Stop book</Heading>
-            <Help label="About the stop book" text="Public triggers are visible on-chain. Only Your view can reveal your private trigger, using its local receipt." />
+            <Help label="About the stop book" text="Public triggers are visible on-chain. Your private trigger appears when its receipt is available in this browser." />
           </Flex>
           <ScrollArea className="book-scroll" type="auto" scrollbars="vertical">{content}</ScrollArea>
         </>

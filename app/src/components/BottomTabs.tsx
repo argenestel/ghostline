@@ -6,16 +6,16 @@ import type { Shroud } from '../hooks/useShroud'
 import type { Tab } from '../types'
 import { Positions } from './Positions'
 import { PrivateStopDetails } from './PrivateStopDetails'
+import { PublicRecords } from './PublicRecords'
 import { StopBook } from './StopBook'
 import { Trades } from './Trades'
-import { WatcherRecords } from './WatcherRecords'
 
 export function BottomTabs({ app, compact }: { app: Shroud; compact: boolean }) {
   const selected = !compact && (app.tab === 'book' || app.tab === 'trades') ? 'positions' : app.tab
   const panels: Partial<Record<Tab, ReactNode>> = {
     positions: <Positions app={app} />,
     stop: <PrivateStopDetails app={app} />,
-    watch: <WatcherRecords app={app} />,
+    public: <PublicRecords app={app} />,
     activity: <Activity log={app.log} />,
     ...(compact && { book: <StopBook app={app} embedded /> }),
   }
@@ -27,7 +27,7 @@ export function BottomTabs({ app, compact }: { app: Shroud; compact: boolean }) 
             <Tabs.Trigger value="positions">Positions <Text className="tab-count">{app.pos ? 1 : 0}</Text></Tabs.Trigger>
             {compact && <Tabs.Trigger value="trades">Trades</Tabs.Trigger>}
             <Tabs.Trigger value="stop">Private stop {app.live && <span role="img" aria-label="Live" className="live-dot" />}</Tabs.Trigger>
-            <Tabs.Trigger value="watch">What watchers see</Tabs.Trigger>
+            <Tabs.Trigger value="public">Public record</Tabs.Trigger>
             <Tabs.Trigger value="activity">Activity</Tabs.Trigger>
             {compact && <Tabs.Trigger value="book">Stop book</Tabs.Trigger>}
           </Tabs.List>

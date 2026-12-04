@@ -5,7 +5,7 @@ import { stopStatusLabel } from '../ghost'
 import type { Shroud } from '../hooks/useShroud'
 
 export function Positions({ app }: { app: Shroud }) {
-  const { busy, closePosition, collateral, equity, liq, live, mark, market, me, receipt, setTab, stop, upnl, watcher } = app
+  const { busy, closePosition, collateral, equity, liq, live, mark, market, me, owner, receipt, setTab, stop, upnl } = app
   const pnlTone = upnl > 0 ? 'long' : upnl < 0 ? 'short' : undefined
   const pnl = upnl ? money(upnl) : dollars(0)
   return (
@@ -34,7 +34,7 @@ export function Positions({ app }: { app: Shroud }) {
               {stop && (live || stop.status === 6) ? (
                 <Button size="1" variant="ghost" color="cyan" onClick={() => setTab('stop')}>
                   <Badge color={stop.status === 6 ? 'gray' : 'cyan'}>{stopStatusLabel(stop, app.slot)}</Badge>
-                  {receipt && !watcher && `${receipt.isTp ? 'TP' : 'SL'} ${usd(receipt.price)}`}
+                  {receipt && `${receipt.isTp ? 'TP' : 'SL'} ${usd(receipt.price)}`}
                 </Button>
               ) : <Text className="muted">Unprotected</Text>}
             </Table.Cell>
@@ -48,7 +48,7 @@ export function Positions({ app }: { app: Shroud }) {
       ) : (
         <Text as="div" className="panel-empty">
           No open position
-          <small>{me?.collateral ? 'Pick Long or Short in the order ticket.' : 'Get 10,000 dUSDC in the order ticket, then pick Long or Short.'}</small>
+          <small>{!owner ? 'Connect a wallet to see your positions.' : me?.collateral ? 'Open a position from the order ticket.' : 'Add dUSDC collateral from the order ticket.'}</small>
         </Text>
       )}
     </>

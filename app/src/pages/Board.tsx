@@ -39,10 +39,10 @@ export function LeaderboardView({ app }: { app: Shroud }) {
     .filter((trader) => trader.trades > 0)
     .map((trader) => {
       const key = trader.address.toBase58()
-      return { trader, key, pnl: (trader.realizedPnl + unrealized(trader, app.mark)) / 1e6, bot: app.bots.get(key), fired: fired.get(key) ?? 0, you: trader.address.equals(app.venue.trader) }
+      return { trader, key, pnl: (trader.realizedPnl + unrealized(trader, app.mark)) / 1e6, bot: app.bots.get(key), fired: fired.get(key) ?? 0, you: !!app.owner && trader.address.equals(app.venue.trader) }
     })
     .filter((row) => !peopleOnly || !row.bot)
-    .sort((a, b) => b.pnl - a.pnl), [app.allTraders, app.mark, app.bots, app.venue, fired, peopleOnly])
+    .sort((a, b) => b.pnl - a.pnl), [app.allTraders, app.mark, app.bots, app.owner, app.venue, fired, peopleOnly])
   const volume = rows.reduce((sum, row) => sum + row.trader.volume, 0) / 1e6
 
   return (
@@ -231,12 +231,12 @@ function ProofDetail({ app, proof, onBack }: { app: Shroud; proof: ProofState; o
         <li><h2>Closed at {usd(proof.fillPrice)}</h2><p>Slot {proof.executedSlot.toLocaleString()}. A reduce-only order capped at {proof.slippageBps / 100}% slippage.</p></li>
       </ol>
       <div className={s.verify}>
-        <h2>Check it yourself</h2>
+        <h2>Transaction verification</h2>
         <p>Search transactions before the stop fired for {usd(proof.triggerPrice)} in instruction bytes and logs.</p>
         {scan.state === 'idle' && <Button type="button" size="1" color="gray" variant="surface" onClick={() => void verify()}>Search transactions</Button>}
         {scan.state === 'running' && <p aria-live="polite">Read {scan.done} of {scan.total} transactions…</p>}
         {scan.state === 'done' && (scan.error
-          ? <><p data-tone="short">Transaction search interrupted.</p><Button type="button" size="1" color="gray" variant="surface" onClick={() => void verify()}>Try again</Button></>
+          ? <><p data-tone="short">Transaction search interrupted.</p><Button type="button" size="1" color="gray" variant="surface" onClick={() => void verify()}>Retry</Button></>
           : (
             <>
               <p className={s.verdict} data-tone={leaks ? 'short' : 'long'}>

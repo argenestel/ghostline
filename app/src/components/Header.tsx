@@ -10,6 +10,7 @@ import type { MarketStats } from '../marketApi'
 
 export function Header({ app, view, views }: { app: Shroud; view: string; views: readonly string[] }) {
   const { setVisible } = useWalletModal()
+  const { owner } = app
   return (
     <header className="topbar">
       <Link className="wordmark" color="gray" href="#trade" aria-label="Shroud trade">
@@ -23,21 +24,21 @@ export function Header({ app, view, views }: { app: Shroud; view: string; views:
       </TabNav.Root>
       <Flex align="center" gap="3" className="wallet-actions">
         <Badge variant="outline" color="gray" radius="full">Devnet</Badge>
-        {app.mode === 'wallet' ? (
+        {owner ? (
           <DropdownMenu.Root>
             <DropdownMenu.Trigger>
               <Button color="gray" variant="surface" aria-label="Wallet actions">
                 {app.wallet?.adapter.icon && <img className="wallet-icon" src={app.wallet.adapter.icon} alt="" />}
-                {short(app.owner)}
+                {short(owner)}
                 <DropdownMenu.TriggerIcon />
               </Button>
             </DropdownMenu.Trigger>
             <DropdownMenu.Content align="end" color="gray" variant="soft">
-              <DropdownMenu.Label>{app.owner.toBase58()}</DropdownMenu.Label>
+              <DropdownMenu.Label>{owner.toBase58()}</DropdownMenu.Label>
               {app.balance !== null && <DropdownMenu.Label>{app.balance.toFixed(3)} SOL</DropdownMenu.Label>}
               <DropdownMenu.Separator />
               <DropdownMenu.Item onSelect={() => void app.copyAddress()}><Copy size={15} /> Copy address</DropdownMenu.Item>
-              <DropdownMenu.Item asChild><Link color="gray" href={explorerAddr(app.owner.toBase58())} target="_blank" rel="noreferrer"><ExternalLink size={15} /> View on Explorer</Link></DropdownMenu.Item>
+              <DropdownMenu.Item asChild><Link color="gray" href={explorerAddr(owner.toBase58())} target="_blank" rel="noreferrer"><ExternalLink size={15} /> View on Explorer</Link></DropdownMenu.Item>
               <DropdownMenu.Item disabled={!!app.busy} onSelect={() => void app.airdropOwner()}><Droplets size={15} /> Get devnet SOL</DropdownMenu.Item>
               <DropdownMenu.Item onSelect={() => void app.disconnect().catch(() => {})}><LogOut size={15} /> Disconnect</DropdownMenu.Item>
             </DropdownMenu.Content>
@@ -143,7 +144,7 @@ export function Funding({ app }: { app: Shroud }) {
   if (app.needsWallet || app.balance === null || app.balance >= 0.02) return null
   return (
     <Flex justify="between" align="center" gap="2" className="funding" role="group" aria-label="Fund devnet wallet">
-      <Tooltip content={`${app.mode === 'wallet' ? 'Connected' : 'Browser'} wallet balance. SOL covers transaction fees.`}>
+      <Tooltip content="Wallet balance. SOL covers transaction fees.">
         <Text className="label" tabIndex={0}>{app.balance.toFixed(4)} SOL</Text>
       </Tooltip>
       <Flex align="center" gap="2">

@@ -19,9 +19,7 @@ export function useOrderTicket(engine: ShroudEngine) {
   // While a preset distance is selected, the trigger follows the estimated entry; typing a price detaches it.
   const [presetPct, setPresetPct] = useState<number | null>(3)
   const [slip, setSlip] = useState(100)
-  const [useDemoWallet, setUseDemoWallet] = useState(false)
-  // The engine always has a local key for the keeper. Trade with it only when opted in or already registered.
-  const needsWallet = mode === 'demo' && !useDemoWallet && !me
+  const needsWallet = mode === 'readonly'
 
   const lots = Math.round(Number(size) * LOTS_PER_SOL) || 0
   const collateral = me?.collateral ?? 0
@@ -103,7 +101,7 @@ export function useOrderTicket(engine: ShroudEngine) {
   const protectBelow = kind === 'sl' ? pos > 0 : pos < 0
   const currentLiquidation = me && !needsCollateral && liq !== null && (pos > 0 ? liq < me.entry : liq > me.entry) ? liq : null
   const protectLiquidationWarning = stopLiquidationWarning(currentLiquidation, pos > 0)
-  const protectReason = busy ? 'Your transaction is pending.' : !pos ? 'Open a position first.'
+  const protectReason = needsWallet ? 'Wallet disconnected.' : busy ? 'Your transaction is pending.' : !pos ? 'Open a position first.'
     : markStale ? 'Price feed paused. Private stops resume when the next price lands.'
     : configured !== true ? PRIVATE_STOPS_UPGRADING
     : balance === null || balance < ORDER_SOL_MIN ? 'Get devnet SOL to cover transaction fees.'
@@ -145,7 +143,7 @@ export function useOrderTicket(engine: ShroudEngine) {
     side, setSide, size, setSize, attach, setAttach, kind, setKind, trigger, setTrigger, presetPct, applyPreset, slip, setSlip,
     lots, collateral, equity, fill, notional, leverage, setLeverage, afterLots, marginUsed, liqAfter, immediateLiquidation,
     stopLong, referencePrice, trig, below, trigOk, stopImpact, liquidationWarning, protectLiquidationWarning, submitReason, protectReason, submitLabel, cancelPrivateStop,
-    needsWallet, needsCollateral, canClaimCollateral, enableDemoWallet: () => setUseDemoWallet(true),
+    needsWallet, needsCollateral, canClaimCollateral,
     submitOrder, protectOnly, placePublicStop,
   }
 }

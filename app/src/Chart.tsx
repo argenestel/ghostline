@@ -19,21 +19,20 @@ import {
 import { MARKET_SYMBOL, MICRO } from './config'
 import type { ChartBar } from './chartData'
 import type { Timeframe } from './marketApi'
-import type { Band, Level } from './types'
+import type { Level } from './types'
 
 export type ChartStyle = 'candles' | 'line'
 type ChartProps = {
   bars: ChartBar[]; tf: Timeframe; style: ChartStyle
-  levels: Level[]; band: Band; mark: number; loading: boolean
+  levels: Level[]; mark: number; loading: boolean
 }
 
 const LEVEL_COLORS = { entry: '--muted', liq: '--liquidation', private: '--private', exposed: '--short', preview: '--private' }
 const FONT = 'Instrument Sans Variable, system-ui, sans-serif'
 
 export function Chart(props: ChartProps) {
-  const { bars, tf, style, levels, band, loading } = props
+  const { bars, tf, style, levels, loading } = props
   const host = useRef<HTMLDivElement>(null)
-  const overlay = useRef<HTMLDivElement>(null)
   const chart = useRef<IChartApi | null>(null)
   const candleSeries = useRef<ISeriesApi<'Candlestick'> | null>(null)
   const lineSeries = useRef<ISeriesApi<'Line'> | null>(null)
@@ -41,7 +40,6 @@ export function Chart(props: ChartProps) {
   const volume = useRef<ISeriesApi<'Histogram'> | null>(null)
   const colors = useRef<Record<string, string>>({})
   const latest = useRef(props)
-  const reposition = useRef<() => void>(() => {})
   const renderedTimeframe = useRef<Timeframe | null>(null)
 
   useLayoutEffect(() => { latest.current = props })
@@ -83,13 +81,11 @@ export function Chart(props: ChartProps) {
     const autoscaleInfoProvider = (original: () => AutoscaleInfo | null) => {
       const base = original()
       if (!base?.priceRange) return null
-      const { levels, band, mark } = latest.current
+      const { levels, mark } = latest.current
       // Keep nearby levels in view without letting a far-away liquidation price flatten the candles.
       const center = mark > 0 ? mark / MICRO : base.priceRange.maxValue
       const near = levels.map((level) => level.price / MICRO).filter((price) => Math.abs(price - center) / center < 0.06)
       const values = [base.priceRange.minValue, base.priceRange.maxValue, ...near]
-      if (band?.top) values.push(band.top / MICRO)
-      if (band?.bottom) values.push(band.bottom / MICRO)
       return { ...base, priceRange: { minValue: Math.min(...values, center * 0.995), maxValue: Math.max(...values, center * 1.005) } }
     }
     const priceFormat = { type: 'price' as const, precision: 2, minMove: 0.01 }
@@ -115,46 +111,17 @@ export function Chart(props: ChartProps) {
     volume.current = vol
     renderedTimeframe.current = null
 
-    let frame: number | null = null
-    const positionBand = () => {
-      frame = null
-      const element = overlay.current
-      if (!element) return
-      const band = latest.current.band
-      const main = latest.current.style === 'line' ? line : candle
-      const height = Math.max(0, container.clientHeight - instance.timeScale().height())
-      const top = band?.top ? main.priceToCoordinate(band.top / MICRO) : 0
-      const bottom = band?.bottom ? main.priceToCoordinate(band.bottom / MICRO) : height
-      if (!band || top === null || bottom === null || Math.min(height, bottom) <= Math.max(0, top)) {
-        element.style.display = 'none'
-        return
-      }
-      const start = Math.max(0, top)
-      element.style.display = 'flex'
-      element.style.top = `${start}px`
-      element.style.height = `${Math.min(height, bottom) - start}px`
-      element.style.right = `${instance.priceScale('right').width()}px`
-    }
-    const schedule = () => { frame ??= requestAnimationFrame(positionBand) }
-    reposition.current = schedule
-    const viewport = { updateAllViews: schedule }
-    candle.attachPrimitive(viewport)
     const observer = new ResizeObserver(() => {
       instance.resize(container.clientWidth, container.clientHeight)
-      schedule()
     })
     observer.observe(container)
     void document.fonts?.ready.then(() => {
       if (chart.current === instance) {
         instance.applyOptions({ layout: { fontFamily: FONT } })
-        schedule()
       }
     })
     return () => {
-      if (frame !== null) cancelAnimationFrame(frame)
       observer.disconnect()
-      candle.detachPrimitive(viewport)
-      reposition.current = () => {}
       instance.remove()
       chart.current = null
       candleSeries.current = lineSeries.current = pulse.current = volume.current = null
@@ -190,14 +157,12 @@ export function Chart(props: ChartProps) {
       chart.current?.timeScale().setVisibleLogicalRange({ from: Math.max(0, bars.length - 120), to: bars.length + 6 })
     }
     renderedTimeframe.current = bars.length ? tf : null
-    reposition.current()
   }, [bars, tf])
 
   useLayoutEffect(() => {
     candleSeries.current?.applyOptions({ visible: style === 'candles' })
     lineSeries.current?.applyOptions({ visible: style === 'line' })
     pulse.current?.applyOptions({ visible: style === 'candles' })
-    reposition.current()
   }, [style])
 
   useLayoutEffect(() => {
@@ -223,17 +188,11 @@ export function Chart(props: ChartProps) {
     const main = style === 'line' ? lineSeries.current : candleSeries.current
     if (!main) return
     main.applyOptions({ autoscaleInfoProvider: main.options().autoscaleInfoProvider })
-    reposition.current()
-  }, [band, levels, style])
+  }, [levels, style])
 
   return (
     <Box className="chart-frame">
       <Box className="chart-canvas" ref={host} role="img" aria-label={`${MARKET_SYMBOL} price candles, devnet volume and price levels`} />
-      {band && (
-        <Box className="chart-band" ref={overlay}>
-          <Text className="chart-band-label">{band.label}</Text>
-        </Box>
-      )}
       {!bars.length && (
         <Flex className="chart-empty muted" direction="column" align="center" justify="center" gap="3" role="status">
           {loading && <Skeleton width="84px" height="5px" aria-hidden="true" />}
