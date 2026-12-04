@@ -49,7 +49,7 @@ export function PrivateStopDetails({ app }: { app: Shroud }) {
       </Flex>
       <Flex gap="2" wrap="wrap">
         {app.mode === 'wallet' && keeperBal < KEEPER_MIN && live && <Tooltip content={`Top up the keeper with ${KEEPER_TOPUP} SOL.`}><Button variant="outline" color="gray" disabled={!!busy} onClick={() => void app.fundKeeper()}>Fund keeper</Button></Tooltip>}
-        {canCheck && <Button variant="outline" color="gray" disabled={!keeperReady} onClick={() => void app.checkNow()}>{stop.status === 2 ? 'Retry check' : 'Check now'}</Button>}
+        {canCheck && <Button variant="outline" color="gray" disabled={!keeperReady || app.markStale} onClick={() => void app.checkNow()}>{stop.status === 2 ? 'Retry check' : 'Check now'}</Button>}
         {stop.status === 3 && <Button variant="outline" color="gray" disabled={!keeperReady} onClick={() => void app.executeNow()}>Close now</Button>}
         {live && <Button variant="outline" color="gray" disabled={!!busy} onClick={() => void app.cancelStop()}>Cancel stop</Button>}
         {delegated && !live && <Button variant="outline" color="gray" disabled={!!busy} onClick={() => void app.revoke()}>Revoke permission</Button>}

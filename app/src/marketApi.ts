@@ -33,11 +33,15 @@ function usePoll<T>(path: string | null, everyMs: number): { data: T | null; err
     let timer: ReturnType<typeof setTimeout>
     const tick = async () => {
       try {
-        const data = await get<T>(path, controller.signal)
+        const signal = AbortSignal.any([controller.signal, AbortSignal.timeout(8_000)])
+        const data = await get<T>(path, signal)
+        if (controller.signal.aborted) return
         setState({ data, error: false, at: Date.now(), path })
       } catch {
         if (controller.signal.aborted) return
-        setState((prev) => ({ ...prev, error: true }))
+        setState((prev) => prev.path === path
+          ? { ...prev, error: true }
+          : { data: null, error: true, at: 0, path })
       }
       timer = setTimeout(tick, document.hidden ? everyMs * 4 : everyMs)
     }

@@ -5,9 +5,11 @@ import { liqPrice } from '../venue'
 import { KEEPER_MIN, KEEPER_TOPUP, type ShroudEngine } from './useShroudEngine'
 
 const decimal = (value: string) => value.replace(/[^0-9.]/g, '').replace(/(\..*)\./g, '$1')
+const ORDER_SOL_MIN = 0.002
+const FAUCET_SOL_MIN = 0.003
 
 export function useOrderTicket(engine: ShroudEngine) {
-  const { me, market, markStale, mark, pos, upnl, live, configured, balance, busy, mode, keeperBal, venue, ghost, run, send, keeperTopUp } = engine
+  const { me, market, markStale, mark, pos, liq, upnl, live, configured, balance, busy, mode, keeperBal, venue, ghost, run, send, keeperTopUp } = engine
   const [side, setSide] = useState<0 | 1>(0)
   const [size, updateSize] = useState('10')
   const [attach, setAttach] = useState(true)
@@ -16,13 +18,18 @@ export function useOrderTicket(engine: ShroudEngine) {
   // While a preset distance is selected, the trigger follows the estimated entry; typing a price detaches it.
   const [presetPct, setPresetPct] = useState<number | null>(3)
   const [slip, setSlip] = useState(100)
+  const [useDemoWallet, setUseDemoWallet] = useState(false)
+  // The engine always has a local key for the keeper. Trade with it only when opted in or already registered.
+  const needsWallet = mode === 'demo' && !useDemoWallet && !me
 
   const lots = Math.round(Number(size) * LOTS_PER_SOL) || 0
   const collateral = me?.collateral ?? 0
+  const needsCollateral = collateral <= 0
+  const canClaimCollateral = !needsWallet && !busy && balance !== null && balance >= FAUCET_SOL_MIN
   const equity = collateral / MICRO + upnl
   const fill = market ? Math.floor(mark * (10_000 + (side === 0 ? 1 : -1) * market.halfSpreadBps) / 10_000) : 0
   const notional = lots / LOTS_PER_SOL * fill / MICRO
-  const leverage = equity > 0 ? (lots / LOTS_PER_SOL * mark / MICRO) / equity : 0
+  const leverage = equity > 0 ? notional / equity : 0
   const afterLots = pos + (side === 0 ? lots : -lots)
   const sameSide = !pos || Math.sign(pos) === (side === 0 ? 1 : -1)
   const closedLots = sameSide ? 0 : Math.min(Math.abs(pos), lots)
@@ -34,9 +41,13 @@ export function useOrderTicket(engine: ShroudEngine) {
   const projectedPnl = (mark - afterEntry) * afterLots / LOTS_PER_SOL / MICRO
   const projectedEquity = afterCollateral / MICRO + projectedPnl
   const marginUsed = Math.abs(afterLots) / LOTS_PER_SOL * mark / MICRO * 0.1
-  const liqAfter = market && afterLots && me
+  const liquidation = market && afterLots && me && collateral > 0
     ? liqPrice({ ...me, collateral: afterCollateral, baseLots: afterLots, entry: afterEntry }, market.maintenanceBps)
-    : market && afterLots ? liqPrice({ collateral: afterCollateral, baseLots: afterLots, entry: afterEntry } as Parameters<typeof liqPrice>[0], market.maintenanceBps) : null
+    : null
+  const immediateLiquidation = liquidation !== null
+    ? afterLots > 0 ? liquidation >= afterEntry : liquidation <= afterEntry
+    : !!market && afterLots < 0 && !needsCollateral && afterCollateral <= 0
+  const liqAfter = immediateLiquidation ? null : liquidation
   const stopLong = afterLots ? afterLots > 0 : side === 0
   const referencePrice = fill || mark
   const below = kind === 'sl' ? stopLong : !stopLong
@@ -56,36 +67,46 @@ export function useOrderTicket(engine: ShroudEngine) {
 
   const setSize = (value: string) => updateSize(decimal(value))
   const setLeverage = (value: number) => {
-    if (mark && equity > 0) updateSize(String(Math.floor(equity * Math.min(10, Math.max(0.1, value)) / (mark / MICRO) * LOTS_PER_SOL) / LOTS_PER_SOL))
+    if (fill && equity > 0) updateSize(String(Math.floor(equity * Math.min(10, Math.max(0.1, value)) / (fill / MICRO) * LOTS_PER_SOL) / LOTS_PER_SOL))
   }
   const setTrigger = (value: string) => { setPresetPct(null); updateTrigger(decimal(value)) }
   const applyPreset = (percent: number) => setPresetPct(percent)
 
   const attachStop = attach && !live
+  const stopLiquidationWarning = (price: number | null, isLong: boolean) => (
+    kind === 'sl' && Number.isSafeInteger(trig) && trig > 0 && price !== null && (isLong ? trig < price : trig > price)
+      ? `Liquidation (${usd(price)}) hits before this stop.` : ''
+  )
+  const liquidationWarning = attachStop ? stopLiquidationWarning(liqAfter, stopLong) : ''
   const needsKeeperFunding = mode === 'wallet' && keeperBal < KEEPER_MIN
-  const keeperFundingReason = needsKeeperFunding && balance !== null && balance < KEEPER_TOPUP + 0.002
+  const keeperFundingReason = needsKeeperFunding && balance !== null && balance < KEEPER_TOPUP + ORDER_SOL_MIN
     ? 'Get more devnet SOL to fund the keeper and cover transaction fees.' : ''
   const triggerReason = !trig ? 'Enter a trigger price.' : `Trigger must be ${below ? 'below' : 'above'} ${usd(referencePrice)}.`
-  const submitReason = busy ? 'Your transaction is pending.'
+  const staleReason = 'Price feed paused. Orders resume when the next price lands.'
+  const submitReason = needsWallet ? 'Wallet disconnected.'
+    : markStale ? staleReason
+    : busy ? 'Your transaction is pending.'
     : !market ? 'Waiting for the devnet market.'
     : balance === null ? 'Checking your devnet SOL balance.'
-    : balance < 0.002 ? 'Get devnet SOL to cover transaction fees.'
-    : !me || me.collateral === 0 ? 'Get 10,000 dUSDC from the faucet first.'
-    : markStale ? 'The price feed is behind. Orders reopen when the next price lands.'
+    : balance < (needsCollateral ? FAUCET_SOL_MIN : ORDER_SOL_MIN) ? 'Get devnet SOL to cover transaction fees.'
+    : needsCollateral ? 'Get 10,000 dUSDC from the faucet first.'
     : !Number.isFinite(Number(size)) || lots <= 0 || !Number.isSafeInteger(lots) ? 'Enter a size of at least 0.001 SOL.'
     : Math.abs(Number(size) * LOTS_PER_SOL - lots) > 0.000001 ? 'Use size increments of 0.001 SOL.'
     : afterCollateral < 0 || (marginUsed > projectedEquity && (sameSide || lots > Math.abs(pos))) ? 'Estimated fill uses more than your available margin. Lower the size.'
     : attachStop && configured !== true ? 'Waiting for Shroud on this devnet cluster.'
     : attachStop && !afterLots ? 'A private stop needs an open position.'
+    : liquidationWarning ? liquidationWarning
     : attachStop && !trigOk ? triggerReason
     : attachStop ? keeperFundingReason : ''
   const protectBelow = kind === 'sl' ? pos > 0 : pos < 0
+  const currentLiquidation = me && !needsCollateral && liq !== null && (pos > 0 ? liq < me.entry : liq > me.entry) ? liq : null
   const protectReason = busy ? 'Your transaction is pending.' : !pos ? 'Open a position first.'
+    : markStale ? 'Price feed paused. Private stops resume when the next price lands.'
     : configured !== true ? 'Waiting for Shroud on this devnet cluster.'
-    : balance === null || balance < 0.002 ? 'Get devnet SOL to cover transaction fees.'
+    : balance === null || balance < ORDER_SOL_MIN ? 'Get devnet SOL to cover transaction fees.'
     : live ? 'Your position already has a live private stop.'
     : !Number.isSafeInteger(trig) || trig <= 0 || !(protectBelow ? trig < mark : trig > mark) ? `Trigger must be ${protectBelow ? 'below' : 'above'} ${usd(mark)} for your open position.`
-    : keeperFundingReason
+    : stopLiquidationWarning(currentLiquidation, pos > 0) || keeperFundingReason
   const submitLabel = `${side === 0 ? 'Long' : 'Short'} ${sol(lots)} SOL${attachStop ? ` with private ${kind === 'sl' ? 'SL' : 'TP'}` : ''}`
 
   const submitOrder = () => {
@@ -117,8 +138,9 @@ export function useOrderTicket(engine: ShroudEngine) {
 
   return {
     side, setSide, size, setSize, attach, setAttach, kind, setKind, trigger, setTrigger, presetPct, applyPreset, slip, setSlip,
-    lots, collateral, equity, fill, notional, leverage, setLeverage, afterLots, marginUsed, liqAfter,
-    stopLong, referencePrice, trig, below, trigOk, stopImpact, submitReason, protectReason, submitLabel,
+    lots, collateral, equity, fill, notional, leverage, setLeverage, afterLots, marginUsed, liqAfter, immediateLiquidation,
+    stopLong, referencePrice, trig, below, trigOk, stopImpact, liquidationWarning, submitReason, protectReason, submitLabel,
+    needsWallet, needsCollateral, canClaimCollateral, enableDemoWallet: () => setUseDemoWallet(true),
     submitOrder, protectOnly, placePublicStop,
   }
 }

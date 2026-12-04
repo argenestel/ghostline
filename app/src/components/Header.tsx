@@ -1,11 +1,11 @@
-import { useEffect, useId, useRef, useState, type ReactNode } from 'react'
+import { useEffect, useRef, useState, type ReactNode } from 'react'
 import { useWalletModal } from '@solana/wallet-adapter-react-ui'
 import { Badge, Button, Callout, DropdownMenu, Flex, Link, Skeleton, TabNav, Text, Tooltip } from '@radix-ui/themes'
 import { CircleAlert, Copy, Droplets, ExternalLink, LogOut, Wallet } from 'lucide-react'
 import { explorerAddr, MARKET_SYMBOL, sol, usd } from '../config'
 import { compactUsd, short } from '../format'
 import type { Shroud } from '../hooks/useShroud'
-import { useMarketStats } from '../marketApi'
+import type { MarketStats } from '../marketApi'
 
 export const views = ['Trade', 'Leaderboard', 'Proofs'] as const
 export type View = typeof views[number]
@@ -54,9 +54,10 @@ export function Header({ app, view }: { app: Shroud; view: View }) {
   )
 }
 
-function Stat({ label, value, tone, hint }: { label: string; value: ReactNode; tone?: 'private' | 'short' | 'long'; hint?: string }) {
+function Stat({ label, value, tone, hint, offline }: { label: string; value: ReactNode; tone?: 'private' | 'short' | 'long'; hint?: string; offline?: boolean }) {
   const dt = hint ? <Tooltip content={hint}><span tabIndex={0}>{label}</span></Tooltip> : label
-  return <div><dt>{dt}</dt><dd className={tone}>{value}</dd></div>
+  const dd = offline ? <Tooltip content="Indexer offline"><span tabIndex={0}>—</span></Tooltip> : value
+  return <div><dt>{dt}</dt><dd className={tone}>{dd}</dd></div>
 }
 
 /** Returns 'up' or 'down' for a moment after the value changes, so a tick can flash like a live order book. */
@@ -74,13 +75,13 @@ function useTick(value: number) {
   return tick
 }
 
-export function MarketBar({ app }: { app: Shroud }) {
-  const { data: stats } = useMarketStats()
+export function MarketBar({ app, stats, indexerOnline }: { app: Shroud; stats: MarketStats | null; indexerOnline: boolean | null }) {
   const tick = useTick(app.mark)
   const first = app.history[0]?.price
   const change = stats?.change24h != null ? stats.change24h * 100 : first && app.mark ? (app.mark / first - 1) * 100 : null
   const oi = stats?.openInterest
   const oiTotal = oi ? oi.long + oi.short : 0
+  const offline = indexerOnline === false
   return (
     <section className="market-bar" aria-label="Market overview">
       <Flex className="instrument" align="center" gap="3">
@@ -101,10 +102,10 @@ export function MarketBar({ app }: { app: Shroud }) {
         </Flex>
       </div>
       <dl className="market-stats" aria-label="Market statistics">
-        <Stat label="24h high" value={stats?.high24h ? usd(stats.high24h) : '—'} />
-        <Stat label="24h low" value={stats?.low24h ? usd(stats.low24h) : '—'} />
-        <Stat label="24h volume" hint="Notional of every devnet fill in the last 24 hours, including labelled bots." value={stats ? compactUsd(stats.volume24h) : '—'} />
-        <Stat label="24h trades" value={stats ? stats.trades24h.toLocaleString() : '—'} />
+        <Stat label="24h high" value={stats?.high24h ? usd(stats.high24h) : '—'} offline={offline} />
+        <Stat label="24h low" value={stats?.low24h ? usd(stats.low24h) : '—'} offline={offline} />
+        <Stat label="24h volume" hint="Notional of every devnet fill in the last 24 hours, including labelled bots." value={stats ? compactUsd(stats.volume24h) : '—'} offline={offline} />
+        <Stat label="24h trades" value={stats ? stats.trades24h.toLocaleString() : '—'} offline={offline} />
         <Stat
           label="Open interest"
           hint="Long and short SOL held across all devnet accounts. The venue is the counterparty."
@@ -124,9 +125,16 @@ export function MarketBar({ app }: { app: Shroud }) {
 }
 
 export function Notices({ app }: { app: Shroud }) {
-  if (!app.rpcErr && app.market !== null && app.configured !== false) return null
+  if (!app.markStale && !app.rpcErr && app.market !== null && app.configured !== false) return null
+  const ageMinutes = app.marketObservedAt === null ? 0 : Math.max(0, Math.floor((app.now - app.marketObservedAt) / 60_000))
   return (
     <Flex direction="column" className="notices" aria-live="polite">
+      {app.markStale && (
+        <Callout.Root size="1" color="amber">
+          <Callout.Icon><CircleAlert size={15} /></Callout.Icon>
+          <Callout.Text>Price feed paused. Last mark {usd(app.mark)}, {ageMinutes} min ago. Orders and private-stop checks resume when the next price lands.</Callout.Text>
+        </Callout.Root>
+      )}
       {app.rpcErr && <Callout.Root size="1" color="gray"><Callout.Icon><CircleAlert size={15} /></Callout.Icon><Tooltip content={app.rpcErr}><Text tabIndex={0}>Devnet RPC unavailable. Retrying…</Text></Tooltip></Callout.Root>}
       {app.market === null && <Callout.Root size="1" color="gray"><Callout.Icon><CircleAlert size={15} /></Callout.Icon><Text>Devnet market unavailable</Text></Callout.Root>}
       {app.configured === false && <Callout.Root size="1" color="gray"><Callout.Icon><CircleAlert size={15} /></Callout.Icon><Text>Private stops unavailable. Switch off to trade.</Text></Callout.Root>}
@@ -135,17 +143,13 @@ export function Notices({ app }: { app: Shroud }) {
 }
 
 export function Funding({ app }: { app: Shroud }) {
-  const id = useId()
-  if (app.balance === null || app.balance >= 0.02) return null
+  if (app.needsWallet || app.balance === null || app.balance >= 0.02) return null
   return (
-    <Flex direction="column" gap="2" className="funding" role="group" aria-labelledby={id}>
-      <Flex justify="between" align="center" gap="2">
-        <Text id={id} weight="medium">Fund devnet wallet</Text>
-        <Tooltip content={`${app.mode === 'wallet' ? 'Connected' : 'Browser'} wallet balance. SOL covers transaction fees.`}>
-          <Text className="label" tabIndex={0}>{app.balance.toFixed(4)} SOL</Text>
-        </Tooltip>
-      </Flex>
-      <Flex align="center" gap="2" wrap="wrap">
+    <Flex justify="between" align="center" gap="2" className="funding" role="group" aria-label="Fund devnet wallet">
+      <Tooltip content={`${app.mode === 'wallet' ? 'Connected' : 'Browser'} wallet balance. SOL covers transaction fees.`}>
+        <Text className="label" tabIndex={0}>{app.balance.toFixed(4)} SOL</Text>
+      </Tooltip>
+      <Flex align="center" gap="2">
         <Button size="1" color="gray" variant="surface" asChild><a href="https://faucet.solana.com" target="_blank" rel="noreferrer">Get devnet SOL <ExternalLink size={12} /></a></Button>
         <Tooltip content="Copy wallet address"><Button size="1" color="gray" variant="outline" type="button" aria-label="Copy address" onClick={() => void app.copyAddress()}><Copy size={14} /></Button></Tooltip>
       </Flex>
@@ -154,13 +158,13 @@ export function Funding({ app }: { app: Shroud }) {
 }
 
 export function ChartSimulation({ app }: { app: Shroud }) {
-  // Devnet prices come from the relayer (median of Coinbase, Binance and Kraken); there is no simulator.
+  if (app.markStale) return <Badge color="gray" variant="outline">Stale</Badge>
   return (
     <span
       title="Median SOL/USD from Coinbase, Binance and Kraken, posted on-chain by the devnet price relayer."
-      style={{ fontSize: 14, whiteSpace: 'nowrap', color: app.markStale ? '#f0b90b' : 'inherit', opacity: app.markStale ? 1 : 0.75 }}
+      style={{ fontSize: 14, whiteSpace: 'nowrap', opacity: 0.75 }}
     >
-      {app.markStale ? 'Price feed behind' : '● Live SOL/USD'}
+      ● Live SOL/USD
     </span>
   )
 }

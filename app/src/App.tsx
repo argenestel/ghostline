@@ -8,6 +8,7 @@ import { MarketColumn } from './components/MarketColumn'
 import { StatusBar } from './components/StatusBar'
 import { Ticket } from './components/Ticket'
 import { BottomTabs } from './components/BottomTabs'
+import { useMarketStats } from './marketApi'
 
 function getView(): View {
   return views.find((name) => `#${name.toLowerCase()}` === window.location.hash) ?? 'Trade'
@@ -15,6 +16,9 @@ function getView(): View {
 
 export default function App() {
   const app = useShroud()
+  const { data, error } = useMarketStats()
+  const stats = error ? null : data
+  const indexerOnline = error ? false : data ? true : null
   const [view, setView] = useState(getView)
   useEffect(() => {
     const onHash = () => {
@@ -32,7 +36,7 @@ export default function App() {
       <Header app={app} view={view} />
       {view === 'Trade' ? (
         <>
-          <MarketBar app={app} />
+          <MarketBar app={app} stats={stats} indexerOnline={indexerOnline} />
           <Notices app={app} />
           <main id="main" tabIndex={-1} className="terminal">
             <ChartPane app={app} />
@@ -46,7 +50,7 @@ export default function App() {
           {view === 'Leaderboard' ? <LeaderboardView app={app} onOpenProofs={() => { window.location.hash = '#proofs' }} /> : <ProofsView app={app} />}
         </main>
       )}
-      <StatusBar app={app} />
+      <StatusBar app={app} stats={stats} indexerOnline={indexerOnline} />
     </div>
   )
 }

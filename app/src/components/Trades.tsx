@@ -18,10 +18,10 @@ export function Trades() {
   const { trades, error } = useTrades(80)
   // Fills newer than page load animate once when their row mounts; rows already on screen keep their DOM.
   const [since] = useState(() => Date.now())
-  if (!trades) {
+  if (error || !trades) {
     return (
       <Flex direction="column" gap="3" className="trades-empty" role="status">
-        {error ? <Text className="muted">Trade feed unavailable. Retrying…</Text> : <><Skeleton height="10px" /><Skeleton height="10px" /><Skeleton height="10px" /></>}
+        {error ? <Text className="muted">Trade feed offline. Retrying…</Text> : <><Skeleton height="10px" /><Skeleton height="10px" /><Skeleton height="10px" /></>}
       </Flex>
     )
   }

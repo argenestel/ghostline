@@ -1,4 +1,4 @@
-import { useLayoutEffect, useMemo, useRef } from 'react'
+import { useLayoutEffect, useRef } from 'react'
 import { Box, Flex, Skeleton, Text } from '@radix-ui/themes'
 import {
   CandlestickSeries,
@@ -17,44 +17,21 @@ import {
   type UTCTimestamp,
 } from 'lightweight-charts'
 import { MARKET_SYMBOL, MICRO } from './config'
-import type { Candle, Timeframe } from './marketApi'
-import type { Band, Level, Point } from './types'
+import type { ChartBar } from './chartData'
+import type { Timeframe } from './marketApi'
+import type { Band, Level } from './types'
 
 export type ChartStyle = 'candles' | 'line'
 type ChartProps = {
-  candles: Candle[] | null; tf: Timeframe; style: ChartStyle
-  history: Point[]; levels: Level[]; band: Band; mark: number; observedAt: number | null; loading: boolean
+  bars: ChartBar[]; tf: Timeframe; style: ChartStyle
+  levels: Level[]; band: Band; mark: number; loading: boolean
 }
 
 const LEVEL_COLORS = { entry: '--muted', liq: '--liquidation', private: '--private', exposed: '--short', preview: '--private' }
 const FONT = 'Instrument Sans Variable, system-ui, sans-serif'
 
-/** Buckets the locally kept mark history into candles; used when the indexer API is unreachable. */
-function candlesFromHistory(history: Point[], tf: Timeframe): Candle[] {
-  const ms = tf * 1000
-  const out: Candle[] = []
-  for (const point of [...history].sort((a, b) => a.t - b.t)) {
-    if (!(point.price > 0)) continue
-    const t = Math.floor(point.t / ms) * tf
-    const last = out[out.length - 1]
-    if (last?.t === t) { last.h = Math.max(last.h, point.price); last.l = Math.min(last.l, point.price); last.c = point.price }
-    else out.push({ t, o: last?.c ?? point.price, h: Math.max(last?.c ?? point.price, point.price), l: Math.min(last?.c ?? point.price, point.price), c: point.price, v: 0, vb: 0, vs: 0, n: 0 })
-  }
-  return out.slice(-400)
-}
-
-/** Folds the live on-chain mark into the last candle (or opens the next one) so the chart moves between API polls. */
-function withLiveMark(candles: Candle[], tf: Timeframe, mark: number, observedAt: number | null): Candle[] {
-  if (!candles.length || !(mark > 0) || !observedAt) return candles
-  const t = Math.floor(observedAt / 1000 / tf) * tf
-  const last = candles[candles.length - 1]
-  if (t < last.t) return candles
-  if (t === last.t) return [...candles.slice(0, -1), { ...last, h: Math.max(last.h, mark), l: Math.min(last.l, mark), c: mark }]
-  return [...candles, { t, o: last.c, h: Math.max(last.c, mark), l: Math.min(last.c, mark), c: mark, v: 0, vb: 0, vs: 0, n: 0 }]
-}
-
 export function Chart(props: ChartProps) {
-  const { candles, tf, style, history, levels, band, mark, observedAt, loading } = props
+  const { bars, tf, style, levels, band, loading } = props
   const host = useRef<HTMLDivElement>(null)
   const overlay = useRef<HTMLDivElement>(null)
   const chart = useRef<IChartApi | null>(null)
@@ -65,14 +42,9 @@ export function Chart(props: ChartProps) {
   const colors = useRef<Record<string, string>>({})
   const latest = useRef(props)
   const reposition = useRef<() => void>(() => {})
-  const shape = useRef<{ tf: number; first: number; length: number; source: Candle[] | null } | null>(null)
+  const renderedTimeframe = useRef<Timeframe | null>(null)
 
   useLayoutEffect(() => { latest.current = props })
-
-  const bars = useMemo(() => {
-    const base = candles?.length ? candles : candlesFromHistory(history, tf)
-    return withLiveMark(base, tf, mark, observedAt)
-  }, [candles, history, tf, mark, observedAt])
 
   useLayoutEffect(() => {
     const container = host.current
@@ -141,7 +113,7 @@ export function Chart(props: ChartProps) {
     lineSeries.current = line
     pulse.current = dot
     volume.current = vol
-    shape.current = null
+    renderedTimeframe.current = null
 
     let frame: number | null = null
     const positionBand = () => {
@@ -189,32 +161,35 @@ export function Chart(props: ChartProps) {
     }
   }, [])
 
-  // Data: full reload when the series' shape changes, otherwise update only the live bar.
   useLayoutEffect(() => {
     const candle = candleSeries.current, line = lineSeries.current, dot = pulse.current, vol = volume.current
-    if (!candle || !line || !dot || !vol || !bars.length) return
+    if (!candle || !line || !dot || !vol) return
     const c = colors.current
-    const toCandle = (bar: Candle) => ({
-      time: bar.t as UTCTimestamp, open: bar.o / MICRO, high: bar.h / MICRO, low: bar.l / MICRO, close: bar.c / MICRO,
-      ...(bar.ref ? { color: c.ref, wickColor: c.ref } : {}),
-    })
-    const toLine = (bar: Candle) => ({ time: bar.t as UTCTimestamp, value: bar.c / MICRO })
-    const toVol = (bar: Candle) => ({ time: bar.t as UTCTimestamp, value: bar.v, color: bar.ref ? c.refVol : bar.vb >= bar.vs ? c.upVol : c.downVol })
-    const prior = shape.current
-    const last = bars[bars.length - 1]
-    const sameShape = prior && prior.source === candles && prior.tf === tf && prior.first === bars[0].t && (prior.length === bars.length || prior.length + 1 === bars.length)
-    if (sameShape) {
-      candle.update(toCandle(last)); line.update(toLine(last)); dot.update(toLine(last)); vol.update(toVol(last))
-    } else {
-      candle.setData(bars.map(toCandle)); line.setData(bars.map(toLine)); dot.setData(bars.map(toLine)); vol.setData(bars.map(toVol))
-      if (!prior || prior.tf !== tf) {
-        chart.current?.timeScale().applyOptions({ secondsVisible: false })
-        chart.current?.timeScale().setVisibleLogicalRange({ from: Math.max(0, bars.length - 120), to: bars.length + 6 })
-      }
+    candle.setData(bars.map((bar) => {
+      const time = bar.t as UTCTimestamp
+      return 'c' in bar ? {
+        time, open: bar.o / MICRO, high: bar.h / MICRO, low: bar.l / MICRO, close: bar.c / MICRO,
+        ...(bar.ref ? { color: c.ref, wickColor: c.ref } : {}),
+      } : { time }
+    }))
+    const closes = bars.map((bar) => 'c' in bar ? { time: bar.t as UTCTimestamp, value: bar.c / MICRO } : { time: bar.t as UTCTimestamp })
+    line.setData(closes.map((point, i) => {
+      const next = closes[i + 1]
+      // Lightweight Charts connects line values across whitespace. Hide the segment leaving a gap edge.
+      return 'value' in point && next && !('value' in next) ? { ...point, color: 'transparent' } : point
+    }))
+    dot.setData(closes)
+    vol.setData(bars.map((bar) => {
+      const time = bar.t as UTCTimestamp
+      return 'c' in bar ? { time, value: bar.v, color: bar.ref ? c.refVol : bar.vb >= bar.vs ? c.upVol : c.downVol } : { time }
+    }))
+    if (bars.length && renderedTimeframe.current !== tf) {
+      chart.current?.timeScale().applyOptions({ secondsVisible: false })
+      chart.current?.timeScale().setVisibleLogicalRange({ from: Math.max(0, bars.length - 120), to: bars.length + 6 })
     }
-    shape.current = { tf, first: bars[0].t, length: bars.length, source: candles }
+    renderedTimeframe.current = bars.length ? tf : null
     reposition.current()
-  }, [bars, tf, candles])
+  }, [bars, tf])
 
   useLayoutEffect(() => {
     candleSeries.current?.applyOptions({ visible: style === 'candles' })

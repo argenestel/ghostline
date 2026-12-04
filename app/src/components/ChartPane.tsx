@@ -1,6 +1,7 @@
 import { useMemo, useState } from 'react'
 import { Flex, Heading, SegmentedControl } from '@radix-ui/themes'
 import { Chart, type ChartStyle } from '../Chart'
+import { chartBars } from '../chartData'
 import { useCandles, type Timeframe } from '../marketApi'
 import { MARKET_SYMBOL } from '../config'
 import type { Shroud } from '../hooks/useShroud'
@@ -21,8 +22,10 @@ export function ChartPane({ app }: { app: Shroud }) {
   const setTf = (value: Timeframe) => { localStorage.setItem('shroud.chart.tf', String(value)); setTfState(value) }
   const setChartStyle = (value: ChartStyle) => { localStorage.setItem('shroud.chart.style', value); setStyleState(value) }
   const { candles } = useCandles(tf)
-  const hasReference = !!candles?.some((candle) => candle.ref)
-  const { pos, me, liq, natives, watcher, live, receipt, attach, trigOk, trig, kind, afterLots, stop, mark } = app
+  const { pos, me, liq, natives, watcher, live, receipt, attach, trigOk, trig, kind, afterLots, stop, mark, marketObservedAt } = app
+  const history = candles?.length ? null : app.history
+  const bars = useMemo(() => chartBars(candles, history ?? [], tf, mark, marketObservedAt), [candles, history, tf, mark, marketObservedAt])
+  const hasReference = bars.some((bar) => 'c' in bar && bar.ref)
   const entry = pos ? me?.entry : null
   const receiptPrice = receipt?.price
   const receiptKind = receipt?.isTp ? 'TP' : 'SL'
@@ -72,7 +75,7 @@ export function ChartPane({ app }: { app: Shroud }) {
           <SegmentedControl.Item value="line">Line</SegmentedControl.Item>
         </SegmentedControl.Root>
       </div>
-      <Chart candles={candles} tf={tf} style={chartStyle} history={app.history} levels={levels} band={band} mark={mark} observedAt={app.marketObservedAt} loading={app.market === undefined && !app.rpcErr} />
+      <Chart bars={bars} tf={tf} style={chartStyle} levels={levels} band={band} mark={mark} loading={app.market === undefined && !app.rpcErr} />
       <div className={styles.legend} aria-label="Chart legend">
         <span>Mark</span>
         <span className={styles.volumeKey}>Volume (devnet fills)</span>

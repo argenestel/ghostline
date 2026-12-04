@@ -21,7 +21,9 @@ export function saveHistory(history: Point[]): Point[] {
 }
 
 export function appendHistory(history: Point[], point: Point): Point[] {
-  if (history.at(-1)?.price === point.price) return history
+  const last = history.at(-1)
+  // Keep at least one observation per minute so unchanged live marks don't look like an outage.
+  if (last?.price === point.price && Math.floor(last.t / 60_000) === Math.floor(point.t / 60_000)) return history
   return saveHistory(mergeHistory(history, [point]))
 }
 

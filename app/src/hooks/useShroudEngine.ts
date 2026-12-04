@@ -69,6 +69,7 @@ export function useShroudEngine() {
   const lastPollAt = useRef(0)
   const prevStatus = useRef<number | null>(null)
   const requested = useRef<{ checks: number; at: number } | null>(null)
+  const lastMarkSlot = useRef<number | null>(null)
 
   const push = useCallback((text: string, sig?: string, err = false) => setLog((items) => [{ t: Date.now(), text, sig, err }, ...items].slice(0, 80)), [])
 
@@ -121,10 +122,16 @@ export function useShroudEngine() {
         setMe(venue.decodeTrader(venue.trader, ta?.data)); setStop(ghost.decodeStop(ghost.stop, sa?.data))
         setBalance((wa?.lamports ?? 0) / LAMPORTS_PER_SOL); setBalanceOwner(owner.toBase58()); setKeeperBal((ka?.lamports ?? 0) / LAMPORTS_PER_SOL)
         setConfigured(!!ca); setRpcErr(null); failures = 0
-        if (currentMarket) {
-          const observedAt = Date.now()
-          setMarketObservedAt(observedAt)
-          setHistory((points) => appendHistory(points, { t: observedAt, price: currentMarket.mark }))
+        if (!currentMarket) {
+          lastMarkSlot.current = null
+          setMarketObservedAt(null)
+        } else if (lastMarkSlot.current !== currentMarket.markSlot) {
+          const publishedAt = currentMarket.markPublishTs > 0
+            ? currentMarket.markPublishTs * 1000
+            : Date.now() - Math.max(0, context.slot - currentMarket.markSlot) * 400
+          lastMarkSlot.current = currentMarket.markSlot
+          setMarketObservedAt(publishedAt)
+          setHistory((points) => appendHistory(points, { t: publishedAt, price: currentMarket.mark }))
         }
 
         const tick = scanTick.current++
@@ -199,6 +206,8 @@ export function useShroudEngine() {
   }, [push])
   const send = useCallback((instructions: TransactionInstruction[]) => provider.sendAndConfirm(new Transaction().add(...instructions)), [provider])
   const privateCheck = useCallback(() => { setPendingAt(Date.now()); return ghost.check() }, [ghost])
+  /** Orders and private checks need a mark newer than the market's staleness window. */
+  const markStale = !!market && slot > 0 && slot - market.markSlot > market.maxStalenessSlots
 
   // These rules match the on-chain pending timeout and the standalone keeper.
   useEffect(() => {
@@ -207,7 +216,7 @@ export function useShroudEngine() {
     queueMicrotask(() => {
       if (disposed) return
       if (!keeperOn || !stop || !market || keeperBusy.current || keeperBal < 0.0002) return
-      if (stop.status === 1) {
+      if (stop.status === 1 && !markStale) {
         if (requested.current && requested.current.checks === stop.checks && Date.now() - requested.current.at < 15_000) return
         const outside = stop.checks === 0 || market.mark < stop.lowChecked || market.mark > stop.highChecked
         const stale = slot > 0 && slot - stop.lastCheckSlot > 50
@@ -215,7 +224,7 @@ export function useShroudEngine() {
           requested.current = { checks: stop.checks, at: Date.now() }
           void run(outside ? `Keeper requested a private check at ${usd(market.mark)}` : 'Keeper requested a heartbeat check', privateCheck, true)
         }
-      } else if (stop.status === 2 && slot > stop.pendingSince + PENDING_TIMEOUT_SLOTS) {
+      } else if (stop.status === 2 && !markStale && slot > stop.pendingSince + PENDING_TIMEOUT_SLOTS) {
         if (requested.current && requested.current.checks === -2 && Date.now() - requested.current.at < 15_000) return
         requested.current = { checks: -2, at: Date.now() }
         void run('Keeper replaced a private check that timed out', privateCheck, true)
@@ -226,7 +235,7 @@ export function useShroudEngine() {
       }
     })
     return () => { disposed = true }
-  }, [keeperOn, stop, market, keeperBal, slot, ghost, run, privateCheck, now])
+  }, [keeperOn, stop, market, markStale, keeperBal, slot, ghost, run, privateCheck, now])
 
   const mark = market?.mark ?? 0
   const live = !!stop && LIVE.includes(stop.status)
@@ -256,13 +265,11 @@ export function useShroudEngine() {
   /** Devnet faucet: 10,000 dUSDC straight into collateral (registers the account first if needed). */
   const getFunds = () => run('Added 10,000 dUSDC', async () => send([...(me ? [] : [await venue.registerIx()]), ...await venue.faucetDepositIxs()]))
   const withdraw = (usdc: number) => run(`Withdrew ${usdc.toLocaleString()} dUSDC`, async () => send([await venue.withdrawIx(usdc)]))
-  /** Orders need a mark newer than the market's staleness window; the relayer keeps it fresh. */
-  const markStale = !!market && slot > 0 && slot - market.markSlot > market.maxStalenessSlots
   /** Devnet closed RPC airdrops (HTTP 410), so send people to the official faucet. */
   const airdropOwner = () => { window.open('https://faucet.solana.com', '_blank', 'noopener'); return Promise.resolve() }
   const fundKeeper = () => run(`Funded the in-tab keeper with ${KEEPER_TOPUP} SOL`, () => send([SystemProgram.transfer({ fromPubkey: owner, toPubkey: burner.publicKey, lamports: KEEPER_TOPUP * LAMPORTS_PER_SOL })]))
   const checkNow = () => {
-    if (!stop || keeperBusy.current) return
+    if (!stop || markStale || keeperBusy.current) return
     requested.current = { checks: stop.status === 2 ? -2 : stop.checks, at: Date.now() }; setPendingAt(Date.now())
     return run('Requested a private check', () => ghost.check(), true)
   }
