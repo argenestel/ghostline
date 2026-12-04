@@ -53,6 +53,17 @@ function tagIndexerGaps(candles: Candle[]): SourceBar[] {
   })
 }
 
+function updateClose<T extends Candle>(candle: T, mark: number): T {
+  return { ...candle, h: Math.max(candle.h, mark), l: Math.min(candle.l, mark), c: mark }
+}
+
+/** Fold the Phoenix quote into the last candle without inventing a candle during a session break. */
+export function withPhoenixMark(candles: Candle[] | null, mark: number): Candle[] {
+  const last = candles?.at(-1)
+  if (!candles || !last || !(mark > 0) || last.c === mark) return candles ?? []
+  return [...candles.slice(0, -1), updateClose(last, mark)]
+}
+
 /** Folds in the latest on-chain mark between indexer polls. */
 function withLiveMark(candles: SourceBar[], tf: Timeframe, mark: number, observedAt: number | null): SourceBar[] {
   if (!(mark > 0) || !observedAt) return candles
@@ -61,7 +72,7 @@ function withLiveMark(candles: SourceBar[], tf: Timeframe, mark: number, observe
   if (last && t < last.t) return candles
   const earlier = candles.filter((candle) => candle.t < t)
   if (last?.t === t && !last.ref) {
-    return [...earlier, { ...last, h: Math.max(last.h, mark), l: Math.min(last.l, mark), c: mark }]
+    return [...earlier, updateClose(last, mark)]
   }
   const open = last && !last.ref && t - last.t <= MAX_BRIDGED_INTERVALS * tf ? last.c : mark
   return [...earlier, makeCandle(t, mark, open)]

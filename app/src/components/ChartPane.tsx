@@ -2,9 +2,9 @@ import { useMemo, useState } from 'react'
 import { Badge, Link, SegmentedControl, Text } from '@radix-ui/themes'
 import { ChartCandlestick, ChartLine, ChartNoAxesColumnIncreasing } from 'lucide-react'
 import { Chart, type ChartStyle } from '../Chart'
-import { chartBars } from '../chartData'
+import { chartBars, withPhoenixMark } from '../chartData'
 import { useCandles, type MarkStatus, type Timeframe } from '../marketApi'
-import { isDevnet } from '../config'
+import { isDevnet, isMainnet } from '../config'
 import { market } from '../markets'
 import type { Shroud } from '../hooks/useShroud'
 import type { Level } from '../types'
@@ -30,7 +30,7 @@ export function ChartPane({ app, liveMark = 0, markStatus }: { app?: Shroud; liv
   const { valid, price, kind } = draft ?? orderStop ?? {}
   const bars = useMemo(() => history
     ? chartBars(candles, candles?.length ? [] : history, tf, mark, marketObservedAt ?? null)
-    : candles ?? [], [candles, history, tf, mark, marketObservedAt])
+    : withPhoenixMark(candles, mark), [candles, history, tf, mark, marketObservedAt])
   const hasReference = isDevnet && bars.some((bar) => 'c' in bar && bar.ref)
   const entry = pos ? me?.entry : null
   const stopPrice = live ? stopTrigger?.price : undefined
@@ -64,13 +64,13 @@ export function ChartPane({ app, liveMark = 0, markStatus }: { app?: Shroud; liv
           <SegmentedControl.Item value="candles"><ChartCandlestick aria-hidden="true" />Candles</SegmentedControl.Item>
           <SegmentedControl.Item value="line"><ChartLine aria-hidden="true" />Line</SegmentedControl.Item>
         </SegmentedControl.Root>
-        <span className={styles.status}>
+        <span className={styles.status} data-degraded={isMainnet && (markStatus === 'stale' || markStatus === 'offline') || undefined} role={isMainnet ? 'status' : undefined}>
           {app ? <ChartStatus app={app} /> : markStatus === 'offline' ? <Badge color="gray" variant="soft">Feed offline</Badge>
             : markStatus === 'stale' ? <Badge color="amber" variant="outline">Stale</Badge>
             : markStatus === 'live' && <Text size="1" className="chart-live">Live</Text>}
         </span>
       </div>
-      <Chart bars={bars} tf={tf} style={chartStyle} levels={levels} mark={mark} loading={app ? app.market === undefined && !app.rpcErr : candles === null && !error} />
+      <Chart bars={bars} tf={tf} style={chartStyle} levels={levels} mark={mark} loading={app ? app.market === undefined && !app.rpcErr : candles === null && !error} unavailable={isMainnet && error} />
       <div className={styles.legend} aria-label="Chart legend">
         <span>Mark</span>
         <span className={styles.volumeKey}><ChartNoAxesColumnIncreasing size={12} strokeWidth={3} aria-hidden="true" />Volume</span>

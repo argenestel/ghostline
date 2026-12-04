@@ -29,7 +29,7 @@ async function get<T>(path: string, signal: AbortSignal): Promise<T> {
  * Polls one endpoint; keeps the last good value through errors so the UI never flickers to empty.
  * After errors it retries quickly until the first value arrives, then backs off (up to 4x the interval, at least
  * Phoenix's retry-after). It reports `error` only once
- * the last good value is older than STALE_AFTER_MS, so one rate-limited request does not flash "offline".
+ * the last good value (or the start of polling) is older than STALE_AFTER_MS.
  */
 const STALE_AFTER_MS = 30_000
 function usePoll<T>(path: string | null, everyMs: number, request: (path: string, signal: AbortSignal) => Promise<T> = get): { data: T | null; error: boolean; at: number } {
@@ -37,6 +37,7 @@ function usePoll<T>(path: string | null, everyMs: number, request: (path: string
   useEffect(() => {
     if (!path || (!isMainnet && !deploymentConfigured)) return
     const controller = new AbortController()
+    const started = Date.now()
     let timer: ReturnType<typeof setTimeout>
     let failures = 0
     let loaded = false
@@ -57,9 +58,10 @@ function usePoll<T>(path: string | null, everyMs: number, request: (path: string
         wait = loaded
           ? Math.max(Math.min(everyMs * 4, everyMs * 2 ** (failures - 1)), retryAfter)
           : Math.max(Math.min(8_000, 1_000 * 2 ** (failures - 1)), retryAfter)
-        setState((prev) => prev.path === path
-          ? { ...prev, error: !prev.at || Date.now() - prev.at > STALE_AFTER_MS }
-          : { data: null, error: failures > 1, at: 0, path })
+        setState((prev) => {
+          const current = prev.path === path ? prev : { data: null, at: 0, path }
+          return { ...current, error: Date.now() - (current.at || started) > STALE_AFTER_MS }
+        })
       }
       timer = setTimeout(tick, document.hidden ? wait * 4 : wait)
     }

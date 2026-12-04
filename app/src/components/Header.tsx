@@ -1,6 +1,6 @@
 import { useEffect, useRef, useState, type ReactNode } from 'react'
 import { useWalletModal } from '@solana/wallet-adapter-react-ui'
-import { Badge, Button, Callout, DropdownMenu, Flex, Link, Skeleton, TabNav, Text, Tooltip } from '@radix-ui/themes'
+import { Badge, Button, Callout, DropdownMenu, Flex, Link, Popover, Skeleton, TabNav, Text, Tooltip } from '@radix-ui/themes'
 import { ChartNoAxesCombined, CircleAlert, Copy, Droplets, ExternalLink, Info, ListOrdered, LogOut, ShieldCheck, Wallet } from 'lucide-react'
 import { explorerAddr, isDevnet, PRIVATE_STOPS_UNAVAILABLE } from '../config'
 import { compactUsd, short } from '../format'
@@ -14,7 +14,7 @@ const navIcons = { Trade: ChartNoAxesCombined, Leaderboard: ListOrdered, Proofs:
 
 export function Header({ app, view, views }: { app?: Shroud; view: string; views: readonly (keyof typeof navIcons)[] }) {
   return (
-    <header className="topbar">
+    <header className="topbar" data-single-view={views.length === 1 || undefined}>
       <Link className="wordmark" color="gray" href="#trade" aria-label="Shroud trade">
         <svg width="26" height="26" viewBox="0 0 26 26" fill="none" aria-hidden="true">
           <path d="M3 11 13 3l10 8-10 8-5-4 5-4 3 2.4M3 16l10 8 10-8" stroke="currentColor" strokeWidth="1.65" strokeLinecap="round" strokeLinejoin="round" />
@@ -156,9 +156,14 @@ export function Notices({ app }: { app: Shroud }) {
             {sessionNote ? (
               <>
                 {market().label} is paused (outside trading hours). Last mark {px(app.mark)}, {ageMinutes}m ago.
-                <Tooltip content={sessionNote}>
-                  <span className="notice-info" role="img" tabIndex={0} aria-label="Trading hours"><Info size={14} aria-hidden="true" /></span>
-                </Tooltip>
+                <Popover.Root>
+                  <Popover.Trigger>
+                    <button type="button" className="notice-info" aria-label="Trading hours"><Info size={14} aria-hidden="true" /></button>
+                  </Popover.Trigger>
+                  <Popover.Content size="1" maxWidth="260px" aria-label="Trading hours">
+                    <Text size="1">{sessionNote}</Text>
+                  </Popover.Content>
+                </Popover.Root>
               </>
             ) : (
               <>Price feed paused. Last mark {px(app.mark)}, {ageMinutes} min ago. Orders and private-stop checks resume when the next mark is published.</>

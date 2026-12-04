@@ -4,10 +4,11 @@ import { ChevronDown, Search } from 'lucide-react'
 import { isMainnet } from '../config'
 import { compactUsd } from '../format'
 import { useMarketList } from '../marketApi'
-import { fmtPrice, KIND_LABEL, offeredMarkets, selectMarket, useMarket, type Kind } from '../markets'
+import { fmtPrice, KIND_LABEL, offeredMarkets, selectMarket, useMarket, type Kind, type Market } from '../markets'
+import { phoenixVolumes } from '../phoenix'
 import './MarketBar.css'
 
-const ORDER: Kind[] = ['crypto', 'stock', 'etf', 'commodity', 'fx']
+const ORDER: Kind[] = ['crypto', 'stock', 'etf', 'commodity', 'fx', 'other']
 
 function moveMarketFocus(event: KeyboardEvent<HTMLDivElement>) {
   const { key, altKey, ctrlKey, metaKey, shiftKey } = event
@@ -17,6 +18,7 @@ function moveMarketFocus(event: KeyboardEvent<HTMLDivElement>) {
   const options = Array.from(event.currentTarget.querySelectorAll<HTMLButtonElement>('.market-picker-row'))
   if (!options.length) return
   const index = options.findIndex((option) => option === event.target)
+  if (index === -1 && (key === 'Home' || key === 'End')) return
   const last = options.length - 1
   const next = key === 'Home' ? 0 : key === 'End' ? last
     : key === 'ArrowDown' ? (index === last ? 0 : index + 1)
@@ -31,23 +33,30 @@ export function MarketPicker() {
   const markets = offeredMarkets()
   const [open, setOpen] = useState(false)
   const [query, setQuery] = useState('')
-  const { rows } = useMarketList(open)
+  const [orderedMarkets, setOrderedMarkets] = useState<Market[] | null>(null)
+  const handleOpen = (next: boolean) => {
+    if (next && isMainnet) {
+      // Keep row positions stable while navigating, even when the quotes update.
+      const volumes = phoenixVolumes()
+      setOrderedMarkets([...markets].sort((a, b) => (volumes.get(b.symbol) ?? -1) - (volumes.get(a.symbol) ?? -1)))
+    }
+    if (!next) setQuery('')
+    setOpen(next)
+  }
+  const { rows, error } = useMarketList(open)
   const byMarket = useMemo(() => new Map((rows ?? []).map((row) => [row.symbol, row])), [rows])
   const q = query.trim().toLowerCase()
-  const groups = useMemo(() => {
-    const shown = markets.filter((m) => !q || m.ticker.toLowerCase().includes(q) || m.name.toLowerCase().includes(q))
-    return ORDER.map((kind) => {
-      const group = shown.filter((m) => m.kind === kind)
-      if (isMainnet) group.sort((a, b) => (byMarket.get(b.symbol)?.volume24h ?? -1) - (byMarket.get(a.symbol)?.volume24h ?? -1))
-      return { kind, group }
-    }).filter(({ group }) => group.length > 0)
-  }, [markets, q, byMarket])
+  const shown = (orderedMarkets ?? markets).filter((m) =>
+    !q || [m.ticker, m.name, m.label].some((label) => label.toLowerCase().includes(q)))
+  const groups = ORDER.map((kind) => ({ kind, group: shown.filter((m) => m.kind === kind) })).filter(({ group }) => group.length > 0)
   const leverage = isMainnet ? current.specs?.maxLeverage : 10
-  const splitIcon = current.ticker.length === 6 || (isMainnet && current.ticker.length > 6)
+  const len = current.ticker.length
+  const splitIcon = len === 6 || (isMainnet && len > 6)
+  const splitAt = Math.ceil(len / 2)
   const title = (
     <>
-      <span className="market-icon" aria-hidden="true" data-len={splitIcon ? 6 : current.ticker.length}>
-        {splitIcon ? <><span>{current.ticker.slice(0, 3)}</span><span>{current.ticker.slice(3)}</span></> : current.ticker}
+      <span className="market-icon" aria-hidden="true" data-len={len} data-split={splitIcon || undefined}>
+        {splitIcon ? <><span>{current.ticker.slice(0, splitAt)}</span><span>{current.ticker.slice(splitAt)}</span></> : current.ticker}
       </span>
       <div className="instrument-title">
         <h1>{current.label}</h1>
@@ -57,23 +66,24 @@ export function MarketPicker() {
   )
   if (markets.length < 2) return title
   return (
-    <Popover.Root open={open} onOpenChange={(next) => { setOpen(next); if (!next) setQuery('') }}>
+    <Popover.Root open={open} onOpenChange={handleOpen}>
       <Popover.Trigger>
         <button type="button" className="market-picker-trigger" aria-label={`Market: ${current.label}. Change market`}>
           {title}
           <ChevronDown size={16} aria-hidden="true" />
         </button>
       </Popover.Trigger>
-      <Popover.Content className="market-picker" align="start" sideOffset={8} collisionPadding={8} aria-label="Markets" onKeyDown={moveMarketFocus}>
+      <Popover.Content className="market-picker" data-mainnet={isMainnet || undefined} align="start" sideOffset={8} collisionPadding={8} aria-label="Markets" onKeyDown={moveMarketFocus}>
         <TextField.Root className="market-picker-search" size="2" color="gray" placeholder="Search markets" value={query} onChange={(event) => setQuery(event.target.value)} autoFocus aria-label="Search markets">
           <TextField.Slot><Search size={15} /></TextField.Slot>
         </TextField.Root>
         <div className="market-picker-head" aria-hidden="true"><span>Market</span><span>Mark</span><span>24h</span><span>Volume</span></div>
+        {error && !rows && <Text as="p" className="market-picker-error muted" role="status">Market quotes unavailable</Text>}
         <div className="market-picker-list" role="listbox" aria-label="Markets">
           {groups.map(({ kind, group }) => {
             return (
               <div key={kind} role="group" aria-label={KIND_LABEL[kind]}>
-                <Text as="div" className="market-picker-group">{KIND_LABEL[kind]}</Text>
+                <Text as="div" className="market-picker-group" aria-hidden="true">{KIND_LABEL[kind]}</Text>
                 {group.map((m) => {
                   const row = byMarket.get(m.symbol)
                   const change = row?.change24h == null ? null : row.change24h * 100
@@ -81,12 +91,18 @@ export function MarketPicker() {
                     <button
                       key={m.symbol} type="button" role="option" aria-selected={m === current}
                       className="market-picker-row" data-active={m === current || undefined}
-                      onClick={() => { setOpen(false); selectMarket(m.symbol) }}
+                      onClick={() => { handleOpen(false); selectMarket(m.symbol) }}
                     >
                       <span className="market-picker-name">
-                        <strong>{m.logoUri && <img src={m.logoUri} alt="" width="16" height="16" loading="lazy" />}{m.ticker}</strong><span>{m.name}</span>
+                        <strong>
+                          {isMainnet && <span className="market-picker-logo" aria-hidden="true">
+                            {m.logoUri && <img src={m.logoUri} alt="" width="16" height="16" loading="lazy" onError={(event) => { event.currentTarget.hidden = true }} />}
+                          </span>}
+                          {m.ticker}
+                        </strong>
+                        <span>{m.name}</span>
                       </span>
-                      <span>{row?.mark ? fmtPrice(row.mark, m) : row && !row.listed ? 'Not listed' : '—'}</span>
+                      <span className="market-picker-mark">{row?.mark ? fmtPrice(row.mark, m) : row && !row.listed ? 'Not listed' : '—'}</span>
                       <span className={change === null ? 'muted' : change > 0 ? 'long' : change < 0 ? 'short' : ''}>
                         {change === null ? '—' : `${change < 0 ? '−' : '+'}${Math.abs(change).toFixed(2)}%`}
                       </span>

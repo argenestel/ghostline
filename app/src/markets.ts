@@ -7,7 +7,7 @@ import { getPhoenixMarkets, PhoenixError } from './phoenix'
  * Listed venue markets and the one being traded. The choice lives in `?market=` (shareable) and
  * localStorage; the app remounts its trading subtree on a switch, so per-market state never leaks.
  */
-export type Kind = 'crypto' | 'stock' | 'etf' | 'commodity' | 'fx'
+export type Kind = 'crypto' | 'stock' | 'etf' | 'commodity' | 'fx' | 'other'
 export type Market = {
   /** Venue symbol (also the market PDA seed on devnet). */
   symbol: string
@@ -33,13 +33,13 @@ export const MARKETS: Market[] = (list.markets as (Omit<Market, 'label' | 'kind'
   .map((m) => ({ ...m, kind: m.kind as Kind, label: `${m.ticker}-PERP` }))
 let offered = isMainnet ? [] : MARKETS
 export let DEFAULT_MARKET = MARKETS[0]
-export const KIND_LABEL: Record<Kind, string> = { crypto: 'Crypto', stock: 'Stocks', etf: 'ETFs', commodity: 'Commodities', fx: 'FX' }
+export const KIND_LABEL: Record<Kind, string> = { crypto: 'Crypto', stock: 'Stocks', etf: 'ETFs', commodity: 'Commodities', fx: 'FX', other: 'Other' }
 /** Market hours shown for markets whose price feed pauses. */
 export const SESSION_NOTE: Partial<Record<Kind, string>> = {
-  stock: 'It trades in US equity hours, including extended sessions on weekdays.',
-  etf: 'It trades in US equity hours, including extended sessions on weekdays.',
-  commodity: 'It trades nearly 24 hours on weekdays, with a short daily break.',
-  fx: 'It trades 24 hours on weekdays.',
+  stock: 'US equity hours, including extended sessions on weekdays.',
+  etf: 'US equity hours, including extended sessions on weekdays.',
+  commodity: 'Trades nearly 24 hours on weekdays, with a short daily break.',
+  fx: 'Trades 24 hours on weekdays.',
 }
 /** Where the devnet mark comes from, for tooltips. */
 export const feedSource = (m = current) => `The ${m.phoenix} mark from Phoenix perps, posted on-chain by the devnet price relayer.`
@@ -58,7 +58,7 @@ let current = isMainnet ? DEFAULT_MARKET : initial()
 let catalogRequest: Promise<void> | undefined
 
 /** Load the public catalog once, before mounting the mainnet terminal. */
-const CATALOG_KEY = 'shroud:phoenix-catalog:v1'
+const CATALOG_KEY = 'shroud:phoenix-catalog:v2'
 const CATALOG_MAX_AGE_MS = 7 * 24 * 3_600_000
 
 function applyCatalog(markets: Market[]) {
@@ -101,7 +101,10 @@ export function loadMarkets(): Promise<void> {
       return
     }
     applyCatalog(await fetchCatalog())
-  })()
+  })().catch((error) => {
+    catalogRequest = undefined
+    throw error
+  })
 }
 
 const listeners = new Set<() => void>()

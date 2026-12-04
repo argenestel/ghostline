@@ -25,13 +25,13 @@ import type { Level } from './types'
 export type ChartStyle = 'candles' | 'line'
 type ChartProps = {
   bars: ChartBar[]; tf: Timeframe; style: ChartStyle
-  levels: Level[]; mark: number; loading: boolean
+  levels: Level[]; mark: number; loading: boolean; unavailable: boolean
 }
 
 const LEVEL_COLORS = { entry: '--muted', liq: '--liquidation', private: '--private', exposed: '--short', preview: '--private' }
 
 export function Chart(props: ChartProps) {
-  const { bars, tf, style, levels, loading } = props
+  const { bars, tf, style, levels, loading, unavailable } = props
   const host = useRef<HTMLDivElement>(null)
   const chart = useRef<IChartApi | null>(null)
   const candleSeries = useRef<ISeriesApi<'Candlestick'> | null>(null)
@@ -81,9 +81,19 @@ export function Chart(props: ChartProps) {
       },
       handleScroll: { mouseWheel: true, pressedMouseMove: true, horzTouchDrag: true, vertTouchDrag: false },
     })
+    const { priceDecimals, specs } = market()
+    const priceFormat = { type: 'price' as const, precision: priceDecimals, minMove: specs?.tickSize ?? 10 ** -priceDecimals }
     const autoscaleInfoProvider = (original: () => AutoscaleInfo | null) => {
       const base = original()
       if (!base?.priceRange) return null
+      if (isMainnet) {
+        const { minValue, maxValue } = base.priceRange
+        const center = (minValue + maxValue) / 2
+        const minimumSpan = center * 0.0005
+        if (maxValue - minValue >= minimumSpan) return base
+        const padding = Math.max(minimumSpan / 2, priceFormat.minMove)
+        return { ...base, priceRange: { minValue: center - padding, maxValue: center + padding } }
+      }
       const { levels, mark } = latest.current
       // Keep nearby levels in view without letting a far-away liquidation price flatten the candles.
       const center = mark > 0 ? mark / MICRO : base.priceRange.maxValue
@@ -91,7 +101,6 @@ export function Chart(props: ChartProps) {
       const values = [base.priceRange.minValue, base.priceRange.maxValue, ...near]
       return { ...base, priceRange: { minValue: Math.min(...values, center * 0.995), maxValue: Math.max(...values, center * 1.005) } }
     }
-    const priceFormat = { type: 'price' as const, precision: market().priceDecimals, minMove: 10 ** -market().priceDecimals }
     const candle = instance.addSeries(CandlestickSeries, {
       upColor: colors.current.up, downColor: colors.current.down, wickUpColor: colors.current.up, wickDownColor: colors.current.down,
       borderVisible: false, priceFormat, autoscaleInfoProvider, priceLineStyle: LineStyle.Dotted,
@@ -205,7 +214,7 @@ export function Chart(props: ChartProps) {
       {!bars.length && (
         <Flex className="chart-empty muted" direction="column" align="center" justify="center" gap="3" role="status">
           {loading && <Skeleton width="84px" height="5px" aria-hidden="true" />}
-          <Text>Waiting for market data</Text>
+          <Text>{unavailable ? 'Chart data unavailable' : 'Waiting for market data'}</Text>
         </Flex>
       )}
     </Box>

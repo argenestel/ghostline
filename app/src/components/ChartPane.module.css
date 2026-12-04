@@ -78,5 +78,6 @@
 
 @media (width < 820px) {
   .chartBar { gap: 8px; padding-inline: 10px; }
-  .status { display: none; }
+  .status:not([data-degraded]) { display: none; }
+  .chartBar:has(.status[data-degraded]) { flex-wrap: wrap; min-height: var(--bar-height, 38px); height: auto; padding-block: 5px; }
 }
