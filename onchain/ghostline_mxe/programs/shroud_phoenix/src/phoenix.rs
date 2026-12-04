@@ -52,6 +52,9 @@ impl<'a, 'info> PhoenixAccounts<'a, 'info> {
         let n = self.n_global_trader_index;
         require!(n > 0 && n < self.trader_index.len() && self.trader_index.len() <= 32, ErrorCode::BadTraderIndex);
         let program = self.phoenix_program.key();
+        for account in self.trader_index {
+            require_keys_eq!(*account.owner, program, ErrorCode::BadTraderIndex);
+        }
         for (i, account) in self.gti().iter().enumerate() {
             let expected = Pubkey::find_program_address(&[b"global_trader_index", &(i as u16).to_le_bytes()], &program).0;
             require_keys_eq!(account.key(), expected, ErrorCode::BadTraderIndex);
@@ -230,9 +233,8 @@ pub fn read_trader(trader: &AccountInfo, phoenix_program: &Pubkey, asset_id: u32
     require_keys_eq!(*trader.owner, *phoenix_program, ErrorCode::WrongTrader);
     let data = trader.try_borrow_data()?;
     let t = Trader::try_from_account_bytes(&data).map_err(|_| ErrorCode::WrongTrader)?;
-    // Hot traders keep live positions in Phoenix's active trader buffer, not in this account. Shroud does not
-    // read that store yet, so it refuses to act (no arm, check, execute or retire) rather than misread a position.
-    require!(t.header.is_cold(), ErrorCode::UnsupportedTraderState);
+    // Phoenix keeps this account in step with the active trader buffer for hot traders too (measured in
+    // phoenix-kill-tests/tests/hotcold.rs); a flat hot trader keeps a zero-lot entry, which counts as no position.
     let position = t
         .positions()
         .find(|(asset, _)| *asset == u64::from(asset_id))

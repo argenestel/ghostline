@@ -8,6 +8,7 @@ use phoenix_rise_ix::hawkeye::{
     HAWKEYE_PROGRAM_ID, HawkeyeBboViewAccounts, HawkeyeTraderViewAccounts, ViewAssetReturn, ViewBboReturn,
     create_hawkeye_view_bbo_ix, create_hawkeye_view_margin_for_asset_ix, decode_hawkeye_return,
 };
+use phoenix_rise_ix::limit_order::{LimitOrderParams, create_place_limit_order_ix};
 use phoenix_rise_ix::market_order::{MarketOrderParams, create_place_market_order_ix};
 use phoenix_rise_ix::types::{OrderFlags, Side};
 use phoenix_rise_ix::withdraw_funds::{WithdrawFundsParams, create_withdraw_funds_ix};
@@ -111,6 +112,25 @@ impl Harness {
             .build()
             .unwrap();
         create_place_market_order_ix(p).unwrap().into()
+    }
+
+    /// A resting SOL limit order. Any resting order makes the trader "hot" in Phoenix.
+    pub fn limit_order(&self, signer: Pubkey, trader_account: Pubkey, side: Side, lots: u64, price_ticks: u64) -> Instruction {
+        let p = LimitOrderParams::builder()
+            .trader(signer)
+            .trader_account(trader_account)
+            .perp_asset_map(self.perp_asset_map())
+            .orderbook(self.orderbook("SOL"))
+            .spline_collection(self.spline("SOL"))
+            .global_trader_index(self.gti())
+            .active_trader_buffer(self.atb())
+            .side(side)
+            .price_in_ticks(price_ticks)
+            .num_base_lots(lots)
+            .symbol("SOL")
+            .build()
+            .unwrap();
+        create_place_limit_order_ix(p).unwrap().into()
     }
 
     pub fn delegate_ix(&self, wallet: Pubkey, trader_account: Pubkey, new_authority: Pubkey) -> Instruction {

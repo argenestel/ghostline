@@ -472,3 +472,23 @@ fn registration_and_trader_index_accounts_are_canonical() {
     assert!(err_has(&res, "BadTraderIndex"));
     assert_eq!(e.h.position("taker0", "SOL").base_lots, 100);
 }
+
+#[test]
+fn execute_works_for_a_hot_trader() {
+    let mut e = Env::new();
+    e.arm_long();
+    // The owner rests a bid far below the book: Phoenix moves the trader to hot storage.
+    let owner = e.h.vm.actor_pubkey("taker0");
+    let trader = e.h.vm.actor_trader("taker0");
+    let ix = e.h.limit_order(owner, trader, Side::Bid, 10, e.h.price_ticks("SOL", 120.0));
+    e.h.must(vec![ix], "taker-0000", "owner rests an order (trader becomes hot)");
+    let mark = e.h.bbo("SOL").mark_price_ticks;
+    let now = e.h.vm.svm.get_sysvar::<solana_clock::Clock>().slot;
+    e.inject_fire(mark, now, mark);
+    let ix = e.execute_ix();
+    let res = e.try_payer(ix, "payer");
+    println!("execute for hot trader: {}", outcome(&res));
+    assert!(res.is_ok(), "{}", logs(&res));
+    assert_eq!(e.h.position("taker0", "SOL").base_lots, 0);
+    assert_eq!(e.status(), EXECUTED);
+}

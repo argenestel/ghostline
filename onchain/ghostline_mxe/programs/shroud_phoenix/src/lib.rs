@@ -76,6 +76,7 @@ pub mod shroud_phoenix {
 
     pub fn accept_admin(ctx: Context<AcceptAdmin>) -> Result<()> {
         let c = &mut ctx.accounts.config;
+        require!(c.pending_admin != Pubkey::default(), ErrorCode::Unauthorized);
         c.admin = c.pending_admin;
         c.pending_admin = Pubkey::default();
         Ok(())
@@ -102,6 +103,7 @@ pub mod shroud_phoenix {
             spline_address(&ctx.accounts.orderbook.key(), &venue.phoenix_program),
             ErrorCode::WrongMarket
         );
+        require_keys_eq!(*ctx.accounts.spline_collection.owner, venue.phoenix_program, ErrorCode::WrongMarket);
         require!(tick_size > 0, ErrorCode::WrongMarket);
         ctx.accounts.market.set_inner(GhostMarket {
             orderbook: ctx.accounts.orderbook.key(),
@@ -264,6 +266,7 @@ pub mod shroud_phoenix {
         stop.pending_offset = computation_offset;
         stop.pending_since_slot = now;
         stop.pending_deadline_slot = now.checked_add(config.pending_timeout_slots).ok_or(ErrorCode::MathOverflow)?;
+        stop.fire_deadline_slot = now.checked_add(config.fire_ttl_slots).ok_or(ErrorCode::MathOverflow)?;
         stop.pending_mark = mark.ticks;
         queue_computation(
             ctx.accounts,
@@ -315,10 +318,10 @@ pub mod shroud_phoenix {
             return stop.try_serialize(&mut data.as_mut());
         };
         if deadline_passed(stop.pending_deadline_slot, now) || ctx.accounts.config.paused {
-            // Late result (the sampled mark is too old to act on), or Shroud was paused meanwhile: discard it.
-            // A firing result's level is already public in this transaction's data (see docs/08).
+            // Late result (the sampled mark is too old to act on), or Shroud was paused meanwhile: discard it
+            // without starting a new cooldown. A firing result's level is already public in this transaction's
+            // data (see docs/08).
             stop.status = ARMED;
-            stop.last_check_slot = now;
             stop.clear_pending();
             return stop.try_serialize(&mut data.as_mut());
         }
@@ -326,11 +329,8 @@ pub mod shroud_phoenix {
             stop.status = FIRED;
             stop.fired_mark = stop.pending_mark;
             stop.last_check_slot = stop.pending_since_slot;
-            // The fire TTL runs from the sample slot and is fixed now.
-            stop.fire_deadline_slot = stop
-                .pending_since_slot
-                .checked_add(ctx.accounts.config.fire_ttl_slots)
-                .ok_or(ErrorCode::MathOverflow)?;
+            // fire_deadline_slot was fixed at check time (sample slot + TTL), with the same config as the
+            // pending deadline, so it is later than any accepted callback.
             stop.fired_slot = now;
             stop.revealed_price = revealed_price;
             stop.revealed_is_tp = revealed_is_tp;
@@ -826,6 +826,9 @@ pub struct CheckStopBoundCallback<'info> {
 pub struct InitCheckStopBoundCompDef<'info> {
     #[account(mut)]
     pub payer: Signer<'info>,
+    /// Only the admin registers the circuit.
+    #[account(seeds = [CONFIG_SEED], bump = config.bump, constraint = config.admin == payer.key() @ ErrorCode::Unauthorized)]
+    pub config: Box<Account<'info, Config>>,
     #[account(init_if_needed, space = 9, payer = payer, seeds = [&SIGN_PDA_SEED], bump, address = derive_sign_pda!())]
     pub sign_pda_account: Account<'info, ArciumSignerAccount>,
     #[account(mut, address = derive_mxe_pda!())]
@@ -1019,8 +1022,6 @@ pub enum ErrorCode {
     EpochMismatch,
     #[msg("The trader account and Phoenix's margin view disagree on the position")]
     PositionViewMismatch,
-    #[msg("Shroud supports only Phoenix traders whose positions are held in the trader account (cold)")]
-    UnsupportedTraderState,
     #[msg("The stop's lifetime has ended")]
     StopExpired,
 }
