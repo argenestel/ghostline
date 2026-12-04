@@ -1,8 +1,8 @@
 import { getComputationAccAddress, getArciumProgram } from "@arcium-hq/client";
-import { getGhostlineProgram, getProvider } from "./client";
+import { getGhostlineProgram, getGhostStops, getProvider } from "./client";
 (async () => {
   const p = getProvider(); const g = getGhostlineProgram(p);
-  const all = await g.account.ghostStop.all();
+  const all = await getGhostStops(g);
   const slot = await p.connection.getSlot();
   for (const { publicKey, account: s } of all) {
     console.log(publicKey.toBase58(), "status", s.status, "checks", s.checks, "pendingOffset", s.pendingOffset.toString(), "pendingSince", s.pendingSinceSlot.toString(), "now", slot);

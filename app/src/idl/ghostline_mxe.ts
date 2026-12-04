@@ -44,7 +44,10 @@ export type GhostlineMxe = {
                   115,
                   116,
                   111,
-                  112
+                  112,
+                  95,
+                  118,
+                  51
                 ]
               },
               {
@@ -57,6 +60,68 @@ export type GhostlineMxe = {
         }
       ],
       "args": []
+    },
+    {
+      "name": "checkStopBoundCallback",
+      "discriminator": [
+        123,
+        5,
+        40,
+        174,
+        142,
+        253,
+        111,
+        217
+      ],
+      "accounts": [
+        {
+          "name": "arciumProgram",
+          "address": "Arcj82pX7HxYKLR92qvgZUAd7vGS1k4hQvAFcPATFdEQ"
+        },
+        {
+          "name": "compDefAccount"
+        },
+        {
+          "name": "mxeAccount"
+        },
+        {
+          "name": "computationAccount"
+        },
+        {
+          "name": "clusterAccount"
+        },
+        {
+          "name": "instructionsSysvar",
+          "address": "Sysvar1nstructions1111111111111111111111111"
+        },
+        {
+          "name": "stop",
+          "docs": [
+            "An account closed before the callback arrives is also accepted."
+          ],
+          "writable": true
+        }
+      ],
+      "args": [
+        {
+          "name": "output",
+          "type": {
+            "defined": {
+              "name": "signedComputationOutputs",
+              "generics": [
+                {
+                  "kind": "type",
+                  "type": {
+                    "defined": {
+                      "name": "checkStopBoundOutput"
+                    }
+                  }
+                }
+              ]
+            }
+          }
+        }
+      ]
     },
     {
       "name": "checkStopReveal",
@@ -112,6 +177,30 @@ export type GhostlineMxe = {
           ]
         },
         {
+          "name": "delegate",
+          "pda": {
+            "seeds": [
+              {
+                "kind": "const",
+                "value": [
+                  100,
+                  101,
+                  108,
+                  101,
+                  103,
+                  97,
+                  116,
+                  101
+                ]
+              },
+              {
+                "kind": "account",
+                "path": "trader"
+              }
+            ]
+          }
+        },
+        {
           "name": "stop",
           "writable": true,
           "pda": {
@@ -122,7 +211,10 @@ export type GhostlineMxe = {
                   115,
                   116,
                   111,
-                  112
+                  112,
+                  95,
+                  118,
+                  51
                 ]
               },
               {
@@ -213,68 +305,6 @@ export type GhostlineMxe = {
       ]
     },
     {
-      "name": "checkStopRevealCallback",
-      "discriminator": [
-        190,
-        236,
-        86,
-        121,
-        21,
-        192,
-        135,
-        106
-      ],
-      "accounts": [
-        {
-          "name": "arciumProgram",
-          "address": "Arcj82pX7HxYKLR92qvgZUAd7vGS1k4hQvAFcPATFdEQ"
-        },
-        {
-          "name": "compDefAccount"
-        },
-        {
-          "name": "mxeAccount"
-        },
-        {
-          "name": "computationAccount"
-        },
-        {
-          "name": "clusterAccount"
-        },
-        {
-          "name": "instructionsSysvar",
-          "address": "Sysvar1nstructions1111111111111111111111111"
-        },
-        {
-          "name": "stop",
-          "docs": [
-            "An account closed before the callback arrives is also accepted."
-          ],
-          "writable": true
-        }
-      ],
-      "args": [
-        {
-          "name": "output",
-          "type": {
-            "defined": {
-              "name": "signedComputationOutputs",
-              "generics": [
-                {
-                  "kind": "type",
-                  "type": {
-                    "defined": {
-                      "name": "checkStopRevealOutput"
-                    }
-                  }
-                }
-              ]
-            }
-          }
-        }
-      ]
-    },
-    {
       "name": "closeStop",
       "discriminator": [
         233,
@@ -306,7 +336,10 @@ export type GhostlineMxe = {
                   115,
                   116,
                   111,
-                  112
+                  112,
+                  95,
+                  118,
+                  51
                 ]
               },
               {
@@ -397,7 +430,10 @@ export type GhostlineMxe = {
                   115,
                   116,
                   111,
-                  112
+                  112,
+                  95,
+                  118,
+                  51
                 ]
               },
               {
@@ -424,6 +460,24 @@ export type GhostlineMxe = {
         },
         {
           "name": "ctIsTp",
+          "type": {
+            "array": [
+              "u8",
+              32
+            ]
+          }
+        },
+        {
+          "name": "ctIsLong",
+          "type": {
+            "array": [
+              "u8",
+              32
+            ]
+          }
+        },
+        {
+          "name": "ctBind",
           "type": {
             "array": [
               "u8",
@@ -540,7 +594,10 @@ export type GhostlineMxe = {
                   115,
                   116,
                   111,
-                  112
+                  112,
+                  95,
+                  118,
+                  51
                 ]
               },
               {
@@ -579,6 +636,83 @@ export type GhostlineMxe = {
           "relations": [
             "config"
           ]
+        },
+        {
+          "name": "systemProgram",
+          "address": "11111111111111111111111111111111"
+        }
+      ],
+      "args": []
+    },
+    {
+      "name": "initCheckStopBoundCompDef",
+      "discriminator": [
+        213,
+        219,
+        193,
+        99,
+        57,
+        209,
+        40,
+        192
+      ],
+      "accounts": [
+        {
+          "name": "payer",
+          "writable": true,
+          "signer": true
+        },
+        {
+          "name": "signPdaAccount",
+          "writable": true,
+          "pda": {
+            "seeds": [
+              {
+                "kind": "const",
+                "value": [
+                  65,
+                  114,
+                  99,
+                  105,
+                  117,
+                  109,
+                  83,
+                  105,
+                  103,
+                  110,
+                  101,
+                  114,
+                  65,
+                  99,
+                  99,
+                  111,
+                  117,
+                  110,
+                  116
+                ]
+              }
+            ]
+          }
+        },
+        {
+          "name": "mxeAccount",
+          "writable": true
+        },
+        {
+          "name": "compDefAccount",
+          "writable": true
+        },
+        {
+          "name": "addressLookupTable",
+          "writable": true
+        },
+        {
+          "name": "lutProgram",
+          "address": "AddressLookupTab1e1111111111111111111111111"
+        },
+        {
+          "name": "arciumProgram",
+          "address": "Arcj82pX7HxYKLR92qvgZUAd7vGS1k4hQvAFcPATFdEQ"
         },
         {
           "name": "systemProgram",
@@ -685,6 +819,97 @@ export type GhostlineMxe = {
         {
           "name": "systemProgram",
           "address": "11111111111111111111111111111111"
+        }
+      ],
+      "args": []
+    },
+    {
+      "name": "retireStop",
+      "discriminator": [
+        54,
+        98,
+        114,
+        75,
+        89,
+        168,
+        54,
+        184
+      ],
+      "accounts": [
+        {
+          "name": "config",
+          "pda": {
+            "seeds": [
+              {
+                "kind": "const",
+                "value": [
+                  99,
+                  111,
+                  110,
+                  102,
+                  105,
+                  103,
+                  95,
+                  118,
+                  50
+                ]
+              }
+            ]
+          }
+        },
+        {
+          "name": "trader",
+          "relations": [
+            "stop"
+          ]
+        },
+        {
+          "name": "delegate",
+          "pda": {
+            "seeds": [
+              {
+                "kind": "const",
+                "value": [
+                  100,
+                  101,
+                  108,
+                  101,
+                  103,
+                  97,
+                  116,
+                  101
+                ]
+              },
+              {
+                "kind": "account",
+                "path": "trader"
+              }
+            ]
+          }
+        },
+        {
+          "name": "stop",
+          "writable": true,
+          "pda": {
+            "seeds": [
+              {
+                "kind": "const",
+                "value": [
+                  115,
+                  116,
+                  111,
+                  112,
+                  95,
+                  118,
+                  51
+                ]
+              },
+              {
+                "kind": "account",
+                "path": "trader"
+              }
+            ]
+          }
         }
       ],
       "args": []
@@ -875,6 +1100,26 @@ export type GhostlineMxe = {
       "code": 6017,
       "name": "mathOverflow",
       "msg": "The arithmetic result is out of range"
+    },
+    {
+      "code": 6018,
+      "name": "stopNotExecutable",
+      "msg": "The stop's position or delegate changed, or its fire expired"
+    },
+    {
+      "code": 6019,
+      "name": "staleMark",
+      "msg": "The venue mark is missing or stale"
+    },
+    {
+      "code": 6020,
+      "name": "stopStillExecutable",
+      "msg": "The stop still belongs to the active position and has not expired"
+    },
+    {
+      "code": 6021,
+      "name": "invalidStopNonce",
+      "msg": "The encryption nonce is not bound to this stop and client public key"
     }
   ],
   "types": [
@@ -929,7 +1174,7 @@ export type GhostlineMxe = {
       }
     },
     {
-      "name": "checkStopRevealOutput",
+      "name": "checkStopBoundOutput",
       "docs": [
         "The output of the callback instruction. Provided as a struct with ordered fields",
         "as anchor does not support tuples and tuple structs yet."
@@ -941,7 +1186,7 @@ export type GhostlineMxe = {
             "name": "field0",
             "type": {
               "defined": {
-                "name": "checkStopRevealOutputStruct0"
+                "name": "checkStopBoundOutputStruct0"
               }
             }
           }
@@ -949,7 +1194,7 @@ export type GhostlineMxe = {
       }
     },
     {
-      "name": "checkStopRevealOutputStruct0",
+      "name": "checkStopBoundOutputStruct0",
       "type": {
         "kind": "struct",
         "fields": [
@@ -1394,6 +1639,24 @@ export type GhostlineMxe = {
             }
           },
           {
+            "name": "ctIsLong",
+            "type": {
+              "array": [
+                "u8",
+                32
+              ]
+            }
+          },
+          {
+            "name": "ctBind",
+            "type": {
+              "array": [
+                "u8",
+                32
+              ]
+            }
+          },
+          {
             "name": "slippageBps",
             "type": "u16"
           },
@@ -1403,6 +1666,14 @@ export type GhostlineMxe = {
           },
           {
             "name": "createdSlot",
+            "type": "u64"
+          },
+          {
+            "name": "armedIsLong",
+            "type": "bool"
+          },
+          {
+            "name": "armedEpoch",
             "type": "u64"
           },
           {
@@ -1416,10 +1687,6 @@ export type GhostlineMxe = {
           {
             "name": "pendingMark",
             "type": "u64"
-          },
-          {
-            "name": "pendingIsLong",
-            "type": "bool"
           },
           {
             "name": "checks",
@@ -1464,6 +1731,10 @@ export type GhostlineMxe = {
           {
             "name": "revealedIsTp",
             "type": "bool"
+          },
+          {
+            "name": "retiredSlot",
+            "type": "u64"
           },
           {
             "name": "ctHash",

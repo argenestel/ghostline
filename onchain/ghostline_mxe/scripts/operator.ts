@@ -14,7 +14,7 @@
 //      ROLES (comma list of relayer,keeper,bots,api; default all), PORT (8787), DATA_DIR (../data),
 //      KEYS_DIR (../../../.keys), BOT_CHECKS_PER_HOUR (90; MPC checks spent on bot stops, ~0.0018 SOL each).
 import * as anchor from "@anchor-lang/core";
-import { deserializeLE, getMXEPublicKey, RescueCipher, x25519 } from "@arcium-hq/client";
+import { getMXEPublicKey } from "@arcium-hq/client";
 import { Connection, Keypair, LAMPORTS_PER_SOL, PublicKey, SystemProgram, Transaction } from "@solana/web3.js";
 import { randomBytes } from "node:crypto";
 import { existsSync, mkdirSync, readFileSync, writeFileSync } from "node:fs";
@@ -23,10 +23,13 @@ import { join } from "node:path";
 import { setTimeout as delay } from "node:timers/promises";
 import { health, startApi } from "./api";
 import {
+  encryptStopTrigger,
+  FIRE_TTL_SLOTS,
   getCheckStopAccounts,
   getConfigAddress,
   getDelegateAddress,
   getGhostlineProgram,
+  getGhostStops,
   getMarketAddress,
   getMintAddress,
   getPaperPerpsProgram,
@@ -46,6 +49,8 @@ const DATA_DIR = process.env.DATA_DIR || join(__dirname, "../data");
 const BOT_CHECKS_PER_HOUR = Number(process.env.BOT_CHECKS_PER_HOUR ?? 90);
 const OPTS = { commitment: "confirmed", preflightCommitment: "confirmed" } as const;
 const ARMED = 1, PENDING = 2, FIRED = 3;
+const INITIAL_STOP_RETRY_MS = 5_000;
+const MAX_STOP_RETRY_MS = 5 * 60_000;
 const REDUCE_ONLY = 128;
 const LOTS_PER_SOL = 1_000;
 const TOKEN_PROGRAM = new PublicKey("TokenkegQfeZyiNwAJbNbGKPFXCWuBvf9Ss623VQ5DA");
@@ -53,6 +58,8 @@ const ATA_PROGRAM = new PublicKey("ATokenGPvbdGVxr1b2hvZbsiqW5xWH25efTNsLJA8knL"
 
 const log = (role: string, ...args: unknown[]) => console.log(new Date().toISOString().slice(11, 19), role.padEnd(7), ...args);
 const short = (k: PublicKey) => `${k.toBase58().slice(0, 4)}…${k.toBase58().slice(-4)}`;
+const stopKey = (address: PublicKey, ctHash: number[]) =>
+  `stop:${address.toBase58()}:${Buffer.from(ctHash).toString("hex")}`;
 const errText = (e: unknown) => {
   const raw = (e as { message?: unknown })?.message ?? e;
   let s = typeof raw === "string" ? raw : String(raw);
@@ -145,19 +152,34 @@ async function keeper(keeperKp: Keypair) {
   const settings = await ghost.account.config.fetch(config);
   const inflight = new Set<string>();
   const heartbeat = new Map<string, number>();
+  const stopRetries = new Map<string, { action: string; delayMs: number; retryAt: number }>();
   const botTraders = () => {
     try { return new Set<string>(JSON.parse(readFileSync(join(DATA_DIR, "bots.json"), "utf8")).bots.map((b: { trader: string }) => b.trader)); }
     catch { return new Set<string>(); }
   };
   const botChecks: number[] = [];
   let tick = 0;
+  let executing = false;
 
-  const run = (key: string, label: string, fn: () => Promise<string>) => {
+  const run = (key: string, label: string, fn: () => Promise<string>, retryStop = false) => {
     if (inflight.has(key)) return;
+    const retry = stopRetries.get(key);
+    const previousDelay = retry?.action === label ? retry.delayMs : 0;
+    if (retry?.action === label && Date.now() < retry.retryAt) return;
     inflight.add(key);
-    fn()
-      .then((sig) => log("keeper", label, short(new PublicKey(key.split(":")[1])), sig.slice(0, 12)))
-      .catch((e) => log("keeper", label, short(new PublicKey(key.split(":")[1])), "failed", errText(e)))
+    const address = short(new PublicKey(key.split(":")[1]));
+    return Promise.resolve().then(fn)
+      .then((sig) => {
+        stopRetries.delete(key);
+        log("keeper", label, address, sig.slice(0, 12));
+      })
+      .catch((e) => {
+        if (retryStop) {
+          const delayMs = Math.min(MAX_STOP_RETRY_MS, previousDelay ? previousDelay * 2 : INITIAL_STOP_RETRY_MS);
+          stopRetries.set(key, { action: label, delayMs, retryAt: Date.now() + delayMs });
+        }
+        log("keeper", label, address, "failed", errText(e));
+      })
       .finally(() => inflight.delete(key));
   };
 
@@ -167,34 +189,68 @@ async function keeper(keeperKp: Keypair) {
     try {
       const [m, stops, slotNum] = await Promise.all([
         venue.account.market.fetch(market),
-        ghost.account.ghostStop.all([{ memcmp: { offset: 8 + 64, bytes: market.toBase58() } }]),
+        getGhostStops(ghost, market),
         connection.getSlot("confirmed"),
       ]);
       const slot = new anchor.BN(slotNum);
+      const freshMark = !m.markPrice.isZero() && slot.gte(m.markUpdatedSlot)
+        && slot.sub(m.markUpdatedSlot).lte(m.maxStalenessSlots);
+      const active = stops
+        .filter(({ account: s }) => [ARMED, PENDING, FIRED].includes(s.status))
+        .map(({ publicKey, account: stop }) => ({ publicKey, stop, key: stopKey(publicKey, stop.ctHash) }));
+      const activeKeys = new Set(active.map(({ key }) => key));
+      for (const key of stopRetries.keys()) if (!activeKeys.has(key)) stopRetries.delete(key);
+      for (const key of heartbeat.keys()) if (!activeKeys.has(key)) heartbeat.delete(key);
+      const eligible = active.filter(({ stop: s, key }) =>
+        !inflight.has(key)
+        && (s.status !== PENDING || slot.gt(s.pendingSinceSlot.add(settings.pendingTimeoutSlots)))
+      );
+      const traders = eligible.length
+        ? await venue.account.trader.fetchMultiple(eligible.map(({ stop }) => stop.trader))
+        : [];
       const bots = botTraders();
       while (botChecks.length && botChecks[0] < Date.now() - 3_600_000) botChecks.shift();
-      for (const { publicKey, account: s } of stops) {
-        const id = publicKey.toBase58();
+      for (const [index, { publicKey, stop: s, key }] of eligible.entries()) {
+        const trader = traders[index];
+        const delegate = getDelegateAddress(ghost.programId, s.trader);
+        const fireExpired = s.status === FIRED && slot.gt(s.firedSlot.addn(FIRE_TTL_SLOTS));
+        if (fireExpired || (trader && (
+          trader.baseLots.isZero()
+          || trader.baseLots.gtn(0) !== s.armedIsLong
+          || !trader.positionEpoch.eq(s.armedEpoch)
+          || !trader.positionAuthority.equals(delegate)
+        ))) {
+          run(key, "retire", () => ghost.methods.retireStop()
+            .accountsPartial({ config, trader: s.trader, delegate, stop: publicKey })
+            .rpc(OPTS), true);
+          continue;
+        }
+        if (!trader || !freshMark) continue;
         if (s.status === FIRED) {
-          run(`exec:${id}`, "execute", async () => {
+          // Proofs share a counter, so serialize this keeper's writes to it.
+          if (executing) continue;
+          const execution = run(key, "execute", async () => {
             const cfg = await ghost.account.config.fetch(config);
             return ghost.methods.executeFired()
               .accountsPartial({
                 payer: keeperKp.publicKey, config, market, trader: s.trader, stop: publicKey,
-                delegate: getDelegateAddress(ghost.programId, s.trader), proof: getProofAddress(ghost.programId, cfg.proofCount),
+                delegate, proof: getProofAddress(ghost.programId, cfg.proofCount),
                 venueProgram: venue.programId,
               })
               .rpc(OPTS);
-          });
+          }, true);
+          if (execution) {
+            executing = true;
+            void execution.finally(() => { executing = false; });
+          }
           continue;
         }
-        const expired = s.status === PENDING && slot.gt(s.pendingSinceSlot.add(settings.pendingTimeoutSlots).addn(5));
-        if (s.status !== ARMED && !expired) continue;
+        const expired = s.status === PENDING;
         if (slot.lt(s.lastCheckSlot.add(settings.checkCooldownSlots))) continue;
         const mark = m.markPrice.toNumber();
         const low = s.lowCheckedMark.toNumber(), high = s.highCheckedMark.toNumber();
         const beyondBps = s.checks === 0 ? Infinity : Math.max(0, (low - mark) / low, (mark - high) / high) * 10_000;
-        const last = heartbeat.get(id) ?? 0;
+        const last = heartbeat.get(key) ?? 0;
         const since = Date.now() - last;
         // A check only matters once the mark leaves the range already proven safe. Small new extremes wait up to a
         // minute (each check costs ~0.0018 SOL), so a trigger can be confirmed up to ~8 bps late; heartbeat is a backstop.
@@ -202,15 +258,15 @@ async function keeper(keeperKp: Keypair) {
         if (!due || since < 12_000) continue;
         const isBot = bots.has(s.trader.toBase58());
         if (isBot && !expired && botChecks.length >= BOT_CHECKS_PER_HOUR) continue;
-        if (isBot) botChecks.push(Date.now());
-        heartbeat.set(id, Date.now());
-        health.keeperChecks++;
-        run(`check:${id}`, "check", () => {
+        run(key, "check", () => {
+          if (isBot) botChecks.push(Date.now());
+          heartbeat.set(key, Date.now());
+          health.keeperChecks++;
           const offset = new anchor.BN(randomBytes(8), "le");
           return ghost.methods.checkStopReveal(offset)
             .accountsPartial({ ...getCheckStopAccounts(ghost.programId, CLUSTER_OFFSET, offset, s.trader, market), payer: keeperKp.publicKey })
             .rpc(OPTS);
-        });
+        }, true);
       }
 
       // Liquidations and public stops every ~4th tick.
@@ -363,10 +419,27 @@ async function bots(admin: Keypair, count: number) {
           const stop = getStopAddress(b.ghost.programId, b.trader);
           const delegate = getDelegateAddress(b.ghost.programId, b.trader);
           const nativeStop = PublicKey.findProgramAddressSync([Buffer.from("stop"), b.trader.toBuffer()], b.venue.programId)[0];
-          // A public stop left active after its position closes could later fire against a new position.
-          const cancelPublic = async () => {
-            const n = await b.venue.account.nativeStop.fetchNullable(nativeStop);
-            return n?.active ? [await b.venue.methods.cancelNativeStop().accountsPartial({ trader: b.trader, nativeStop, signer: b.kp.publicKey }).instruction()] : [];
+          const currentLots = t.baseLots;
+          const tradeInstructions = async (side: 0 | 1, lots: anchor.BN, limit: anchor.BN, flags: number) => {
+            const nextLots = side === 0 ? currentLots.add(lots) : currentLots.sub(lots);
+            const ixs = [];
+            if (nextLots.cmpn(0) !== currentLots.cmpn(0)) {
+              const [n, s] = await Promise.all([
+                b.venue.account.nativeStop.fetchNullable(nativeStop),
+                b.ghost.account.ghostStop.fetchNullable(stop),
+              ]);
+              if (n?.active) {
+                ixs.push(await b.venue.methods.cancelNativeStop()
+                  .accountsPartial({ trader: b.trader, nativeStop, signer: b.kp.publicKey }).instruction());
+              }
+              if (s && [ARMED, PENDING, FIRED].includes(s.status)) {
+                ixs.push(await b.ghost.methods.cancelStop()
+                  .accountsPartial({ owner: b.kp.publicKey, stop }).instruction());
+              }
+            }
+            ixs.push(await b.venue.methods.placeMarketOrder(side, lots, limit, flags)
+              .accountsPartial({ market, trader: b.trader, signer: b.kp.publicKey }).instruction());
+            return ixs;
           };
           if (t.baseLots.isZero()) {
             // Open.
@@ -378,24 +451,19 @@ async function bots(admin: Keypair, count: number) {
             const lev = between(prof.lev) * sizeNoise();
             const lots = Math.max(1_000, Math.floor((equity * Math.min(lev, 8)) / (mark / 1e6) * LOTS_PER_SOL / 100) * 100);
             const limit = Math.floor(mark * (long ? 1.02 : 0.98));
-            const order = await b.venue.methods.placeMarketOrder(long ? 0 : 1, new anchor.BN(lots), new anchor.BN(limit), 0)
-              .accountsPartial({ market, trader: b.trader, signer: b.kp.publicKey }).instruction();
             const roll = Math.random();
-            const ixs = [...(await cancelPublic()), order];
+            const ixs = await tradeInstructions(long ? 0 : 1, new anchor.BN(lots), new anchor.BN(limit), 0);
             let note = "";
             if (roll < prof.privateStop) {
               const tp = Math.random() < 0.3;
               const dist = between(prof.stopDist);
               const below = long !== tp;
               const level = Math.round(mark * (below ? 1 - dist : 1 + dist));
-              const sk = x25519.utils.randomSecretKey();
-              const cipher = new RescueCipher(x25519.getSharedSecret(sk, mxeKey));
-              const nonce = randomBytes(16);
-              const [ctPrice, ctTp] = cipher.encrypt([BigInt(level), tp ? 1n : 0n], nonce);
+              const { ctPrice, ctIsTp, ctIsLong, ctBind, clientPubkey, nonce } = encryptStopTrigger(mxeKey, stop, BigInt(level), tp, long);
               ixs.push(await b.venue.methods.delegateTrader().accountsPartial({ authority: b.kp.publicKey, trader: b.trader, newPositionAuthority: delegate }).instruction());
-              ixs.push(await b.ghost.methods.createStop(Array.from(ctPrice), Array.from(ctTp), Array.from(x25519.getPublicKey(sk)), new anchor.BN(deserializeLE(nonce).toString()), 150)
+              ixs.push(await b.ghost.methods.createStop(ctPrice, ctIsTp, ctIsLong, ctBind, clientPubkey, nonce, 150)
                 .accountsPartial({ owner: b.kp.publicKey, config: getConfigAddress(b.ghost.programId), trader: b.trader, delegate, stop }).instruction());
-              note = `private ${tp ? "TP" : "SL"}`;
+              note = "private stop";
             } else if (roll < prof.privateStop + prof.publicStop) {
               const dist = between(prof.stopDist);
               const level = Math.round(mark * (long ? 1 - dist : 1 + dist));
@@ -410,13 +478,8 @@ async function bots(admin: Keypair, count: number) {
           } else if (Date.now() > b.closeAt) {
             // Close (cancelling any live stop in the same transaction).
             const long = t.baseLots.gtn(0);
-            const ixs = await cancelPublic();
-            const s = await b.ghost.account.ghostStop.fetchNullable(stop);
-            if (s && [1, 2, 3].includes(s.status)) {
-              ixs.push(await b.ghost.methods.cancelStop().accountsPartial({ owner: b.kp.publicKey, stop }).instruction());
-            }
-            ixs.push(await b.venue.methods.placeMarketOrder(long ? 1 : 0, new anchor.BN(t.baseLots.abs()), new anchor.BN(Math.floor(mark * (long ? 0.98 : 1.02))), REDUCE_ONLY)
-              .accountsPartial({ market, trader: b.trader, signer: b.kp.publicKey }).instruction());
+            const limit = new anchor.BN(Math.floor(mark * (long ? 0.98 : 1.02)));
+            const ixs = await tradeInstructions(long ? 1 : 0, t.baseLots.abs(), limit, REDUCE_ONLY);
             await provider(b.kp).sendAndConfirm(new Transaction().add(...ixs), [], OPTS);
             health.bots = Date.now();
             log("bots", b.name, "closed");

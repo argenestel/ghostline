@@ -4,7 +4,7 @@ import { useAnchorWallet, useWallet } from '@solana/wallet-adapter-react'
 import { notifications } from '@mantine/notifications'
 import { connection, loadBurner, makeProvider, makeWalletProvider } from '../wallet'
 import { Venue, liqPrice, type MarketState, type NativeStopState, type TraderState } from '../venue'
-import { Ghost, loadReceipt, delegatePda, configPda, type GhostStopState, type ProofState } from '../ghost'
+import { Ghost, loadReceipt, forgetReceipt, discardLegacyReceipts, fireExpired, configPda, type GhostStopState, type ProofState } from '../ghost'
 import { explorerTx, LOTS_PER_SOL, MICRO, sol, usd } from '../config'
 import { API_BASE } from '../marketApi'
 import { appendHistory, loadHistory, mergeHistory, saveHistory, seedHistory, seedReference } from '../history'
@@ -17,7 +17,7 @@ export type BotInfo = { owner: string; trader: string; name: string; strategy: s
 export const LIVE = [1, 2, 3]
 export const KEEPER_MIN = 0.005
 export const KEEPER_TOPUP = 0.02
-const PENDING_TIMEOUT_SLOTS = 155
+const PENDING_TIMEOUT_SLOTS = 150
 
 export function useShroudEngine() {
   const burner = useMemo(() => loadBurner(), [])
@@ -67,7 +67,7 @@ export function useShroudEngine() {
   const scanTick = useRef(0)
   const scanSource = useRef(0)
   const lastPollAt = useRef(0)
-  const prevStatus = useRef<number | null>(null)
+  const previousStop = useRef<GhostStopState | null>(null)
   const requested = useRef<{ checks: number; at: number } | null>(null)
   const lastMarkSlot = useRef<number | null>(null)
 
@@ -77,8 +77,10 @@ export function useShroudEngine() {
     let disposed = false
     let firstPoll = true
     let failures = 0
+    let lastObservedStop: GhostStopState | null = null
     requested.current = null
-    prevStatus.current = null
+    previousStop.current = null
+    discardLegacyReceipts()
 
     const scan = async () => {
       if (document.hidden || scanning.current) return
@@ -118,8 +120,12 @@ export function useShroudEngine() {
           setPendingAt(null)
         }
         const currentMarket = venue.decodeMarket(ma?.data)
+        const currentStop = ghost.decodeStop(ghost.stop, sa?.data)
+        if (currentStop && !LIVE.includes(currentStop.status)) forgetReceipt(currentStop)
+        if (!currentStop && lastObservedStop) forgetReceipt(lastObservedStop)
+        lastObservedStop = currentStop
         setSlot(context.slot); setMarket(currentMarket)
-        setMe(venue.decodeTrader(venue.trader, ta?.data)); setStop(ghost.decodeStop(ghost.stop, sa?.data))
+        setMe(venue.decodeTrader(venue.trader, ta?.data)); setStop(currentStop)
         setBalance((wa?.lamports ?? 0) / LAMPORTS_PER_SOL); setBalanceOwner(owner.toBase58()); setKeeperBal((ka?.lamports ?? 0) / LAMPORTS_PER_SOL)
         setConfigured(!!ca); setRpcErr(null); failures = 0
         if (!currentMarket) {
@@ -165,12 +171,23 @@ export function useShroudEngine() {
   }, [venue, push])
 
   useEffect(() => {
-    const status = stop?.status ?? null
-    if (prevStatus.current === 2 && status === 1) { setPendingAt(null); push(`Checked privately at ${usd(stop!.lastCheckMark)}. The stop did not fire.`) }
-    if (prevStatus.current === 2 && status === 3) { setPendingAt(null); push(`Private stop fired at ${usd(stop!.firedMark)}.`) }
-    if (prevStatus.current !== null && prevStatus.current !== 4 && status === 4) push(`Private stop closed the position at ${usd(stop!.execPrice)}.`)
-    prevStatus.current = status
-  }, [stop, push])
+    const previous = previousStop.current
+    if (previous && stop && previous.createdSlot === stop.createdSlot && previous.status !== stop.status) {
+      setPendingAt(null)
+      if (previous.status === 2 && stop.status === 1) {
+        push(stop.checks > previous.checks
+          ? `Checked privately at ${usd(stop.lastCheckMark)}. The stop did not fire.`
+          : 'The private check did not complete. The stop is armed.')
+      } else if (stop.status === 3) {
+        push(`Private stop fired at ${usd(stop.firedMark)}.`)
+      } else if (stop.status === 4) {
+        push(`Private stop closed the position at ${usd(stop.execPrice)}.`)
+      } else if (stop.status === 6) {
+        push(fireExpired(stop, slot) ? 'Private stop retired after the fire expired without a fill.' : 'Private stop retired.')
+      }
+    }
+    previousStop.current = stop
+  }, [stop, slot, push])
 
   /** Keeper transactions use their own lane and activity log. They never lock the ticket or toast. */
   const run = useCallback(async (label: string, action: () => Promise<string>, quiet = false) => {
@@ -207,7 +224,19 @@ export function useShroudEngine() {
   const send = useCallback((instructions: TransactionInstruction[]) => provider.sendAndConfirm(new Transaction().add(...instructions)), [provider])
   const privateCheck = useCallback(() => { setPendingAt(Date.now()); return ghost.check() }, [ghost])
   /** Orders and private checks need a mark newer than the market's staleness window. */
-  const markStale = !!market && slot > 0 && slot - market.markSlot > market.maxStalenessSlots
+  const markStale = !!market && (!market.mark || slot < market.markSlot || slot - market.markSlot > market.maxStalenessSlots)
+  const mark = market?.mark ?? 0
+  const pos = me?.baseLots ?? 0
+  const delegated = !!me && me.positionAuthority.equals(ghost.delegate)
+  const live = !!stop && LIVE.includes(stop.status)
+  const stopMatchesPosition = !!(stop && me && pos && delegated && (pos > 0) === stop.armedIsLong && me.positionEpoch === stop.armedEpoch)
+  const pendingTimedOut = !!stop && stop.status === 2 && slot > stop.pendingSince + PENDING_TIMEOUT_SLOTS
+  const canCheckStop = !!stop && (stop.status === 1 || pendingTimedOut) && stopMatchesPosition
+  const canRetireStop = !!stop && (
+    (stop.status === 3 && fireExpired(stop, slot)) ||
+    (!stopMatchesPosition && (stop.status === 1 || stop.status === 3 || pendingTimedOut))
+  )
+  const canExecuteStop = stop?.status === 3 && !!market && !markStale && !canRetireStop
 
   // These rules match the on-chain pending timeout and the standalone keeper.
   useEffect(() => {
@@ -216,7 +245,11 @@ export function useShroudEngine() {
     queueMicrotask(() => {
       if (disposed) return
       if (!keeperOn || !stop || !market || keeperBusy.current || keeperBal < 0.0002) return
-      if (stop.status === 1 && !markStale) {
+      if (canRetireStop) {
+        if (requested.current && requested.current.checks === -3 && Date.now() - requested.current.at < 15_000) return
+        requested.current = { checks: -3, at: Date.now() }
+        void run('Keeper retired the private stop', () => ghost.retire(stop), true)
+      } else if (stop.status === 1 && canCheckStop && !markStale) {
         if (requested.current && requested.current.checks === stop.checks && Date.now() - requested.current.at < 15_000) return
         const outside = stop.checks === 0 || market.mark < stop.lowChecked || market.mark > stop.highChecked
         const stale = slot > 0 && slot - stop.lastCheckSlot > 50
@@ -224,28 +257,24 @@ export function useShroudEngine() {
           requested.current = { checks: stop.checks, at: Date.now() }
           void run(outside ? `Keeper requested a private check at ${usd(market.mark)}` : 'Keeper requested a heartbeat check', privateCheck, true)
         }
-      } else if (stop.status === 2 && !markStale && slot > stop.pendingSince + PENDING_TIMEOUT_SLOTS) {
+      } else if (pendingTimedOut && canCheckStop && !markStale) {
         if (requested.current && requested.current.checks === -2 && Date.now() - requested.current.at < 15_000) return
         requested.current = { checks: -2, at: Date.now() }
         void run('Keeper replaced a private check that timed out', privateCheck, true)
-      } else if (stop.status === 3) {
+      } else if (canExecuteStop) {
         if (requested.current && requested.current.checks === -1 && Date.now() - requested.current.at < 15_000) return
         requested.current = { checks: -1, at: Date.now() }
-        void run('Keeper submitted the reduce-only close', () => ghost.execute(), true)
+        void run('Keeper submitted the reduce-only close', () => ghost.execute(stop), true)
       }
     })
     return () => { disposed = true }
-  }, [keeperOn, stop, market, markStale, keeperBal, slot, ghost, run, privateCheck, now])
+  }, [keeperOn, stop, market, markStale, keeperBal, slot, ghost, run, privateCheck, now, canRetireStop, canCheckStop, canExecuteStop, pendingTimedOut])
 
-  const mark = market?.mark ?? 0
-  const live = !!stop && LIVE.includes(stop.status)
-  const receipt = useMemo(() => stop ? loadReceipt(stop.address) : null, [stop])
-  const pos = me?.baseLots ?? 0
-  const stopBelow = receipt?.isTp ? pos < 0 : pos > 0
-  const stopReached = !!(receipt && pos && mark && (stopBelow ? mark <= receipt.price : mark >= receipt.price))
+  const receipt = live ? loadReceipt(stop) : null
+  const stopBelow = receipt?.isTp ? !stop?.armedIsLong : stop?.armedIsLong
+  const stopReached = !!(receipt && stopMatchesPosition && mark && (stopBelow ? mark <= receipt.price : mark >= receipt.price))
   const liq = me && market ? liqPrice(me, market.maintenanceBps) : null
   const upnl = pos ? ((mark - (me?.entry ?? 0)) * pos) / LOTS_PER_SOL / MICRO : 0
-  const delegated = me ? me.positionAuthority.equals(delegatePda(venue.trader)) : false
   const myNative = natives.find((native) => native.trader.equals(venue.trader) && native.active)
   // Scans lag. Always replace the owner's scanned row, including deletion after clearing a stop.
   const allTraders = useMemo(() => [...traders.filter((trader) => !trader.address.equals(venue.trader)), ...(me ? [me] : [])], [traders, venue, me])
@@ -260,7 +289,9 @@ export function useShroudEngine() {
     const instructions: TransactionInstruction[] = []
     if (live) instructions.push(await ghost.cancelIx())
     instructions.push(await venue.orderIx(pos > 0 ? 1 : 0, Math.abs(pos), mark, true))
-    return send(instructions)
+    const signature = await send(instructions)
+    if (stop) forgetReceipt(stop)
+    return signature
   })
   /** Devnet faucet: 10,000 dUSDC straight into collateral (registers the account first if needed). */
   const getFunds = () => run('Added 10,000 dUSDC', async () => send([...(me ? [] : [await venue.registerIx()]), ...await venue.faucetDepositIxs()]))
@@ -269,17 +300,23 @@ export function useShroudEngine() {
   const airdropOwner = () => { window.open('https://faucet.solana.com', '_blank', 'noopener'); return Promise.resolve() }
   const fundKeeper = () => run(`Funded the in-tab keeper with ${KEEPER_TOPUP} SOL`, () => send([SystemProgram.transfer({ fromPubkey: owner, toPubkey: burner.publicKey, lamports: KEEPER_TOPUP * LAMPORTS_PER_SOL })]))
   const checkNow = () => {
-    if (!stop || markStale || keeperBusy.current) return
+    if (!stop || !canCheckStop || markStale || keeperBusy.current) return
     requested.current = { checks: stop.status === 2 ? -2 : stop.checks, at: Date.now() }; setPendingAt(Date.now())
     return run('Requested a private check', () => ghost.check(), true)
   }
   const executeNow = () => {
+    if (!stop || !canExecuteStop || keeperBusy.current) return
     requested.current = { checks: -1, at: Date.now() }
-    return run('Submitted the reduce-only close', () => ghost.execute(), true)
+    return run('Submitted the reduce-only close', () => ghost.execute(stop), true)
   }
-  const cancelStop = () => run('Canceled private stop', () => ghost.cancel())
+  const retireNow = () => {
+    if (!stop || !canRetireStop || keeperBusy.current) return
+    requested.current = { checks: -3, at: Date.now() }
+    return run('Retired the private stop', () => ghost.retire(stop), true)
+  }
+  const cancelStop = () => stop && run('Canceled private stop', () => ghost.cancel(stop))
   const revoke = () => run('Revoked Shroud’s close permission', () => venue.revoke())
-  const clearStop = () => run('Cleared the stop and reclaimed rent', () => ghost.close())
+  const clearStop = () => stop && run('Cleared the stop and reclaimed rent', () => ghost.close(stop))
   const cancelPublicStop = () => run('Canceled public stop', () => venue.cancelNativeStop())
   const copyAddress = async () => {
     try { await navigator.clipboard.writeText(owner.toBase58()); notifications.show({ message: 'Copied wallet address', color: 'long' }) }
@@ -291,8 +328,9 @@ export function useShroudEngine() {
     tab, setTab, watcher, setWatcher, balance, keeperBal, market, marketObservedAt, configured, me, stop, natives, proofs, bots, walletUsdc, markStale,
     allTraders, allPrivateStops, scanned, history, rpcErr, slot, busy, keeperWorking, log, keeperOn, setKeeperOn, pendingAt, now,
     mark, live, receipt, stopReached, pos, liq, upnl, delegated, myNative, oi, livePrivateStops, liveNatives,
+    canCheckStop, canExecuteStop, canRetireStop, stopMatchesPosition,
     run, send, keeperTopUp, closePosition, getFunds, withdraw, airdropOwner, fundKeeper,
-    checkNow, executeNow, cancelStop, revoke, clearStop, cancelPublicStop, copyAddress,
+    checkNow, executeNow, retireNow, cancelStop, revoke, clearStop, cancelPublicStop, copyAddress,
   }
 }
 

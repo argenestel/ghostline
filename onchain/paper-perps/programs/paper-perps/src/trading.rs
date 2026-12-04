@@ -138,7 +138,7 @@ pub(crate) fn execute_trade(
     let fill_pnl = i64::try_from(realized_pnl.checked_sub(trader.realized_pnl).ok_or(ErrorCode::MathOverflow)?)
         .map_err(|_| ErrorCode::MathOverflow)?;
     record_fill(trader, lots, fill_price)?;
-    if old_lots == 0 {
+    if new_lots != 0 && old_lots.signum() != new_lots.signum() {
         trader.position_epoch = trader.position_epoch.checked_add(1).ok_or(ErrorCode::MathOverflow)?;
     }
     trader.collateral = collateral;
@@ -214,4 +214,67 @@ pub(crate) fn liquidate_position(market: &mut Account<Market>, trader: &mut Acco
     emit!(Fill { trader: trader.key(), side: side as u8, lots: size, price: fill_price, remaining_base_lots: 0, realized_pnl: fill_pnl });
     emit!(Liquidation { market: market.key(), trader: trader.key(), penalty: collected, insurance_collected: collected, bad_debt: shortfall });
     Ok(())
+}
+
+#[cfg(test)]
+mod tests {
+    use super::*;
+
+    #[test]
+    fn position_epoch_tracks_openings_and_flips() {
+        const MARK: u64 = 100_000_000;
+        let market = Market {
+            admin: Pubkey::default(),
+            symbol: [0; 8],
+            oracle_authority: Pubkey::default(),
+            max_staleness_slots: 150,
+            mark_price: MARK,
+            mark_updated_slot: 1,
+            mark_publish_ts: 1,
+            half_spread_bps: 0,
+            maintenance_margin_bps: 500,
+            collateral_mint: Pubkey::default(),
+            vault: Pubkey::default(),
+            total_collateral: 0,
+            insurance: 0,
+            bad_debt: 0,
+            bump: 0,
+        };
+        let mut data = Vec::new();
+        Trader {
+            authority: Pubkey::default(),
+            position_authority: Pubkey::default(),
+            market: Pubkey::default(),
+            collateral: 1_000_000,
+            base_lots: 0,
+            entry_price: 0,
+            realized_pnl: 0,
+            sequence: 0,
+            position_epoch: 0,
+            last_fill_price: 0,
+            volume_quote: 0,
+            trade_count: 0,
+            liquidations: 0,
+            created_slot: 1,
+            bump: 0,
+        }.try_serialize(&mut data).unwrap();
+        let mut lamports = 1;
+        let trader_key = Pubkey::new_unique();
+        let account = AccountInfo::new(&trader_key, false, true, &mut lamports, &mut data, &crate::ID, false);
+        let mut trader = Account::<Trader>::try_from(&account).unwrap();
+
+        for (side, lots, expected_position, expected_epoch) in [
+            (Side::Buy, 2, 2, 1),
+            (Side::Buy, 1, 3, 1),
+            (Side::Sell, 1, 2, 1),
+            (Side::Sell, 3, -1, 2),
+            (Side::Buy, 2, 1, 3),
+            (Side::Sell, 1, 0, 3),
+            (Side::Sell, 1, -1, 4),
+        ] {
+            execute_trade(&market, &mut trader, side, lots, MARK, false).unwrap();
+            assert_eq!(trader.base_lots, expected_position);
+            assert_eq!(trader.position_epoch, expected_epoch);
+        }
+    }
 }

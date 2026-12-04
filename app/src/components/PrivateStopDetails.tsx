@@ -1,12 +1,12 @@
 import { Badge, Button, Code, Flex, Link, Switch, Text, Tooltip } from '@radix-ui/themes'
 import { Check } from 'lucide-react'
 import { explorerAddr, usd } from '../config'
-import { hex, STATUS } from '../ghost'
+import { fireExpired, hex, STATUS } from '../ghost'
 import type { Shroud } from '../hooks/useShroud'
 import { KEEPER_MIN, KEEPER_TOPUP } from '../hooks/useShroudEngine'
 
 export function PrivateStopDetails({ app }: { app: Shroud }) {
-  const { stop, receipt, pos, live, delegated, watcher, busy, keeperWorking, keeperBal, keeperOn } = app
+  const { stop, receipt, live, delegated, watcher, busy, keeperWorking, keeperBal, keeperOn, canCheckStop, canExecuteStop, canRetireStop } = app
   if (!stop) {
     return (
       <Flex className="panel-empty" direction="column" align="center" gap="3">
@@ -19,14 +19,13 @@ export function PrivateStopDetails({ app }: { app: Shroud }) {
   const steps = [
     { label: 'Encrypted', done: true }, { label: 'Armed', done: true },
     { label: 'Checking', done: stop.status === 2 || stop.checks > 0 },
-    { label: 'Fired', done: stop.status === 3 || stop.status === 4 }, { label: 'Closed', done: stop.status === 4 },
+    { label: 'Fired', done: stop.firedSlot > 0 }, { label: 'Closed', done: stop.status === 4 },
   ]
-  const isShort = pos < 0 || (!pos && !stop.pendingIsLong)
+  const isShort = !stop.armedIsLong
   const checkedBound = isShort ? stop.highChecked : stop.lowChecked
   const inference = stop.checks && checkedBound > 0 ? `If SL, ${isShort ? 'above' : 'below'} ${usd(checkedBound)}` : 'No checked bound'
   const keeperReady = !keeperWorking && keeperBal >= 0.0002
-  const canCheck = stop.status === 1 || (stop.status === 2 && app.slot > stop.pendingSince + 155)
-  const eventLabel = describeStop(stop, app.pendingAt, app.now)
+  const eventLabel = describeStop(stop, app.pendingAt, app.now, app.slot)
   return (
     <div className="details">
       <ol className="lifecycle" aria-label="Private stop lifecycle">
@@ -49,8 +48,9 @@ export function PrivateStopDetails({ app }: { app: Shroud }) {
       </Flex>
       <Flex gap="2" wrap="wrap">
         {app.mode === 'wallet' && keeperBal < KEEPER_MIN && live && <Tooltip content={`Top up the keeper with ${KEEPER_TOPUP} SOL.`}><Button variant="outline" color="gray" disabled={!!busy} onClick={() => void app.fundKeeper()}>Fund keeper</Button></Tooltip>}
-        {canCheck && <Button variant="outline" color="gray" disabled={!keeperReady || app.markStale} onClick={() => void app.checkNow()}>{stop.status === 2 ? 'Retry check' : 'Check now'}</Button>}
-        {stop.status === 3 && <Button variant="outline" color="gray" disabled={!keeperReady} onClick={() => void app.executeNow()}>Close now</Button>}
+        {canCheckStop && <Button variant="outline" color="gray" disabled={!keeperReady || app.markStale} onClick={() => void app.checkNow()}>{stop.status === 2 ? 'Retry check' : 'Check now'}</Button>}
+        {canExecuteStop && <Button variant="outline" color="gray" disabled={!keeperReady} onClick={() => void app.executeNow()}>Close now</Button>}
+        {canRetireStop && <Button variant="outline" color="gray" disabled={!keeperReady} onClick={() => void app.retireNow()}>Retire stop</Button>}
         {live && <Button variant="outline" color="gray" disabled={!!busy} onClick={() => void app.cancelStop()}>Cancel stop</Button>}
         {delegated && !live && <Button variant="outline" color="gray" disabled={!!busy} onClick={() => void app.revoke()}>Revoke permission</Button>}
         {!live && <Tooltip content="Clear the stop account and reclaim its rent."><Button variant="outline" color="gray" disabled={!!busy} onClick={() => void app.clearStop()}>Clear stop</Button></Tooltip>}
@@ -64,13 +64,15 @@ export function PrivateStopDetails({ app }: { app: Shroud }) {
   )
 }
 
-function describeStop(stop: NonNullable<Shroud['stop']>, pendingAt: number | null, now: number) {
+function describeStop(stop: NonNullable<Shroud['stop']>, pendingAt: number | null, now: number, slot: number) {
+  if (fireExpired(stop, slot)) return 'Fired, not filled (expired)'
   switch (stop.status) {
     case 1: return stop.checks ? `Not triggered at ${usd(stop.lastCheckMark)}` : 'Awaiting first check'
     case 2: return `Checking ${usd(stop.pendingMark)}${pendingAt ? ` (${Math.max(0, Math.round((now - pendingAt) / 1000))}s)` : ''}`
     case 3: return `Fired at ${usd(stop.firedMark)}`
     case 4: return `Fired at ${usd(stop.firedMark)}, closed at ${usd(stop.execPrice)}`
-    case 5: return 'Position stays open'
-    default: return 'Position closed outside Shroud'
+    case 5: return ''
+    case 6: return stop.firedSlot ? 'Fired, not filled' : 'The stop no longer matches the position or its trading permission.'
+    default: return ''
   }
 }

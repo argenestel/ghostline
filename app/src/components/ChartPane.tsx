@@ -22,7 +22,7 @@ export function ChartPane({ app }: { app: Shroud }) {
   const setTf = (value: Timeframe) => { localStorage.setItem('shroud.chart.tf', String(value)); setTfState(value) }
   const setChartStyle = (value: ChartStyle) => { localStorage.setItem('shroud.chart.style', value); setStyleState(value) }
   const { candles } = useCandles(tf)
-  const { pos, me, liq, natives, watcher, live, receipt, attach, trigOk, trig, kind, afterLots, stop, mark, marketObservedAt } = app
+  const { pos, me, liq, natives, watcher, live, receipt, attach, trigOk, trig, kind, afterLots, stop, mark, marketObservedAt, stopMatchesPosition, canRetireStop } = app
   const history = candles?.length ? null : app.history
   const bars = useMemo(() => chartBars(candles, history ?? [], tf, mark, marketObservedAt), [candles, history, tf, mark, marketObservedAt])
   const hasReference = bars.some((bar) => 'c' in bar && bar.ref)
@@ -43,14 +43,14 @@ export function ChartPane({ app }: { app: Shroud }) {
     return list
   }, [entry, liq, natives, watcher, live, receiptPrice, receiptKind, attach, trigOk, afterLots, trig, kind, nearDollar])
 
-  const checkedBound = stop?.checks ? (pos > 0 ? stop.lowChecked : stop.highChecked) : null
+  const checkedBound = stop?.checks ? (stop.armedIsLong ? stop.lowChecked : stop.highChecked) : null
   const band = useMemo<Band>(() => {
-    if (!watcher || !live || !pos || !checkedBound) return null
+    if (!watcher || !live || !stopMatchesPosition || canRetireStop || !checkedBound) return null
     const label = 'Inferred stop-loss range'
     return pos > 0
       ? { top: checkedBound, bottom: liq && liq < checkedBound ? liq : null, label }
       : { top: liq && liq > checkedBound ? liq : null, bottom: checkedBound, label }
-  }, [watcher, live, pos, checkedBound, liq])
+  }, [watcher, live, stopMatchesPosition, canRetireStop, pos, checkedBound, liq])
   const showPrivate = levels.some((level) => level.kind === 'private' || level.kind === 'preview')
 
   return (

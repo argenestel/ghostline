@@ -38,7 +38,10 @@
                   115,
                   116,
                   111,
-                  112
+                  112,
+                  95,
+                  118,
+                  51
                 ]
               },
               {
@@ -51,6 +54,68 @@
         }
       ],
       "args": []
+    },
+    {
+      "name": "check_stop_bound_callback",
+      "discriminator": [
+        123,
+        5,
+        40,
+        174,
+        142,
+        253,
+        111,
+        217
+      ],
+      "accounts": [
+        {
+          "name": "arcium_program",
+          "address": "Arcj82pX7HxYKLR92qvgZUAd7vGS1k4hQvAFcPATFdEQ"
+        },
+        {
+          "name": "comp_def_account"
+        },
+        {
+          "name": "mxe_account"
+        },
+        {
+          "name": "computation_account"
+        },
+        {
+          "name": "cluster_account"
+        },
+        {
+          "name": "instructions_sysvar",
+          "address": "Sysvar1nstructions1111111111111111111111111"
+        },
+        {
+          "name": "stop",
+          "docs": [
+            "An account closed before the callback arrives is also accepted."
+          ],
+          "writable": true
+        }
+      ],
+      "args": [
+        {
+          "name": "output",
+          "type": {
+            "defined": {
+              "name": "SignedComputationOutputs",
+              "generics": [
+                {
+                  "kind": "type",
+                  "type": {
+                    "defined": {
+                      "name": "CheckStopBoundOutput"
+                    }
+                  }
+                }
+              ]
+            }
+          }
+        }
+      ]
     },
     {
       "name": "check_stop_reveal",
@@ -106,6 +171,30 @@
           ]
         },
         {
+          "name": "delegate",
+          "pda": {
+            "seeds": [
+              {
+                "kind": "const",
+                "value": [
+                  100,
+                  101,
+                  108,
+                  101,
+                  103,
+                  97,
+                  116,
+                  101
+                ]
+              },
+              {
+                "kind": "account",
+                "path": "trader"
+              }
+            ]
+          }
+        },
+        {
           "name": "stop",
           "writable": true,
           "pda": {
@@ -116,7 +205,10 @@
                   115,
                   116,
                   111,
-                  112
+                  112,
+                  95,
+                  118,
+                  51
                 ]
               },
               {
@@ -207,68 +299,6 @@
       ]
     },
     {
-      "name": "check_stop_reveal_callback",
-      "discriminator": [
-        190,
-        236,
-        86,
-        121,
-        21,
-        192,
-        135,
-        106
-      ],
-      "accounts": [
-        {
-          "name": "arcium_program",
-          "address": "Arcj82pX7HxYKLR92qvgZUAd7vGS1k4hQvAFcPATFdEQ"
-        },
-        {
-          "name": "comp_def_account"
-        },
-        {
-          "name": "mxe_account"
-        },
-        {
-          "name": "computation_account"
-        },
-        {
-          "name": "cluster_account"
-        },
-        {
-          "name": "instructions_sysvar",
-          "address": "Sysvar1nstructions1111111111111111111111111"
-        },
-        {
-          "name": "stop",
-          "docs": [
-            "An account closed before the callback arrives is also accepted."
-          ],
-          "writable": true
-        }
-      ],
-      "args": [
-        {
-          "name": "output",
-          "type": {
-            "defined": {
-              "name": "SignedComputationOutputs",
-              "generics": [
-                {
-                  "kind": "type",
-                  "type": {
-                    "defined": {
-                      "name": "CheckStopRevealOutput"
-                    }
-                  }
-                }
-              ]
-            }
-          }
-        }
-      ]
-    },
-    {
       "name": "close_stop",
       "discriminator": [
         233,
@@ -300,7 +330,10 @@
                   115,
                   116,
                   111,
-                  112
+                  112,
+                  95,
+                  118,
+                  51
                 ]
               },
               {
@@ -391,7 +424,10 @@
                   115,
                   116,
                   111,
-                  112
+                  112,
+                  95,
+                  118,
+                  51
                 ]
               },
               {
@@ -418,6 +454,24 @@
         },
         {
           "name": "ct_is_tp",
+          "type": {
+            "array": [
+              "u8",
+              32
+            ]
+          }
+        },
+        {
+          "name": "ct_is_long",
+          "type": {
+            "array": [
+              "u8",
+              32
+            ]
+          }
+        },
+        {
+          "name": "ct_bind",
           "type": {
             "array": [
               "u8",
@@ -534,7 +588,10 @@
                   115,
                   116,
                   111,
-                  112
+                  112,
+                  95,
+                  118,
+                  51
                 ]
               },
               {
@@ -573,6 +630,83 @@
           "relations": [
             "config"
           ]
+        },
+        {
+          "name": "system_program",
+          "address": "11111111111111111111111111111111"
+        }
+      ],
+      "args": []
+    },
+    {
+      "name": "init_check_stop_bound_comp_def",
+      "discriminator": [
+        213,
+        219,
+        193,
+        99,
+        57,
+        209,
+        40,
+        192
+      ],
+      "accounts": [
+        {
+          "name": "payer",
+          "writable": true,
+          "signer": true
+        },
+        {
+          "name": "sign_pda_account",
+          "writable": true,
+          "pda": {
+            "seeds": [
+              {
+                "kind": "const",
+                "value": [
+                  65,
+                  114,
+                  99,
+                  105,
+                  117,
+                  109,
+                  83,
+                  105,
+                  103,
+                  110,
+                  101,
+                  114,
+                  65,
+                  99,
+                  99,
+                  111,
+                  117,
+                  110,
+                  116
+                ]
+              }
+            ]
+          }
+        },
+        {
+          "name": "mxe_account",
+          "writable": true
+        },
+        {
+          "name": "comp_def_account",
+          "writable": true
+        },
+        {
+          "name": "address_lookup_table",
+          "writable": true
+        },
+        {
+          "name": "lut_program",
+          "address": "AddressLookupTab1e1111111111111111111111111"
+        },
+        {
+          "name": "arcium_program",
+          "address": "Arcj82pX7HxYKLR92qvgZUAd7vGS1k4hQvAFcPATFdEQ"
         },
         {
           "name": "system_program",
@@ -679,6 +813,97 @@
         {
           "name": "system_program",
           "address": "11111111111111111111111111111111"
+        }
+      ],
+      "args": []
+    },
+    {
+      "name": "retire_stop",
+      "discriminator": [
+        54,
+        98,
+        114,
+        75,
+        89,
+        168,
+        54,
+        184
+      ],
+      "accounts": [
+        {
+          "name": "config",
+          "pda": {
+            "seeds": [
+              {
+                "kind": "const",
+                "value": [
+                  99,
+                  111,
+                  110,
+                  102,
+                  105,
+                  103,
+                  95,
+                  118,
+                  50
+                ]
+              }
+            ]
+          }
+        },
+        {
+          "name": "trader",
+          "relations": [
+            "stop"
+          ]
+        },
+        {
+          "name": "delegate",
+          "pda": {
+            "seeds": [
+              {
+                "kind": "const",
+                "value": [
+                  100,
+                  101,
+                  108,
+                  101,
+                  103,
+                  97,
+                  116,
+                  101
+                ]
+              },
+              {
+                "kind": "account",
+                "path": "trader"
+              }
+            ]
+          }
+        },
+        {
+          "name": "stop",
+          "writable": true,
+          "pda": {
+            "seeds": [
+              {
+                "kind": "const",
+                "value": [
+                  115,
+                  116,
+                  111,
+                  112,
+                  95,
+                  118,
+                  51
+                ]
+              },
+              {
+                "kind": "account",
+                "path": "trader"
+              }
+            ]
+          }
         }
       ],
       "args": []
@@ -869,6 +1094,26 @@
       "code": 6017,
       "name": "MathOverflow",
       "msg": "The arithmetic result is out of range"
+    },
+    {
+      "code": 6018,
+      "name": "StopNotExecutable",
+      "msg": "The stop's position or delegate changed, or its fire expired"
+    },
+    {
+      "code": 6019,
+      "name": "StaleMark",
+      "msg": "The venue mark is missing or stale"
+    },
+    {
+      "code": 6020,
+      "name": "StopStillExecutable",
+      "msg": "The stop still belongs to the active position and has not expired"
+    },
+    {
+      "code": 6021,
+      "name": "InvalidStopNonce",
+      "msg": "The encryption nonce is not bound to this stop and client public key"
     }
   ],
   "types": [
@@ -923,7 +1168,7 @@
       }
     },
     {
-      "name": "CheckStopRevealOutput",
+      "name": "CheckStopBoundOutput",
       "docs": [
         "The output of the callback instruction. Provided as a struct with ordered fields",
         "as anchor does not support tuples and tuple structs yet."
@@ -935,7 +1180,7 @@
             "name": "field_0",
             "type": {
               "defined": {
-                "name": "CheckStopRevealOutputStruct0"
+                "name": "CheckStopBoundOutputStruct0"
               }
             }
           }
@@ -943,7 +1188,7 @@
       }
     },
     {
-      "name": "CheckStopRevealOutputStruct0",
+      "name": "CheckStopBoundOutputStruct0",
       "type": {
         "kind": "struct",
         "fields": [
@@ -1388,6 +1633,24 @@
             }
           },
           {
+            "name": "ct_is_long",
+            "type": {
+              "array": [
+                "u8",
+                32
+              ]
+            }
+          },
+          {
+            "name": "ct_bind",
+            "type": {
+              "array": [
+                "u8",
+                32
+              ]
+            }
+          },
+          {
             "name": "slippage_bps",
             "type": "u16"
           },
@@ -1397,6 +1660,14 @@
           },
           {
             "name": "created_slot",
+            "type": "u64"
+          },
+          {
+            "name": "armed_is_long",
+            "type": "bool"
+          },
+          {
+            "name": "armed_epoch",
             "type": "u64"
           },
           {
@@ -1410,10 +1681,6 @@
           {
             "name": "pending_mark",
             "type": "u64"
-          },
-          {
-            "name": "pending_is_long",
-            "type": "bool"
           },
           {
             "name": "checks",
@@ -1458,6 +1725,10 @@
           {
             "name": "revealed_is_tp",
             "type": "bool"
+          },
+          {
+            "name": "retired_slot",
+            "type": "u64"
           },
           {
             "name": "ct_hash",

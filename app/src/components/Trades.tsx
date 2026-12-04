@@ -8,7 +8,7 @@ const time = (t: number) => new Date(t).toLocaleTimeString(undefined, { hour12: 
 const size = (value: number) => value.toLocaleString(undefined, { minimumFractionDigits: 1, maximumFractionDigits: 1 })
 
 function ViaIcon({ trade }: { trade: Trade }) {
-  if (trade.via === 'private-stop') return <Tooltip content="Closed by a private stop. Its level was hidden until this fill."><LockKeyhole size={12} className="private" aria-label="Private stop" /></Tooltip>
+  if (trade.via === 'private-stop') return <Tooltip content="Closed by a private stop whose trigger was revealed when it fired."><LockKeyhole size={12} className="private" aria-label="Private stop" /></Tooltip>
   if (trade.via === 'public-stop') return <Tooltip content="Closed by a public stop (its level was visible on-chain)."><Eye size={12} className="muted" aria-label="Public stop" /></Tooltip>
   if (trade.via === 'liquidation') return <Tooltip content="Liquidation"><TriangleAlert size={12} className="liquidation" aria-label="Liquidation" /></Tooltip>
   return null

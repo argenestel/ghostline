@@ -1,6 +1,7 @@
 import { useState } from 'react'
 import type { TransactionInstruction } from '@solana/web3.js'
 import { LOTS_PER_SOL, MICRO, sol, usd } from '../config'
+import { forgetReceipt } from '../ghost'
 import { liqPrice } from '../venue'
 import { KEEPER_MIN, KEEPER_TOPUP, type ShroudEngine } from './useShroudEngine'
 
@@ -9,7 +10,7 @@ const ORDER_SOL_MIN = 0.002
 const FAUCET_SOL_MIN = 0.003
 
 export function useOrderTicket(engine: ShroudEngine) {
-  const { me, market, markStale, mark, pos, liq, upnl, live, configured, balance, busy, mode, keeperBal, venue, ghost, run, send, keeperTopUp } = engine
+  const { me, market, markStale, mark, pos, liq, upnl, live, stop, configured, balance, busy, mode, keeperBal, venue, ghost, run, send, keeperTopUp } = engine
   const [side, setSide] = useState<0 | 1>(0)
   const [size, updateSize] = useState('10')
   const [attach, setAttach] = useState(true)
@@ -31,6 +32,7 @@ export function useOrderTicket(engine: ShroudEngine) {
   const notional = lots / LOTS_PER_SOL * fill / MICRO
   const leverage = equity > 0 ? notional / equity : 0
   const afterLots = pos + (side === 0 ? lots : -lots)
+  const cancelPrivateStop = live && Math.sign(afterLots) !== Math.sign(pos)
   const sameSide = !pos || Math.sign(pos) === (side === 0 ? 1 : -1)
   const closedLots = sameSide ? 0 : Math.min(Math.abs(pos), lots)
   const realizedOnClose = Math.trunc(closedLots * Math.sign(pos) * (fill - (me?.entry ?? fill)) / LOTS_PER_SOL)
@@ -113,14 +115,15 @@ export function useOrderTicket(engine: ShroudEngine) {
     if (submitReason) return
     return run(submitLabel, async () => {
       const instructions: TransactionInstruction[] = []
-      if (live && !afterLots) instructions.push(await ghost.cancelIx())
+      if (cancelPrivateStop) instructions.push(await ghost.cancelIx())
       instructions.push(await venue.orderIx(side, lots, mark))
       let save: (() => void) | undefined
       if (attachStop) {
-        const armed = await ghost.armIxs(trig, kind === 'tp', slip)
+        const armed = await ghost.armIxs(trig, kind === 'tp', stopLong, slip)
         instructions.push(...armed.ixs, ...keeperTopUp()); save = armed.save
       }
       const signature = await send(instructions)
+      if (cancelPrivateStop && stop) forgetReceipt(stop)
       save?.() // Keep plaintext only after the atomic order + encrypted stop lands.
       return signature
     })
@@ -128,7 +131,7 @@ export function useOrderTicket(engine: ShroudEngine) {
   const protectOnly = () => {
     if (protectReason) return
     return run(`Added private ${kind === 'sl' ? 'SL' : 'TP'} to your open position`, async () => {
-      const armed = await ghost.armIxs(trig, kind === 'tp', slip)
+      const armed = await ghost.armIxs(trig, kind === 'tp', pos > 0, slip)
       const signature = await send([...armed.ixs, ...keeperTopUp()])
       armed.save()
       return signature
@@ -139,7 +142,7 @@ export function useOrderTicket(engine: ShroudEngine) {
   return {
     side, setSide, size, setSize, attach, setAttach, kind, setKind, trigger, setTrigger, presetPct, applyPreset, slip, setSlip,
     lots, collateral, equity, fill, notional, leverage, setLeverage, afterLots, marginUsed, liqAfter, immediateLiquidation,
-    stopLong, referencePrice, trig, below, trigOk, stopImpact, liquidationWarning, submitReason, protectReason, submitLabel,
+    stopLong, referencePrice, trig, below, trigOk, stopImpact, liquidationWarning, submitReason, protectReason, submitLabel, cancelPrivateStop,
     needsWallet, needsCollateral, canClaimCollateral, enableDemoWallet: () => setUseDemoWallet(true),
     submitOrder, protectOnly, placePublicStop,
   }

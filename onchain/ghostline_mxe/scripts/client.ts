@@ -1,6 +1,8 @@
 import * as anchor from "@anchor-lang/core";
 import {
+  deserializeLE,
   getArciumProgram,
+  getArciumSignerAccAddress,
   getCircuitState,
   getClusterAccAddress,
   getCompDefAccAddress,
@@ -11,9 +13,12 @@ import {
   getMXEAccAddress,
   getMempoolAccAddress,
   getRawCircuitAccAddress,
+  RescueCipher,
   uploadCircuit,
+  x25519,
 } from "@arcium-hq/client";
 import { Connection, Keypair, PublicKey } from "@solana/web3.js";
+import { createHash } from "node:crypto";
 import { readFileSync } from "node:fs";
 import { homedir } from "node:os";
 import { join } from "node:path";
@@ -24,9 +29,9 @@ const GHOSTLINE_IDL =
   require("../target/idl/ghostline_mxe.json") as GhostlineMxe;
 const PAPER_PERPS_IDL =
   require("../../paper-perps/target/idl/paper_perps.json") as PaperPerps;
-const CIRCUIT = "check_stop_reveal";
+export const CHECK_STOP_CIRCUIT = "check_stop_bound";
 const COMP_DEF_OFFSET = Buffer.from(
-  getCompDefAccOffset(CIRCUIT)
+  getCompDefAccOffset(CHECK_STOP_CIRCUIT)
 ).readUInt32LE();
 const MARKET_SYMBOL = Buffer.from("SOL-PERP");
 const COMMITMENT = "confirmed";
@@ -36,6 +41,7 @@ export const HALF_SPREAD_BPS = 25;
 const MAINTENANCE_MARGIN_BPS = 500;
 /** Orders need a mark newer than this (~60 s at 400 ms slots). */
 export const MAX_STALENESS_SLOTS = 150;
+export const FIRE_TTL_SLOTS = 1_500;
 export const USDC = 1_000_000;
 
 export function getProvider(): anchor.AnchorProvider {
@@ -74,9 +80,55 @@ export function getStopAddress(
   trader: PublicKey
 ): PublicKey {
   return PublicKey.findProgramAddressSync(
-    [Buffer.from("stop"), trader.toBuffer()],
+    [Buffer.from("stop_v3"), trader.toBuffer()],
     programId
   )[0];
+}
+
+export function getStopBind(stop: PublicKey): bigint {
+  return deserializeLE(stop.toBytes().subarray(0, 16));
+}
+
+export function deriveStopNonce(stop: PublicKey, clientPubkey: Uint8Array): Buffer {
+  return createHash("sha256")
+    .update("shroud:stop:v3:nonce")
+    .update(stop.toBytes())
+    .update(clientPubkey)
+    .digest()
+    .subarray(0, 16);
+}
+
+export function encryptStopTrigger(
+  mxeKey: Uint8Array,
+  stop: PublicKey,
+  price: bigint,
+  isTp: boolean,
+  isLong: boolean
+) {
+  const secretKey = x25519.utils.randomSecretKey();
+  const clientPubkey = x25519.getPublicKey(secretKey);
+  const nonce = deriveStopNonce(stop, clientPubkey);
+  const cipher = new RescueCipher(x25519.getSharedSecret(secretKey, mxeKey));
+  const [ctPrice, ctIsTp, ctIsLong, ctBind] = cipher.encrypt(
+    [price, BigInt(isTp), BigInt(isLong), getStopBind(stop)],
+    nonce
+  );
+  return {
+    ctPrice: Array.from(ctPrice),
+    ctIsTp: Array.from(ctIsTp),
+    ctIsLong: Array.from(ctIsLong),
+    ctBind: Array.from(ctBind),
+    clientPubkey: Array.from(clientPubkey),
+    nonce: new anchor.BN(nonce, "le"),
+  };
+}
+
+export function getGhostStops(program: anchor.Program<GhostlineMxe>, market?: PublicKey) {
+  // Older stop PDAs have the same discriminator, so exclude them before Anchor decodes.
+  const filters = [{ dataSize: program.account.ghostStop.size }];
+  return program.account.ghostStop.all(market
+    ? [...filters, { memcmp: { offset: 8 + 64, bytes: market.toBase58() } }]
+    : filters);
 }
 
 export function getDelegateAddress(
@@ -135,7 +187,9 @@ export function getCheckStopAccounts(
     config: getConfigAddress(programId),
     stop: getStopAddress(programId, trader),
     trader,
+    delegate: getDelegateAddress(programId, trader),
     market,
+    signPdaAccount: getArciumSignerAccAddress(programId),
     mxeAccount: getMXEAccAddress(programId),
     mempoolAccount: getMempoolAccAddress(clusterOffset),
     executingPool: getExecutingPoolAccAddress(clusterOffset),
@@ -173,7 +227,7 @@ export async function initMarket(
     .rpc({ commitment: COMMITMENT });
 }
 
-export async function initCheckStopCompDef(
+export async function initCheckStopBoundCompDef(
   program: anchor.Program<GhostlineMxe>,
   provider: anchor.AnchorProvider
 ): Promise<void> {
@@ -190,10 +244,11 @@ export async function initCheckStopCompDef(
     const mxeAccount = getMXEAccAddress(program.programId);
     const mxe = await arcium.account.mxeAccount.fetch(mxeAccount);
     await program.methods
-      .initCheckStopRevealCompDef()
+      .initCheckStopBoundCompDef()
       .accountsPartial({
         compDefAccount,
         payer: provider.wallet.publicKey,
+        signPdaAccount: getArciumSignerAccAddress(program.programId),
         mxeAccount,
         addressLookupTable: getLookupTableAddress(
           program.programId,
@@ -207,14 +262,14 @@ export async function initCheckStopCompDef(
   }
 
   if (definition.deactivationSlot !== null) {
-    throw new Error(`${CIRCUIT} computation definition is deactivated`);
+    throw new Error(`${CHECK_STOP_CIRCUIT} computation definition is deactivated`);
   }
   if (getCircuitState(definition.circuitSource) !== "OnchainPending") return;
 
-  const circuit = readFileSync(join(__dirname, `../build/${CIRCUIT}.arcis`));
+  const circuit = readFileSync(join(__dirname, `../build/${CHECK_STOP_CIRCUIT}.arcis`));
   if (circuit.length !== definition.definition.circuitLen) {
     throw new Error(
-      `The local ${CIRCUIT} circuit length differs from the on-chain definition`
+      `The local ${CHECK_STOP_CIRCUIT} circuit length differs from the on-chain definition`
     );
   }
   await resumeAllocatedCircuitBuffers(
@@ -226,7 +281,7 @@ export async function initCheckStopCompDef(
   );
   await uploadCircuit(
     provider,
-    CIRCUIT,
+    CHECK_STOP_CIRCUIT,
     program.programId,
     circuit,
     false,

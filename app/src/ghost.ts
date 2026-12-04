@@ -13,13 +13,15 @@ import type { Venue } from './venue'
 /** Client for the Shroud Arcium program (on-chain name ghostline_mxe): encrypted stops, permissionless checks and execution. */
 export const STATUS = { 1: 'Armed', 2: 'Checking', 3: 'Fired', 4: 'Executed', 5: 'Canceled', 6: 'Retired' } as Record<number, string>
 export const GHOSTLINE_ID = new PublicKey((idl as { address: string }).address)
+export const FIRE_TTL_SLOTS = 1500
 
 export type GhostStopState = {
   address: PublicKey; owner: PublicKey; trader: PublicKey; status: number; slippageBps: number
   clientPubkey: Uint8Array; nonce: bigint; ctPrice: Uint8Array; ctIsTp: Uint8Array
+  ctIsLong: Uint8Array; ctBind: Uint8Array; armedIsLong: boolean; armedEpoch: bigint
   checks: number; lastCheckSlot: number; lastCheckMark: number; lowChecked: number; highChecked: number
-  pendingMark: number; pendingSince: number; pendingIsLong: boolean
-  firedMark: number; firedSlot: number; execPrice: number; execSlot: number; createdSlot: number
+  pendingMark: number; pendingSince: number
+  firedMark: number; firedSlot: number; execPrice: number; execSlot: number; createdSlot: number; retiredSlot: number
   /** Zero until the stop fires: the MPC reveals the level only then. */
   revealedPrice: number; revealedIsTp: boolean; ctHash: Uint8Array
 }
@@ -33,24 +35,64 @@ export type ProofState = {
 
 const enc = new TextEncoder()
 export const configPda = () => PublicKey.findProgramAddressSync([enc.encode('config_v2')], GHOSTLINE_ID)[0]
-export const stopPda = (trader: PublicKey) => PublicKey.findProgramAddressSync([enc.encode('stop'), trader.toBytes()], GHOSTLINE_ID)[0]
+export const stopPda = (trader: PublicKey) => PublicKey.findProgramAddressSync([enc.encode('stop_v3'), trader.toBytes()], GHOSTLINE_ID)[0]
 export const delegatePda = (trader: PublicKey) => PublicKey.findProgramAddressSync([enc.encode('delegate'), trader.toBytes()], GHOSTLINE_ID)[0]
 export const proofPda = (index: number) => {
   const b = new Uint8Array(8); new DataView(b.buffer).setBigUint64(0, BigInt(index), true)
   return PublicKey.findProgramAddressSync([enc.encode('proof'), b], GHOSTLINE_ID)[0]
 }
-const compDefOffset = () => new DataView(Uint8Array.from(getCompDefAccOffset('check_stop_reveal')).buffer).getUint32(0, true)
+const compDefOffset = () => new DataView(Uint8Array.from(getCompDefAccOffset('check_stop_bound')).buffer).getUint32(0, true)
 
 const n = (x: BN | number) => (typeof x === 'number' ? x : Number(x.toString()))
 const randomOffset = () => new BN(crypto.getRandomValues(new Uint8Array(8)), 'le')
 
-/** The owner's private receipt: the plaintext level, kept only in this browser. */
-export type Receipt = { stop: string; price: number; isTp: boolean; secret: number[]; createdAt: number }
-const RKEY = (stop: PublicKey) => `ghostline.receipt.${stop.toBase58()}`
-export function loadReceipt(stop: PublicKey): Receipt | null {
-  try { const r = localStorage.getItem(RKEY(stop)); return r ? (JSON.parse(r) as Receipt) : null } catch { return null }
+export function fireExpired(stop: GhostStopState, slot: number) {
+  if (stop.firedSlot === 0 || (stop.status !== 3 && stop.status !== 6)) return false
+  return (stop.status === 6 ? stop.retiredSlot : slot) > stop.firedSlot + FIRE_TTL_SLOTS
 }
-function saveReceipt(r: Receipt) { try { localStorage.setItem(`ghostline.receipt.${r.stop}`, JSON.stringify(r)) } catch { /* storage unavailable */ } }
+
+export function stopStatusLabel(stop: GhostStopState, slot: number) {
+  if (!fireExpired(stop, slot)) return STATUS[stop.status]
+  return stop.status === 6 ? 'Retired · fired, not filled (expired)' : 'Fired, not filled (expired)'
+}
+
+async function sha256(...parts: (Uint8Array | number[])[]) {
+  const message = new Uint8Array(parts.reduce((size, part) => size + part.length, 0))
+  let offset = 0
+  for (const part of parts) {
+    message.set(part, offset)
+    offset += part.length
+  }
+  return new Uint8Array(await crypto.subtle.digest('SHA-256', message))
+}
+
+/** The owner's private receipt: the plaintext level, kept only in this browser. */
+export type Receipt = { stop: string; price: number; isTp: boolean; ctHash: string; createdAt: number }
+const receiptKey = (stop: string) => `ghostline.receipt-v3.${stop}`
+export function loadReceipt(stop: GhostStopState): Receipt | null {
+  try {
+    const address = stop.address.toBase58()
+    const raw = localStorage.getItem(receiptKey(address))
+    const receipt = raw ? JSON.parse(raw) as Receipt : null
+    return receipt?.stop === address && receipt.ctHash === hex(stop.ctHash) ? receipt : null
+  } catch { return null }
+}
+function saveReceipt(receipt: Receipt) {
+  try { localStorage.setItem(receiptKey(receipt.stop), JSON.stringify(receipt)) } catch { /* storage unavailable */ }
+}
+export function forgetReceipt(stop: GhostStopState) {
+  try {
+    if (loadReceipt(stop)) localStorage.removeItem(receiptKey(stop.address.toBase58()))
+  } catch { /* storage unavailable */ }
+}
+export function discardLegacyReceipts() {
+  try {
+    for (let index = localStorage.length - 1; index >= 0; index--) {
+      const key = localStorage.key(index)
+      if (key?.startsWith('ghostline.receipt.')) localStorage.removeItem(key)
+    }
+  } catch { /* storage unavailable */ }
+}
 
 export class Ghost {
   program: Program<GhostlineMxe>
@@ -70,15 +112,21 @@ export class Ghost {
 
   async configExists() { return !!(await this.program.account.config.fetchNullable(configPda())) }
 
-  decodeStop(addr: PublicKey, data: Uint8Array | null | undefined) { return data ? toState(addr, this.program.coder.accounts.decode('ghostStop', Buffer.from(data))) : null }
+  decodeStop(addr: PublicKey, data: Uint8Array | null | undefined) {
+    if (!data || data.length !== this.program.account.ghostStop.size) return null
+    return toState(addr, this.program.coder.accounts.decode('ghostStop', Buffer.from(data)))
+  }
 
   async fetchStop(addr = this.stop): Promise<GhostStopState | null> {
-    const s = await this.program.account.ghostStop.fetchNullable(addr)
-    return s ? toState(addr, s) : null
+    const info = await this.provider.connection.getAccountInfo(addr)
+    return this.decodeStop(addr, info?.data)
   }
   /** Every private stop on chain: what a watcher sees (ciphertext, never the level). */
   async fetchAllStops(): Promise<GhostStopState[]> {
-    const all = await this.program.account.ghostStop.all([{ memcmp: { offset: 8 + 64, bytes: this.venue.market.toBase58() } }])
+    const all = await this.program.account.ghostStop.all([
+      { dataSize: this.program.account.ghostStop.size },
+      { memcmp: { offset: 8 + 64, bytes: this.venue.market.toBase58() } },
+    ])
     return all.map(({ publicKey, account }) => toState(publicKey, account))
   }
   /** Every execution proof, newest first. */
@@ -92,22 +140,27 @@ export class Ghost {
    * make Shroud the close-only signer and store the ciphertext. `save` keeps the private
    * receipt; call it once the transaction lands.
    */
-  async armIxs(priceMicro: number, isTp: boolean, slippageBps: number): Promise<{ ixs: TransactionInstruction[]; save: () => void }> {
+  async armIxs(priceMicro: number, isTp: boolean, isLong: boolean, slippageBps: number): Promise<{ ixs: TransactionInstruction[]; save: () => void }> {
     const mxePub = await getMXEPublicKey(this.provider, GHOSTLINE_ID)
     if (!mxePub) throw new Error('The Arcium MXE key is not available on devnet right now. Try again in a minute.')
     const secret = x25519.utils.randomSecretKey()
     const pub = x25519.getPublicKey(secret)
     const cipher = new RescueCipher(x25519.getSharedSecret(secret, mxePub))
-    const nonce = crypto.getRandomValues(new Uint8Array(16))
-    const [ctPrice, ctIsTp] = cipher.encrypt([BigInt(Math.round(priceMicro)), isTp ? 1n : 0n], nonce)
+    secret.fill(0)
+    const stop = this.stop
+    const stopBytes = stop.toBytes()
+    const bind = deserializeLE(stopBytes.slice(0, 16))
+    const nonce = (await sha256(enc.encode('shroud:stop:v3:nonce'), stopBytes, pub)).slice(0, 16)
+    const price = Math.round(priceMicro)
+    const [ctPrice, ctIsTp, ctIsLong, ctBind] = cipher.encrypt([BigInt(price), isTp ? 1n : 0n, isLong ? 1n : 0n, bind], nonce)
+    const ctHash = hex(await sha256(ctPrice, ctIsTp, ctIsLong, ctBind, nonce, pub))
     const create = await this.program.methods
-      .createStop(Array.from(ctPrice), Array.from(ctIsTp), Array.from(pub), new BN(deserializeLE(nonce).toString()), slippageBps)
-      .accountsPartial({ owner: this.provider.wallet.publicKey, config: configPda(), trader: this.trader, delegate: this.delegate, stop: this.stop })
+      .createStop(ctPrice, ctIsTp, ctIsLong, ctBind, Array.from(pub), new BN(deserializeLE(nonce).toString()), slippageBps)
+      .accountsPartial({ owner: this.provider.wallet.publicKey, config: configPda(), trader: this.trader, delegate: this.delegate, stop })
       .instruction()
-    const stop = this.stop.toBase58()
     return {
       ixs: [await this.venue.delegateIx(this.delegate), create],
-      save: () => saveReceipt({ stop, price: priceMicro, isTp, secret: Array.from(secret), createdAt: Date.now() }),
+      save: () => saveReceipt({ stop: stop.toBase58(), price, isTp, ctHash, createdAt: Date.now() }),
     }
   }
   async cancelIx() { return this.program.methods.cancelStop().accountsPartial({ owner: this.provider.wallet.publicKey, stop: this.stop }).instruction() }
@@ -118,7 +171,7 @@ export class Ghost {
     const c = ARCIUM_CLUSTER_OFFSET
     return this.keeper.methods.checkStopReveal(offset).accountsPartial({
       payer: this.keeper.provider.publicKey!,
-      config: configPda(), market: this.venue.market, trader, stop: stopPda(trader),
+      config: configPda(), market: this.venue.market, trader, delegate: delegatePda(trader), stop: stopPda(trader),
       mxeAccount: getMXEAccAddress(GHOSTLINE_ID), mempoolAccount: getMempoolAccAddress(c), executingPool: getExecutingPoolAccAddress(c),
       computationAccount: getComputationAccAddress(c, offset), compDefAccount: getCompDefAccAddress(GHOSTLINE_ID, compDefOffset()),
       clusterAccount: getClusterAccAddress(c),
@@ -126,15 +179,34 @@ export class Ghost {
   }
 
   /** Anyone may call this once the stop has fired. Reduce-only, bounded, must leave the position flat. */
-  async execute(trader = this.trader) {
+  async execute(stop: GhostStopState) {
+    const { trader, address } = stop
     const { proofCount } = await this.keeper.account.config.fetch(configPda())
-    return this.keeper.methods.executeFired().accountsPartial({
+    const signature = await this.keeper.methods.executeFired().accountsPartial({
       payer: this.keeper.provider.publicKey!, config: configPda(), market: this.venue.market, trader, delegate: delegatePda(trader),
-      stop: stopPda(trader), proof: proofPda(n(proofCount)), venueProgram: PAPER_PERPS_ID,
+      stop: address, proof: proofPda(n(proofCount)), venueProgram: PAPER_PERPS_ID,
     }).rpc()
+    forgetReceipt(stop)
+    return signature
   }
-  async cancel() { return this.program.methods.cancelStop().accountsPartial({ owner: this.provider.wallet.publicKey, stop: this.stop }).rpc() }
-  async close() { return this.program.methods.closeStop().accountsPartial({ owner: this.provider.wallet.publicKey, stop: this.stop }).rpc() }
+  async retire(stop: GhostStopState) {
+    const { trader, address } = stop
+    const signature = await this.keeper.methods.retireStop().accountsPartial({
+      config: configPda(), trader, delegate: delegatePda(trader), stop: address,
+    }).rpc()
+    forgetReceipt(stop)
+    return signature
+  }
+  async cancel(stop: GhostStopState) {
+    const signature = await this.program.methods.cancelStop().accountsPartial({ owner: this.provider.wallet.publicKey, stop: stop.address }).rpc()
+    forgetReceipt(stop)
+    return signature
+  }
+  async close(stop: GhostStopState) {
+    const signature = await this.program.methods.closeStop().accountsPartial({ owner: this.provider.wallet.publicKey, stop: stop.address }).rpc()
+    forgetReceipt(stop)
+    return signature
+  }
 }
 
 // eslint-disable-next-line @typescript-eslint/no-explicit-any
@@ -142,10 +214,11 @@ function toState(address: PublicKey, s: any): GhostStopState {
   return {
     address, owner: s.owner, trader: s.trader, status: s.status, slippageBps: s.slippageBps,
     clientPubkey: Uint8Array.from(s.clientPubkey), nonce: BigInt(s.nonce.toString()), ctPrice: Uint8Array.from(s.ctPrice), ctIsTp: Uint8Array.from(s.ctIsTp),
+    ctIsLong: Uint8Array.from(s.ctIsLong), ctBind: Uint8Array.from(s.ctBind), armedIsLong: s.armedIsLong, armedEpoch: BigInt(s.armedEpoch.toString()),
     checks: s.checks, lastCheckSlot: n(s.lastCheckSlot), lastCheckMark: n(s.lastCheckMark), lowChecked: n(s.lowCheckedMark), highChecked: n(s.highCheckedMark),
-    pendingMark: n(s.pendingMark), pendingSince: n(s.pendingSinceSlot), pendingIsLong: s.pendingIsLong,
+    pendingMark: n(s.pendingMark), pendingSince: n(s.pendingSinceSlot),
     firedMark: n(s.firedMark), firedSlot: n(s.firedSlot), execPrice: n(s.execPrice), execSlot: n(s.execSlot), createdSlot: n(s.createdSlot),
-    revealedPrice: n(s.revealedPrice), revealedIsTp: s.revealedIsTp, ctHash: Uint8Array.from(s.ctHash),
+    revealedPrice: n(s.revealedPrice), revealedIsTp: s.revealedIsTp, retiredSlot: n(s.retiredSlot), ctHash: Uint8Array.from(s.ctHash),
   }
 }
 

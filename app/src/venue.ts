@@ -15,6 +15,7 @@ export type MarketState = {
 }
 export type TraderState = {
   address: PublicKey; authority: PublicKey; positionAuthority: PublicKey; collateral: number; baseLots: number
+  positionEpoch: bigint
   entry: number; realizedPnl: number; sequence: number; volume: number; trades: number; liquidations: number; createdSlot: number
 }
 export type NativeStopState = { address: PublicKey; trader: PublicKey; trigger: number; kind: number; slippageBps: number; active: boolean }
@@ -134,6 +135,7 @@ export class Venue {
 function toTrader(address: PublicKey, t: any): TraderState {
   return {
     address, authority: t.authority, positionAuthority: t.positionAuthority, collateral: n(t.collateral), baseLots: n(t.baseLots),
+    positionEpoch: BigInt(t.positionEpoch.toString()),
     entry: n(t.entryPrice), realizedPnl: n(t.realizedPnl), sequence: n(t.sequence), volume: n(t.volumeQuote), trades: t.tradeCount,
     liquidations: t.liquidations, createdSlot: n(t.createdSlot),
   }

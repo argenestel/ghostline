@@ -1,17 +1,15 @@
 import * as anchor from "@anchor-lang/core";
 import { strict as assert } from "assert";
-import { randomBytes } from "crypto";
+import { createHash, randomBytes } from "crypto";
 import { expect } from "chai";
 import {
   awaitComputationFinalization,
-  deserializeLE,
   getArciumEnv,
   getComputationAccAddress,
   getMXEPublicKey,
-  RescueCipher,
-  x25519,
 } from "@arcium-hq/client";
 import {
+  encryptStopTrigger,
   getCheckStopAccounts,
   getConfigAddress,
   getDelegateAddress,
@@ -25,7 +23,7 @@ import {
   getTraderAddress,
   getVaultAddress,
   HALF_SPREAD_BPS,
-  initCheckStopCompDef,
+  initCheckStopBoundCompDef,
   initMarket,
 } from "../scripts/client";
 
@@ -37,6 +35,7 @@ const ARMED = 1;
 const FIRED = 3;
 const EXECUTED = 4;
 const CANCELED = 5;
+const RETIRED = 6;
 const options = {
   commitment: "confirmed",
   preflightCommitment: "confirmed",
@@ -122,7 +121,7 @@ describe("Shroud private stop (reveal-on-fire, proofs)", () => {
     expect(settings.checkCooldownSlots.toNumber()).to.equal(2);
     expect(settings.pendingTimeoutSlots.toNumber()).to.equal(150);
     expect(settings.maxSlippageBps).to.equal(SLIPPAGE_BPS);
-    await initCheckStopCompDef(program, provider);
+    await initCheckStopBoundCompDef(program, provider);
     mxePublicKey = await waitForMxePublicKey(provider, program.programId);
   });
 
@@ -140,8 +139,19 @@ describe("Shroud private stop (reveal-on-fire, proofs)", () => {
     const position = await venue.account.trader.fetch(trader, "confirmed");
     expect(armed.status).to.equal(ARMED);
     expect(armed.owner.equals(owner)).to.equal(true);
+    expect(armed.armedIsLong).to.equal(true);
+    expect(armed.armedEpoch.eq(position.positionEpoch)).to.equal(true);
     expect(position.baseLots.toNumber()).to.equal(POSITION_LOTS);
     expect(position.positionAuthority.equals(delegate)).to.equal(true);
+    const hash = createHash("sha256")
+      .update(Buffer.from(armed.ctPrice))
+      .update(Buffer.from(armed.ctIsTp))
+      .update(Buffer.from(armed.ctIsLong))
+      .update(Buffer.from(armed.ctBind))
+      .update(armed.nonce.toArrayLike(Buffer, "le", 16))
+      .update(Buffer.from(armed.clientPubkey))
+      .digest();
+    expect(Buffer.from(armed.ctHash)).to.deep.equal(hash);
   });
 
   it("checks the venue mark privately and lets an independent keeper execute the fired stop", async () => {
@@ -230,8 +240,43 @@ describe("Shroud private stop (reveal-on-fire, proofs)", () => {
     );
   });
 
-  it("re-arms a terminal stop, ignores a late firing callback after cancellation, and closes the stop", async () => {
+  it("rejects a fire after the position flips twice and leaves the next Proof PDA free", async () => {
     await openLong();
+    await armStop();
+    const offset = randomComputationOffset();
+    await checkStop(keeperProgram, offset).rpc(options);
+    await callbackEvents(offset);
+    const fired = await program.account.ghostStop.fetch(stop, "confirmed");
+    expect(fired.status).to.equal(FIRED);
+
+    const retire = () => keeperProgram.methods.retireStop()
+      .accountsPartial({ config, trader, delegate, stop });
+    await expectProgramError(retire().rpc(options), "StopStillExecutable");
+
+    await postMark(TRIGGER_MARK);
+    await placeOrder(1, POSITION_LOTS * 2);
+    const short = await venue.account.trader.fetch(trader, "confirmed");
+    expect(short.baseLots.toNumber()).to.equal(-POSITION_LOTS);
+    expect(short.positionEpoch.eq(fired.armedEpoch.addn(1))).to.equal(true);
+    await placeOrder(0, POSITION_LOTS * 2);
+    const long = await venue.account.trader.fetch(trader, "confirmed");
+    expect(long.baseLots.toNumber()).to.equal(POSITION_LOTS);
+    expect(long.positionEpoch.eq(fired.armedEpoch.addn(2))).to.equal(true);
+
+    const accounts = await executeAccounts();
+    await expectProgramError(
+      keeperProgram.methods.executeFired().accountsPartial(accounts).rpc(options),
+      "StopNotExecutable"
+    );
+    expect((await executeAccounts()).proof.equals(accounts.proof)).to.equal(true);
+    expect(await program.account.proof.fetchNullable(accounts.proof, "confirmed")).to.equal(null);
+    expect((await program.account.ghostStop.fetch(stop, "confirmed")).status).to.equal(FIRED);
+
+    await retire().rpc(options);
+    expect((await program.account.ghostStop.fetch(stop, "confirmed")).status).to.equal(RETIRED);
+  });
+
+  it("re-arms a terminal stop, ignores a late firing callback after cancellation, and closes the stop", async () => {
     await armStop();
     const armed = await program.account.ghostStop.fetch(stop, "confirmed");
     expect(armed.status).to.equal(ARMED);
@@ -265,23 +310,18 @@ describe("Shroud private stop (reveal-on-fire, proofs)", () => {
   });
 
   function createStop(client: typeof program, signer: anchor.web3.PublicKey) {
-    const privateKey = x25519.utils.randomSecretKey();
-    const clientPublicKey = x25519.getPublicKey(privateKey);
-    const cipher = new RescueCipher(
-      x25519.getSharedSecret(privateKey, mxePublicKey)
-    );
-    const nonce = randomBytes(16);
-    const [price, isTakeProfit] = cipher.encrypt(
-      [BigInt(TRIGGER_MARK), BigInt(0)],
-      nonce
+    const trigger = encryptStopTrigger(
+      mxePublicKey, stop, BigInt(TRIGGER_MARK), false, true
     );
 
     return client.methods
       .createStop(
-        Array.from(price),
-        Array.from(isTakeProfit),
-        Array.from(clientPublicKey),
-        new anchor.BN(deserializeLE(nonce).toString()),
+        trigger.ctPrice,
+        trigger.ctIsTp,
+        trigger.ctIsLong,
+        trigger.ctBind,
+        trigger.clientPubkey,
+        trigger.nonce,
         SLIPPAGE_BPS
       )
       .accountsPartial({ owner: signer, config, trader, delegate, stop });
@@ -309,11 +349,15 @@ describe("Shroud private stop (reveal-on-fire, proofs)", () => {
   async function openLong() {
     // Orders need a fresh mark; refresh it at the current price first.
     await postMark((await venue.account.market.fetch(market, "confirmed")).markPrice.toNumber());
+    await placeOrder(0, POSITION_LOTS);
+  }
+
+  async function placeOrder(side: number, lots: number) {
     await venue.methods
       .placeMarketOrder(
-        0,
-        new anchor.BN(POSITION_LOTS),
-        new anchor.BN(200_000_000),
+        side,
+        new anchor.BN(lots),
+        new anchor.BN(side === 0 ? 200_000_000 : 1),
         0
       )
       .accountsPartial({ market, trader, signer: owner })
@@ -355,7 +399,7 @@ describe("Shroud private stop (reveal-on-fire, proofs)", () => {
         const logs = metadata?.logMessages;
         if (
           metadata?.err === null &&
-          logs?.includes("Program log: Instruction: CheckStopRevealCallback")
+          logs?.includes("Program log: Instruction: CheckStopBoundCallback")
         ) {
           return [...eventParser.parseLogs(logs)];
         }

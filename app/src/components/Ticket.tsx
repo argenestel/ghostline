@@ -3,7 +3,7 @@ import { useWalletModal } from '@solana/wallet-adapter-react-ui'
 import { LockKeyhole, Minus, Plus } from 'lucide-react'
 import { sol, usd } from '../config'
 import { dollars, money } from '../format'
-import { STATUS } from '../ghost'
+import { stopStatusLabel } from '../ghost'
 import type { Shroud } from '../hooks/useShroud'
 import { Choice, DecimalField, Help } from './Controls'
 import { Funding } from './Header'
@@ -78,14 +78,16 @@ export function Ticket({ app }: { app: Shroud }) {
                   <Heading as="h3" size="3" id="private-ticket-title">{live ? 'Private stop' : <label htmlFor="private-stop-toggle">Private stop</label>}</Heading>
                   <Help label="About private stops" text="Encrypted in your browser. Arcium nodes check the trigger without seeing its price." />
                 </Flex>
-                {live && stop ? <Badge color="cyan" variant="soft" radius="full">{STATUS[stop.status]}</Badge> : <Switch id="private-stop-toggle" checked={attach} onCheckedChange={setAttach} />}
+                {live && stop ? <Badge color="cyan" variant="soft" radius="full">{stopStatusLabel(stop, app.slot)}</Badge> : <Switch id="private-stop-toggle" checked={attach} onCheckedChange={setAttach} />}
               </Flex>
+              {stop?.status === 6 && <Text size="1" className="muted">{stopStatusLabel(stop, app.slot)}</Text>}
               {live && stop ? (
                 <>
                   <Flex justify="between" align="baseline" gap="2">
                     <Text className="label">{receipt && !app.watcher ? receipt.isTp ? 'Take-profit' : 'Stop-loss' : 'Encrypted trigger'}</Text>
                     {receipt && !app.watcher && <Text className="ticket-number private">{usd(receipt.price)}</Text>}
                   </Flex>
+                  {app.cancelPrivateStop && <Text size="1" className="muted">This order also cancels the private stop.</Text>}
                   <Button color="gray" variant="surface" type="button" onClick={() => { app.setTab('stop'); document.getElementById('account-tabs')?.scrollIntoView({ block: 'nearest' }) }}>View private stop</Button>
                 </>
               ) : attach && (

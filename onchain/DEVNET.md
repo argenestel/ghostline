@@ -18,6 +18,7 @@ Solana 3.1.x produces v0, so build with the Agave 4.4.2 tools kept in `../.tools
 
 ```sh
 export PATH=$HOME/projects/solhack/ghostline/.tools/solana-release/bin:$PATH   # solana 4.4.2, cargo-build-sbf 4.5 (platform-tools v1.57)
+(cd ghostline_mxe && arcium build --skip-program --skip-keys-sync)
 cargo-build-sbf --arch v3 --manifest-path paper-perps/programs/paper-perps/Cargo.toml --sbf-out-dir paper-perps/target/deploy
 cargo-build-sbf --arch v3 --manifest-path ghostline_mxe/programs/ghostline_mxe/Cargo.toml --sbf-out-dir ghostline_mxe/target/deploy
 ```
@@ -28,22 +29,37 @@ cargo-build-sbf --arch v3 --manifest-path ghostline_mxe/programs/ghostline_mxe/C
 
 The 3.1.x `solana` CLI cannot parse v3 ELFs, so deploy with the 4.4.2 CLI as well.
 
-## Deploy / redeploy
+Generate the IDLs used by the TypeScript scripts with Anchor 1.0.2.
 
 ```sh
-solana program deploy paper-perps/target/deploy/paper_perps.so --program-id paper-perps/target/deploy/paper_perps-keypair.json -u d
-solana program deploy ghostline_mxe/target/deploy/ghostline_mxe.so --program-id ghostline_mxe/target/deploy/ghostline_mxe-keypair.json -u d
-# first time only: MXE account + keys on Arcium devnet cluster 456
-cd ghostline_mxe && arcium deploy --skip-deploy --cluster-offset 456 --recovery-set-size 4 \
-  --keypair-path ~/.config/solana/id.json --program-keypair target/deploy/ghostline_mxe-keypair.json --program-name ghostline_mxe -u d
+(cd paper-perps && anchor idl build -p paper_perps -o target/idl/paper_perps.json -t target/types/paper_perps.ts)
+(cd ghostline_mxe && anchor idl build -p ghostline_mxe -o target/idl/ghostline_mxe.json -t target/types/ghostline_mxe.ts)
+```
+
+## Upgrade the existing devnet programs
+
+```sh
+export RPC_URL=https://api.devnet.solana.com KEYPAIR="$HOME/.config/solana/id.json" CLUSTER_OFFSET=456
+solana program deploy paper-perps/target/deploy/paper_perps.so --program-id 3YiPvueWE6VSDdyxvqhXmJneNQB8U7omAia4gb2J75Cj --keypair "$KEYPAIR" --url "$RPC_URL"
+solana program deploy ghostline_mxe/target/deploy/ghostline_mxe.so --program-id 27sevugC52iB78yAoskeNWJXT24Y1ZjoURQktBiHn4ej --keypair "$KEYPAIR" --url "$RPC_URL"
+(cd ghostline_mxe && yarn ts-node scripts/setup.ts 150000000)
+```
+
+Use the existing upgrade authority and MXE authority signer. Setup reuses the live market, oracle, config, and MXE. It initializes the `check_stop_bound` computation definition and uploads/finalizes `build/check_stop_bound.arcis`. Owners must re-arm stops under the new `stop_v3` seed after upgrading.
+
+For a first-time installation, initialize the MXE after the programs are deployed and before running setup.
+
+```sh
+(cd ghostline_mxe && arcium deploy --skip-deploy --cluster-offset 456 --recovery-set-size 4 \
+  --keypair-path "$KEYPAIR" --program-keypair target/deploy/ghostline_mxe-keypair.json --program-name ghostline_mxe -u d)
 ```
 
 ## Scripts (from `ghostline_mxe/`)
 
 ```sh
 export RPC_URL=https://api.devnet.solana.com KEYPAIR=~/.config/solana/id.json CLUSTER_OFFSET=456
-# Idempotent: v2 market + dUSDC mint/vault + house liquidity, config_v2, check_stop_reveal comp def and circuit upload.
-yarn ts-node scripts/setup.ts <initial-mark-micro-usd> <oracle-pubkey>
+# The optional oracle argument sets the oracle authority. Omit it to preserve the current authority on upgrades.
+yarn ts-node scripts/setup.ts <initial-mark-micro-usd> [oracle-pubkey]
 # Relayer, keeper and labelled bots in one process. Keys come from the gitignored repo-root .keys/ folder.
 yarn ts-node scripts/operator.ts                          # ROLES=relayer,keeper,bots BOTS=8 PACE=3
 yarn ts-node scripts/status.ts                            # mark age, private stops, proof count

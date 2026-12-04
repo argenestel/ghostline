@@ -4,14 +4,17 @@ use arcium_client::idl::arcium::types::CallbackAccount;
 use solana_nostd_sha256::hashv;
 use paper_perps::{self as venue, program::PaperPerps, Market, Trader};
 
-const COMP_DEF_OFFSET_CHECK_STOP: u32 = comp_def_offset("check_stop_reveal");
+const COMP_DEF_OFFSET_CHECK_STOP_BOUND: u32 = comp_def_offset("check_stop_bound");
 /// v2 config: points at the v2 venue market (oracle-fed mark, SPL collateral) and counts proofs.
 const CONFIG_SEED: &[u8] = b"config_v2";
+const STOP_SEED: &[u8] = b"stop_v3";
+const STOP_NONCE_DOMAIN: &[u8] = b"shroud:stop:v3:nonce";
 /// Phoenix `OrderFlags::ReduceOnly`, as implemented by the venue.
 const REDUCE_ONLY: u8 = venue::REDUCE_ONLY;
 const DEFAULT_CHECK_COOLDOWN_SLOTS: u64 = 2;
 const DEFAULT_PENDING_TIMEOUT_SLOTS: u64 = 150;
 const DEFAULT_MAX_SLIPPAGE_BPS: u16 = 200;
+pub const FIRE_TTL_SLOTS: u64 = 1500;
 
 const ARMED: u8 = 1;
 const PENDING: u8 = 2;
@@ -21,6 +24,23 @@ const CANCELED: u8 = 5;
 const RETIRED: u8 = 6;
 
 declare_id!("27sevugC52iB78yAoskeNWJXT24Y1ZjoURQktBiHn4ej");
+
+fn first_u128(bytes: &[u8; 32]) -> u128 {
+    let mut low = [0; 16];
+    low.copy_from_slice(&bytes[..16]);
+    u128::from_le_bytes(low)
+}
+
+fn close_limit_price(fired_mark: u64, current_mark: u64, bps: u16, buy_to_close: bool) -> Option<u64> {
+    if buy_to_close {
+        return venue::math::price_with_bps(fired_mark.min(current_mark), bps, true);
+    }
+
+    let scale = venue::math::BPS_DENOMINATOR;
+    let factor = u128::from(scale.checked_sub(bps)?);
+    let numerator = u128::from(fired_mark.max(current_mark)) * factor;
+    u64::try_from(numerator.div_ceil(u128::from(scale))).ok()
+}
 
 #[arcium_program]
 pub mod ghostline_mxe {
@@ -45,10 +65,18 @@ pub mod ghostline_mxe {
         Ok(())
     }
 
+    pub fn init_check_stop_bound_comp_def(ctx: Context<InitCheckStopBoundCompDef>) -> Result<()> {
+        ctx.accounts.sign_pda_account.bump = ctx.bumps.sign_pda_account;
+        init_computation_def(ctx.accounts, None)?;
+        Ok(())
+    }
+
     pub fn create_stop(
         ctx: Context<CreateStop>,
         ct_price: [u8; 32],
         ct_is_tp: [u8; 32],
+        ct_is_long: [u8; 32],
+        ct_bind: [u8; 32],
         client_pubkey: [u8; 32],
         nonce: u128,
         slippage_bps: u16,
@@ -58,13 +86,25 @@ pub mod ghostline_mxe {
             stop.status == 0 || stop.is_terminal(),
             ErrorCode::StopAlreadyActive
         );
-        require!(ctx.accounts.trader.base_lots != 0, ErrorCode::NoPosition);
+        let trader = &ctx.accounts.trader;
+        require!(trader.base_lots != 0, ErrorCode::NoPosition);
         require!(
             slippage_bps <= ctx.accounts.config.max_slippage_bps,
             ErrorCode::SlippageTooHigh
         );
 
-        let ct_hash = hashv(&[&ct_price, &ct_is_tp, &nonce.to_le_bytes()]);
+        // Scope the Rescue encryption nonce to this PDA and the client's fresh X25519 key.
+        // The circuit's bindings then operate on ciphertext encrypted for this stop's domain.
+        let nonce_hash = hashv(&[STOP_NONCE_DOMAIN, stop.key().as_ref(), &client_pubkey]);
+        require!(nonce == first_u128(&nonce_hash), ErrorCode::InvalidStopNonce);
+        let ct_hash = hashv(&[
+            &ct_price,
+            &ct_is_tp,
+            &ct_is_long,
+            &ct_bind,
+            &nonce.to_le_bytes(),
+            &client_pubkey,
+        ]);
         stop.set_inner(GhostStop {
             owner: ctx.accounts.owner.key(),
             trader: ctx.accounts.trader.key(),
@@ -73,13 +113,16 @@ pub mod ghostline_mxe {
             nonce,
             ct_price,
             ct_is_tp,
+            ct_is_long,
+            ct_bind,
             slippage_bps,
             status: ARMED,
             created_slot: Clock::get()?.slot,
+            armed_is_long: trader.base_lots > 0,
+            armed_epoch: trader.position_epoch,
             pending_offset: 0,
             pending_since_slot: 0,
             pending_mark: 0,
-            pending_is_long: false,
             checks: 0,
             last_check_slot: 0,
             last_check_mark: 0,
@@ -91,6 +134,7 @@ pub mod ghostline_mxe {
             exec_slot: 0,
             revealed_price: 0,
             revealed_is_tp: false,
+            retired_slot: 0,
             ct_hash,
             bump: ctx.bumps.stop,
         });
@@ -103,39 +147,38 @@ pub mod ghostline_mxe {
         let stop = &mut ctx.accounts.stop;
         match stop.status {
             ARMED => {}
-            PENDING => {
-                let deadline = stop
-                    .pending_since_slot
-                    .checked_add(config.pending_timeout_slots)
-                    .ok_or(ErrorCode::MathOverflow)?;
-                require!(deadline < now, ErrorCode::CheckPending);
-            }
+            PENDING => stop.require_pending_timeout(config, now)?,
             _ => return err!(ErrorCode::StopNotCheckable),
         }
+
+        if !stop.matches_position(&ctx.accounts.trader, &ctx.accounts.delegate.key()) {
+            stop.retire(now);
+            return Ok(());
+        }
+
         let next_check = stop
             .last_check_slot
             .checked_add(config.check_cooldown_slots)
             .ok_or(ErrorCode::MathOverflow)?;
         require!(next_check <= now, ErrorCode::CheckCooldown);
 
-        let base_lots = ctx.accounts.trader.base_lots;
-        if base_lots == 0 {
-            stop.status = RETIRED;
-            return Ok(());
-        }
-
-        let mark = ctx.accounts.market.mark_price;
-        let is_long = base_lots > 0;
+        let market = &ctx.accounts.market;
+        market.require_fresh(now).map_err(|_| ErrorCode::StaleMark)?;
+        let mark = market.mark_price;
+        let stop_key = stop.key();
         let args = ArgBuilder::new()
             .x25519_pubkey(stop.client_pubkey)
             .plaintext_u128(stop.nonce)
             .encrypted_u64(stop.ct_price)
             .encrypted_bool(stop.ct_is_tp)
+            .encrypted_bool(stop.ct_is_long)
+            .encrypted_u128(stop.ct_bind)
             .plaintext_u64(mark)
-            .plaintext_bool(is_long)
+            .plaintext_bool(stop.armed_is_long)
+            .plaintext_u128(first_u128(stop_key.as_array()))
             .build();
         let callback_accounts = [CallbackAccount {
-            pubkey: stop.key(),
+            pubkey: stop_key,
             is_writable: true,
         }];
 
@@ -143,13 +186,11 @@ pub mod ghostline_mxe {
         stop.pending_offset = computation_offset;
         stop.pending_since_slot = now;
         stop.pending_mark = mark;
-        stop.pending_is_long = is_long;
-        ctx.accounts.sign_pda_account.bump = ctx.bumps.sign_pda_account;
         queue_computation(
             ctx.accounts,
             computation_offset,
             args,
-            vec![CheckStopRevealCallback::callback_ix(
+            vec![CheckStopBoundCallback::callback_ix(
                 computation_offset,
                 &ctx.accounts.mxe_account,
                 &callback_accounts,
@@ -161,16 +202,11 @@ pub mod ghostline_mxe {
         Ok(())
     }
 
-    #[arcium_callback(encrypted_ix = "check_stop_reveal")]
-    pub fn check_stop_reveal_callback(
-        ctx: Context<CheckStopRevealCallback>,
-        output: SignedComputationOutputs<CheckStopRevealOutput>,
+    #[arcium_callback(encrypted_ix = "check_stop_bound")]
+    pub fn check_stop_bound_callback(
+        ctx: Context<CheckStopBoundCallback>,
+        output: SignedComputationOutputs<CheckStopBoundOutput>,
     ) -> Result<()> {
-        let output = output.verify_output(
-            &ctx.accounts.cluster_account,
-            &ctx.accounts.computation_account,
-        );
-
         let stop_account = &ctx.accounts.stop;
         // Canceled stops can be closed before the computation finishes.
         if stop_account.owner == &System::id() && stop_account.data_is_empty() {
@@ -186,15 +222,23 @@ pub mod ghostline_mxe {
             return Ok(());
         }
         let stop_key = Pubkey::create_program_address(
-            &[b"stop", stop.trader.as_ref(), &[stop.bump]],
+            &[STOP_SEED, stop.trader.as_ref(), &[stop.bump]],
             ctx.program_id,
         )
         .map_err(|_| ErrorCode::InvalidStop)?;
         require_keys_eq!(stop_account.key(), stop_key, ErrorCode::InvalidStop);
 
-        let CheckStopRevealOutput {
-            field_0: CheckStopRevealOutputStruct0 { field_0: fired, field_1: revealed_price, field_2: revealed_is_tp },
-        } = output.map_err(|_| ErrorCode::AbortedComputation)?;
+        let output = output.verify_output(
+            &ctx.accounts.cluster_account,
+            &ctx.accounts.computation_account,
+        );
+        let Ok(CheckStopBoundOutput {
+            field_0: CheckStopBoundOutputStruct0 { field_0: fired, field_1: revealed_price, field_2: revealed_is_tp },
+        }) = output else {
+            stop.status = ARMED;
+            stop.clear_pending();
+            return stop.try_serialize(&mut data.as_mut());
+        };
         let now = Clock::get()?.slot;
         if fired {
             stop.status = FIRED;
@@ -222,6 +266,7 @@ pub mod ghostline_mxe {
             }
             stop.high_checked_mark = stop.high_checked_mark.max(stop.pending_mark);
         }
+        stop.clear_pending();
         stop.try_serialize(&mut data.as_mut())
     }
 
@@ -229,25 +274,25 @@ pub mod ghostline_mxe {
         let stop = &mut ctx.accounts.stop;
         require!(stop.status == FIRED, ErrorCode::StopNotFired);
 
+        let now = Clock::get()?.slot;
         let trader = &ctx.accounts.trader;
-        let is_long = trader.base_lots > 0;
-        if trader.base_lots == 0 || is_long != stop.pending_is_long {
-            stop.status = RETIRED;
-            return Ok(());
-        }
-        require_keys_eq!(
-            trader.position_authority,
-            ctx.accounts.delegate.key(),
-            ErrorCode::InvalidDelegate
+        require!(
+            stop.matches_position(trader, &ctx.accounts.delegate.key()) && !stop.fire_expired(now),
+            ErrorCode::StopNotExecutable
         );
 
         let market = &ctx.accounts.market;
+        market.require_fresh(now).map_err(|_| ErrorCode::StaleMark)?;
+        let is_long = stop.armed_is_long;
         let buy_to_close = !is_long;
         // Paper Perps encodes buy as 0 and sell as 1.
         let order_side = u8::from(is_long);
-        let limit_price =
-            venue::math::price_with_bps(stop.fired_mark, stop.slippage_bps, buy_to_close)
-                .ok_or(ErrorCode::MathOverflow)?;
+        let limit_price = close_limit_price(
+            stop.fired_mark,
+            market.mark_price,
+            stop.slippage_bps,
+            buy_to_close,
+        ).ok_or(ErrorCode::MathOverflow)?;
         let fill_price =
             venue::math::price_with_bps(market.mark_price, market.half_spread_bps, buy_to_close)
                 .ok_or(ErrorCode::MathOverflow)?;
@@ -269,7 +314,7 @@ pub mod ghostline_mxe {
                 signer_seeds,
             ),
             order_side,
-            trader.base_lots.unsigned_abs(),
+            base_lots_closed,
             limit_price,
             REDUCE_ONLY,
         )?;
@@ -281,7 +326,7 @@ pub mod ghostline_mxe {
         );
         stop.status = EXECUTED;
         stop.exec_price = fill_price;
-        stop.exec_slot = Clock::get()?.slot;
+        stop.exec_slot = now;
         let realized_pnl = ctx.accounts.trader.realized_pnl.saturating_sub(pnl_before);
         emit!(StopExecuted {
             stop: stop.key(),
@@ -318,6 +363,23 @@ pub mod ghostline_mxe {
         Ok(())
     }
 
+    pub fn retire_stop(ctx: Context<RetireStop>) -> Result<()> {
+        let now = Clock::get()?.slot;
+        let stop = &mut ctx.accounts.stop;
+        match stop.status {
+            ARMED | FIRED => {}
+            PENDING => stop.require_pending_timeout(&ctx.accounts.config, now)?,
+            _ => return err!(ErrorCode::StopNotActive),
+        }
+        require!(
+            !stop.matches_position(&ctx.accounts.trader, &ctx.accounts.delegate.key())
+                || (stop.status == FIRED && stop.fire_expired(now)),
+            ErrorCode::StopStillExecutable
+        );
+        stop.retire(now);
+        Ok(())
+    }
+
     pub fn cancel_stop(ctx: Context<CancelStop>) -> Result<()> {
         let stop = &mut ctx.accounts.stop;
         require!(
@@ -325,6 +387,7 @@ pub mod ghostline_mxe {
             ErrorCode::StopNotActive
         );
         stop.status = CANCELED;
+        stop.clear_pending();
         Ok(())
     }
 
@@ -357,13 +420,16 @@ pub struct GhostStop {
     pub nonce: u128,
     pub ct_price: [u8; 32],
     pub ct_is_tp: [u8; 32],
+    pub ct_is_long: [u8; 32],
+    pub ct_bind: [u8; 32],
     pub slippage_bps: u16,
     pub status: u8,
     pub created_slot: u64,
+    pub armed_is_long: bool,
+    pub armed_epoch: u64,
     pub pending_offset: u64,
     pub pending_since_slot: u64,
     pub pending_mark: u64,
-    pub pending_is_long: bool,
     pub checks: u32,
     pub last_check_slot: u64,
     pub last_check_mark: u64,
@@ -375,6 +441,7 @@ pub struct GhostStop {
     pub exec_slot: u64,
     pub revealed_price: u64,
     pub revealed_is_tp: bool,
+    pub retired_slot: u64,
     pub ct_hash: [u8; 32],
     pub bump: u8,
 }
@@ -415,6 +482,35 @@ impl GhostStop {
     fn is_terminal(&self) -> bool {
         matches!(self.status, EXECUTED | CANCELED | RETIRED)
     }
+
+    fn matches_position(&self, trader: &Trader, delegate: &Pubkey) -> bool {
+        trader.base_lots != 0
+            && (trader.base_lots > 0) == self.armed_is_long
+            && trader.position_epoch == self.armed_epoch
+            && trader.position_authority == *delegate
+    }
+
+    fn require_pending_timeout(&self, config: &Config, now: u64) -> Result<()> {
+        let deadline = self.pending_since_slot.saturating_add(config.pending_timeout_slots);
+        require!(now > deadline, ErrorCode::CheckPending);
+        Ok(())
+    }
+
+    fn fire_expired(&self, now: u64) -> bool {
+        now > self.fired_slot.saturating_add(FIRE_TTL_SLOTS)
+    }
+
+    fn clear_pending(&mut self) {
+        self.pending_offset = 0;
+        self.pending_since_slot = 0;
+        self.pending_mark = 0;
+    }
+
+    fn retire(&mut self, now: u64) {
+        self.status = RETIRED;
+        self.retired_slot = now;
+        self.clear_pending();
+    }
 }
 
 #[derive(Accounts)]
@@ -448,14 +544,14 @@ pub struct CreateStop<'info> {
         init_if_needed,
         payer = owner,
         space = 8 + GhostStop::INIT_SPACE,
-        seeds = [b"stop", trader.key().as_ref()],
+        seeds = [STOP_SEED, trader.key().as_ref()],
         bump,
     )]
     pub stop: Account<'info, GhostStop>,
     pub system_program: Program<'info, System>,
 }
 
-#[queue_computation_accounts("check_stop_reveal", payer)]
+#[queue_computation_accounts("check_stop_bound", payer)]
 #[derive(Accounts)]
 #[instruction(computation_offset: u64)]
 pub struct CheckStop<'info> {
@@ -466,20 +562,21 @@ pub struct CheckStop<'info> {
     pub market: Box<Account<'info, Market>>,
     #[account(has_one = market @ ErrorCode::WrongMarket)]
     pub trader: Box<Account<'info, Trader>>,
+    /// CHECK: The PDA address is verified by its seeds and compared with the live authority.
+    #[account(seeds = [b"delegate", trader.key().as_ref()], bump)]
+    pub delegate: UncheckedAccount<'info>,
     #[account(
         mut,
-        seeds = [b"stop", trader.key().as_ref()],
+        seeds = [STOP_SEED, trader.key().as_ref()],
         bump = stop.bump,
         has_one = trader @ ErrorCode::WrongTrader,
         has_one = market @ ErrorCode::WrongMarket,
     )]
     pub stop: Box<Account<'info, GhostStop>>,
     #[account(
-        init_if_needed,
-        space = 9,
-        payer = payer,
+        mut,
         seeds = [&SIGN_PDA_SEED],
-        bump,
+        bump = sign_pda_account.bump,
         address = derive_sign_pda!(),
     )]
     pub sign_pda_account: Account<'info, ArciumSignerAccount>,
@@ -494,7 +591,7 @@ pub struct CheckStop<'info> {
     /// CHECK: Arcium initializes the computation account at this address.
     #[account(mut, address = derive_comp_pda!(computation_offset, mxe_account))]
     pub computation_account: UncheckedAccount<'info>,
-    #[account(address = derive_comp_def_pda!(COMP_DEF_OFFSET_CHECK_STOP))]
+    #[account(address = derive_comp_def_pda!(COMP_DEF_OFFSET_CHECK_STOP_BOUND))]
     pub comp_def_account: Box<Account<'info, ComputationDefinitionAccount>>,
     #[account(mut, address = derive_cluster_pda!(mxe_account))]
     pub cluster_account: Box<Account<'info, Cluster>>,
@@ -506,11 +603,11 @@ pub struct CheckStop<'info> {
     pub arcium_program: Program<'info, Arcium>,
 }
 
-#[callback_accounts("check_stop_reveal")]
+#[callback_accounts("check_stop_bound")]
 #[derive(Accounts)]
-pub struct CheckStopRevealCallback<'info> {
+pub struct CheckStopBoundCallback<'info> {
     pub arcium_program: Program<'info, Arcium>,
-    #[account(address = derive_comp_def_pda!(COMP_DEF_OFFSET_CHECK_STOP))]
+    #[account(address = derive_comp_def_pda!(COMP_DEF_OFFSET_CHECK_STOP_BOUND))]
     pub comp_def_account: Account<'info, ComputationDefinitionAccount>,
     #[account(address = derive_mxe_pda!())]
     pub mxe_account: Account<'info, MXEAccount>,
@@ -548,6 +645,35 @@ pub struct InitCheckStopCompDef<'info> {
     pub system_program: Program<'info, System>,
 }
 
+#[init_computation_definition_accounts("check_stop_bound", payer)]
+#[derive(Accounts)]
+pub struct InitCheckStopBoundCompDef<'info> {
+    #[account(mut)]
+    pub payer: Signer<'info>,
+    #[account(
+        init_if_needed,
+        space = 9,
+        payer = payer,
+        seeds = [&SIGN_PDA_SEED],
+        bump,
+        address = derive_sign_pda!(),
+    )]
+    pub sign_pda_account: Account<'info, ArciumSignerAccount>,
+    #[account(mut, address = derive_mxe_pda!())]
+    pub mxe_account: Box<Account<'info, MXEAccount>>,
+    /// CHECK: The Arcium program initializes and validates the computation definition.
+    #[account(mut)]
+    pub comp_def_account: UncheckedAccount<'info>,
+    /// CHECK: The Arcium program validates the lookup table.
+    #[account(mut, address = derive_mxe_lut_pda!(mxe_account.lut_offset_slot))]
+    pub address_lookup_table: UncheckedAccount<'info>,
+    /// CHECK: Must be the Address Lookup Table program.
+    #[account(address = LUT_PROGRAM_ID)]
+    pub lut_program: UncheckedAccount<'info>,
+    pub arcium_program: Program<'info, Arcium>,
+    pub system_program: Program<'info, System>,
+}
+
 #[derive(Accounts)]
 pub struct ExecuteFired<'info> {
     #[account(mut)]
@@ -568,7 +694,7 @@ pub struct ExecuteFired<'info> {
     pub delegate: UncheckedAccount<'info>,
     #[account(
         mut,
-        seeds = [b"stop", trader.key().as_ref()],
+        seeds = [STOP_SEED, trader.key().as_ref()],
         bump = stop.bump,
         has_one = trader @ ErrorCode::WrongTrader,
         has_one = market @ ErrorCode::WrongMarket,
@@ -586,9 +712,28 @@ pub struct CancelStop<'info> {
     pub owner: Signer<'info>,
     #[account(
         mut,
-        seeds = [b"stop", stop.trader.as_ref()],
+        seeds = [STOP_SEED, stop.trader.as_ref()],
         bump = stop.bump,
         has_one = owner @ ErrorCode::UnauthorizedOwner,
+    )]
+    pub stop: Account<'info, GhostStop>,
+}
+
+#[derive(Accounts)]
+pub struct RetireStop<'info> {
+    #[account(seeds = [CONFIG_SEED], bump = config.bump)]
+    pub config: Account<'info, Config>,
+    #[account(constraint = trader.market == config.market @ ErrorCode::WrongMarket)]
+    pub trader: Account<'info, Trader>,
+    /// CHECK: The PDA address is verified by its seeds and compared with the live authority.
+    #[account(seeds = [b"delegate", trader.key().as_ref()], bump)]
+    pub delegate: UncheckedAccount<'info>,
+    #[account(
+        mut,
+        seeds = [STOP_SEED, trader.key().as_ref()],
+        bump = stop.bump,
+        has_one = trader @ ErrorCode::WrongTrader,
+        constraint = stop.market == config.market @ ErrorCode::WrongMarket,
     )]
     pub stop: Account<'info, GhostStop>,
 }
@@ -600,7 +745,7 @@ pub struct CloseStop<'info> {
     #[account(
         mut,
         close = owner,
-        seeds = [b"stop", stop.trader.as_ref()],
+        seeds = [STOP_SEED, stop.trader.as_ref()],
         bump = stop.bump,
         has_one = owner @ ErrorCode::UnauthorizedOwner,
     )]
@@ -663,4 +808,29 @@ pub enum ErrorCode {
     StopNotTerminal,
     #[msg("The arithmetic result is out of range")]
     MathOverflow,
+    #[msg("The stop's position or delegate changed, or its fire expired")]
+    StopNotExecutable,
+    #[msg("The venue mark is missing or stale")]
+    StaleMark,
+    #[msg("The stop still belongs to the active position and has not expired")]
+    StopStillExecutable,
+    #[msg("The encryption nonce is not bound to this stop and client public key")]
+    InvalidStopNonce,
+}
+
+#[cfg(test)]
+mod tests {
+    use super::*;
+
+    #[test]
+    fn close_price_intersects_both_mark_bounds() {
+        // A 1% sell floor on 101 is 99.99, and a 1% buy ceiling on 99 is 99.99.
+        for (fired_mark, current_mark) in [(101, 99), (99, 101)] {
+            assert_eq!(close_limit_price(fired_mark, current_mark, 100, false), Some(100));
+            assert_eq!(close_limit_price(fired_mark, current_mark, 100, true), Some(99));
+        }
+        assert_eq!(close_limit_price(100, 110, 0, false), Some(110));
+        assert_eq!(close_limit_price(100, 110, 0, true), Some(100));
+        assert_eq!(close_limit_price(u64::MAX, 1, 0, false), Some(u64::MAX));
+    }
 }

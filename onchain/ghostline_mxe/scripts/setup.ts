@@ -1,6 +1,7 @@
 import { BN } from "@anchor-lang/core";
 import { PublicKey } from "@solana/web3.js";
 import {
+  CHECK_STOP_CIRCUIT,
   USDC,
   getConfigAddress,
   getGhostlineProgram,
@@ -9,12 +10,12 @@ import {
   getPaperPerpsProgram,
   getProvider,
   getVaultAddress,
-  initCheckStopCompDef,
+  initCheckStopBoundCompDef,
   initMarket,
 } from "./client";
 
 /**
- * Idempotent devnet setup for the v2 venue and the reveal-on-fire circuit.
+ * Idempotent devnet setup for the v2 venue and the bound stop circuit.
  * Usage: yarn ts-node scripts/setup.ts <initial-mark-micro-usd> [oracle-authority] [house-dusdc]
  */
 async function main() {
@@ -55,12 +56,12 @@ async function main() {
       .rpc({ commitment: "confirmed" });
   }
 
-  await initCheckStopCompDef(ghostline, provider);
+  await initCheckStopBoundCompDef(ghostline, provider);
   console.log(`SOL-PERP v2 market ${market.toBase58()}`);
   console.log(`dUSDC mint ${getMintAddress(venue.programId, market).toBase58()}`);
   console.log(`Oracle authority ${oracle.toBase58()}`);
   console.log(`Shroud config ${config.toBase58()}`);
-  console.log("check_stop_reveal circuit ready");
+  console.log(`${CHECK_STOP_CIRCUIT} circuit ready`);
 }
 
 main().catch((error) => {

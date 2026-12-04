@@ -1,7 +1,7 @@
 import { Badge, Button, Flex, Table, Text, Tooltip } from '@radix-ui/themes'
 import { MARKET_SYMBOL, sol, usd } from '../config'
 import { dollars, money } from '../format'
-import { STATUS } from '../ghost'
+import { stopStatusLabel } from '../ghost'
 import type { Shroud } from '../hooks/useShroud'
 
 export function Positions({ app }: { app: Shroud }) {
@@ -31,9 +31,9 @@ export function Positions({ app }: { app: Shroud }) {
             <Table.Cell justify="end" className={pnlTone}>{pnl}</Table.Cell>
             <Table.Cell justify="end" className={liq ? 'liquidation' : 'muted'}>{liq ? usd(liq) : 'None'}</Table.Cell>
             <Table.Cell justify="end">
-              {live && stop ? (
+              {stop && (live || stop.status === 6) ? (
                 <Button size="1" variant="ghost" color="cyan" onClick={() => setTab('stop')}>
-                  <Badge color="cyan">{STATUS[stop.status]}</Badge>
+                  <Badge color={stop.status === 6 ? 'gray' : 'cyan'}>{stopStatusLabel(stop, app.slot)}</Badge>
                   {receipt && !watcher && `${receipt.isTp ? 'TP' : 'SL'} ${usd(receipt.price)}`}
                 </Button>
               ) : <Text className="muted">Unprotected</Text>}
