@@ -1,11 +1,12 @@
 import type { ReactNode } from 'react'
 import { Badge, Button, Flex, Switch, Text, Tooltip } from '@radix-ui/themes'
 import { Check } from 'lucide-react'
-import { isDevnet, usd } from '../config'
+import { isDevnet } from '../config'
 import { fireExpired, STATUS } from '../ghost'
 import type { Shroud } from '../hooks/useShroud'
 import { KEEPER_ACTION_MIN, KEEPER_MIN, KEEPER_TOPUP } from '../hooks/useShroudEngine'
 import { findStopProof, stopProofHref } from '../proofRoute'
+import { fmtPrice as px } from '../markets'
 
 export function PrivateStopDetails({ app }: { app: Shroud }) {
   const { stop, stopFired, stopTrigger, live, delegated, busy, keeperWorking, keeperBal, keeperOn, canCheckStop, canExecuteStop, canRetireStop } = app
@@ -22,7 +23,7 @@ export function PrivateStopDetails({ app }: { app: Shroud }) {
   const address = stop.address.toBase58()
   const proof = executed ? findStopProof(app.proofs, address, stop.createdSlot) : undefined
   const checks = stop.checks + (stopFired ? 1 : 0)
-  const trigger = stopTrigger ? `${stopTrigger.isTp ? 'TP' : 'SL'} ${usd(stopTrigger.price)}`
+  const trigger = stopTrigger ? `${stopTrigger.isTp ? 'TP' : 'SL'} ${px(stopTrigger.price)}`
     : stopFired ? 'Revealed level unavailable' : live ? 'Encrypted (readable only in the browser that armed it)' : 'Never revealed'
   // The current step moves forward only: an armed stop that has been checked stays at "Checking".
   const current = stop.status === 4 ? proof ? 'Proof' : 'Closed'
@@ -90,14 +91,14 @@ function Automation({ children }: { children: ReactNode }) {
 function describeStop(stop: NonNullable<Shroud['stop']>, pendingAt: number | null, now: number, slot: number) {
   if (fireExpired(stop, slot)) return 'Fired, not filled (expired)'
   switch (stop.status) {
-    case 1: return stop.checks ? `Not triggered at ${usd(stop.lastCheckMark)}` : 'Awaiting first check'
+    case 1: return stop.checks ? `Not triggered at ${px(stop.lastCheckMark)}` : 'Awaiting first check'
     case 2: {
       // Elapsed time from this tab's own request, or estimated from slots when another keeper queued it.
       const seconds = pendingAt ? (now - pendingAt) / 1000 : stop.pendingSince ? (slot - stop.pendingSince) * 0.4 : null
-      return `Checking ${usd(stop.pendingMark)}${seconds !== null ? ` (${Math.max(0, Math.round(seconds))}s)` : ''}`
+      return `Checking ${px(stop.pendingMark)}${seconds !== null ? ` (${Math.max(0, Math.round(seconds))}s)` : ''}`
     }
-    case 3: return `Fired at ${usd(stop.firedMark)}`
-    case 4: return `Fired at ${usd(stop.firedMark)}, closed at ${usd(stop.execPrice)}`
+    case 3: return `Fired at ${px(stop.firedMark)}`
+    case 4: return `Fired at ${px(stop.firedMark)}, closed at ${px(stop.execPrice)}`
     case 5: return ''
     case 6: return stop.firedSlot ? 'Fired, not filled' : 'Ended: the position or its trading permission changed.'
     default: return ''

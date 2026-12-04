@@ -5,10 +5,12 @@ import { notifications } from '@mantine/notifications'
 import { connection, loadKeeperKey, makeKeeperProvider, makeWalletProvider, readonlyProvider } from '../wallet'
 import { Venue, liqPrice, type MarketState, type NativeStopState, type TraderState } from '../venue'
 import { Ghost, loadReceipt, forgetReceipt, discardLegacyReceipts, fireExpired, configPda, boundCompDef, hex, type GhostStopState, type ProofState } from '../ghost'
-import { API_BASE, deploymentConfigured, explorerTx, isDevnet, LOTS_PER_SOL, MICRO, sol, usd } from '../config'
+import { API_BASE, deploymentConfigured, explorerTx, isDevnet, LOTS_PER_SOL, MICRO, sol } from '../config'
 import { appendHistory, loadHistory, mergeHistory, saveHistory, seedHistory, seedReference } from '../history'
 import { errText } from '../format'
 import type { LogItem, Tab } from '../types'
+import { fmtPrice as px } from '../markets'
+import { market as currentMarket } from '../markets'
 
 /** Devnet trading bots, published by the operator so the app can label them. */
 export type BotInfo = { owner: string; trader: string; name: string; strategy: string }
@@ -239,12 +241,12 @@ export function useShroudEngine() {
       setPendingAt(null)
       if (previous.status === 2 && stop.status === 1) {
         push(stop.checks > previous.checks
-          ? `Checked privately at ${usd(stop.lastCheckMark)}. The stop did not fire.`
+          ? `Checked privately at ${px(stop.lastCheckMark)}. The stop did not fire.`
           : 'The private check did not complete. The stop is armed.')
       } else if (stop.status === 3) {
-        push(`Private stop fired at ${usd(stop.firedMark)}.`)
+        push(`Private stop fired at ${px(stop.firedMark)}.`)
       } else if (stop.status === 4) {
-        push(`Private stop closed the position at ${usd(stop.execPrice)}.`)
+        push(`Private stop closed the position at ${px(stop.execPrice)}.`)
       } else if (stop.status === 6) {
         push(fireExpired(stop, slot) ? 'Private stop retired after the fire expired without a fill.' : 'Private stop retired.')
       }
@@ -338,7 +340,7 @@ export function useShroudEngine() {
         const outside = stop.checks === 0 || market.mark < stop.lowChecked || market.mark > stop.highChecked
         const stale = slot > 0 && slot - stop.lastCheckSlot > 50
         if (outside || stale) {
-          void runKeeper(stop, 'check', outside ? `Keeper requested a private check at ${usd(market.mark)}` : 'Keeper requested a heartbeat check', privateCheck, true)
+          void runKeeper(stop, 'check', outside ? `Keeper requested a private check at ${px(market.mark)}` : 'Keeper requested a heartbeat check', privateCheck, true)
         }
       } else if (pendingTimedOut && canCheckStop && !markStale) {
         void runKeeper(stop, 'check', 'Keeper replaced a private check that timed out', privateCheck, true)
@@ -367,7 +369,7 @@ export function useShroudEngine() {
 
   const keeperTopUp = (): TransactionInstruction[] => isDevnet && owner && keeperKey && balance !== null && balance >= KEEPER_BUNDLE_SOL_MIN && keeperBal < KEEPER_MIN
     ? [SystemProgram.transfer({ fromPubkey: owner, toPubkey: keeperKey.publicKey, lamports: KEEPER_TOPUP * LAMPORTS_PER_SOL })] : []
-  const closePosition = () => run(`Closed ${sol(Math.abs(pos))} SOL ${pos > 0 ? 'long' : 'short'}`, async () => {
+  const closePosition = () => run(`Closed ${sol(Math.abs(pos))} ${currentMarket().ticker} ${pos > 0 ? 'long' : 'short'}`, async () => {
     const instructions: TransactionInstruction[] = []
     if (live) instructions.push(await ghost.cancelIx())
     instructions.push(await venue.orderIx(pos > 0 ? 1 : 0, Math.abs(pos), mark, true))

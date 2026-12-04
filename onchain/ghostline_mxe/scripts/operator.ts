@@ -1,6 +1,8 @@
 // Shroud devnet operator: one process, one RPC budget.
 //
-//  - relayer: posts the real SOL/USD price (median of public exchange tickers) as the venue mark.
+//  - relayer: posts each listed market's Phoenix perps mark (app/src/markets.json) as its venue mark, all markets in
+//             one transaction. A market whose Phoenix mark stops updating (stocks outside trading hours) is not
+//             posted, so its mark goes stale and the venue stops trading it.
 //  - keeper:  runs private-stop checks (Arcium MPC), executes fired stops (writing public proofs),
 //             liquidates unhealthy traders and cranks public stops. All of these are permissionless.
 //  - bots:    labelled trading bots (makers, scalpers, momentum/contrarian, swing, a whale) that trade
@@ -23,6 +25,7 @@ import { join } from "node:path";
 import { setTimeout as delay } from "node:timers/promises";
 import { health, startApi } from "./api";
 import {
+  DEFAULT_SYMBOL,
   encryptStopTrigger,
   FIRE_TTL_SLOTS,
   getCheckStopAccounts,
@@ -37,6 +40,8 @@ import {
   getStopAddress,
   getTraderAddress,
   getVaultAddress,
+  MARKETS,
+  phoenixMark,
   USDC,
 } from "./client";
 
@@ -86,54 +91,40 @@ const connection = new Connection(RPC_URL, { commitment: "confirmed", disableRet
 const provider = (kp: Keypair) => new anchor.AnchorProvider(connection, new anchor.Wallet(kp), OPTS);
 
 // ---------------------------------------------------------------- relayer
-async function fetchPrice(): Promise<number | null> {
-  const sources: [string, (j: any) => number][] = [
-    ["https://api.coinbase.com/v2/prices/SOL-USD/spot", (j) => Number(j.data.amount)],
-    ["https://api.binance.com/api/v3/ticker/price?symbol=SOLUSDT", (j) => Number(j.price)],
-    ["https://api.kraken.com/0/public/Ticker?pair=SOLUSD", (j) => Number(Object.values<any>(j.result)[0].c[0])],
-  ];
-  const prices = (
-    await Promise.all(
-      sources.map(async ([url, pick]) => {
-        try {
-          const r = await fetch(url, { signal: AbortSignal.timeout(4_000) });
-          const v = pick(await r.json());
-          return Number.isFinite(v) && v > 0 ? v : null;
-        } catch {
-          return null;
-        }
-      })
-    )
-  ).filter((v): v is number => v !== null).sort((a, b) => a - b);
-  if (!prices.length) return null;
-  const mid = prices[Math.floor(prices.length / 2)];
-  return prices.length % 2 ? mid : (prices[prices.length / 2 - 1] + mid) / 2;
-}
-
 async function relayer(oracle: Keypair) {
   const venue = getPaperPerpsProgram(provider(oracle));
-  const market = getMarketAddress(venue.programId);
-  let lastPublish = 0;
-  let lastPost = 0;
+  const markets = MARKETS.map((m) => ({ ...m, address: getMarketAddress(venue.programId, m.symbol), lastPost: 0, phoenixSlot: 0 }));
   for (;;) {
     try {
-      const price = await fetchPrice();
-      const m = await venue.account.market.fetch(market);
-      if (price !== null) {
-        let next = Math.round(price * 1e6);
-        const cur = m.markPrice.toNumber();
+      const [quotes, accounts] = await Promise.all([
+        Promise.allSettled(markets.map((m) => phoenixMark(m.phoenix))),
+        venue.account.market.fetchMultiple(markets.map((m) => m.address)),
+      ]);
+      const ixs = [];
+      const nowSecs = Math.floor(Date.now() / 1000);
+      for (const [index, m] of markets.entries()) {
+        const account = accounts[index];
+        const result = quotes[index];
+        const quote = result.status === "fulfilled" ? result.value : null;
+        // Only a Phoenix mark updated since the last post is relayed: a closed market's mark stops, and so does ours.
+        if (!account || !quote || !(quote.price > 0) || quote.slot <= m.phoenixSlot) continue;
+        const publishTs = Math.max(nowSecs, account.markPublishTs.toNumber() + 1);
+        if (publishTs > nowSecs + 5) continue; // the on-chain publish time must increase and stay near real time
+        const cur = account.markPrice.toNumber();
         // Stay inside the on-chain 10% per-update sanity bound.
         const bound = Math.floor(cur * 0.09);
-        next = Math.max(cur - bound, Math.min(cur + bound, next));
-        const moved = Math.abs(next - cur) * 10_000 >= cur; // ≥ 1 bp
-        if (moved || Date.now() - lastPost > 20_000) {
-          const publishTs = Math.max(Math.floor(Date.now() / 1000), lastPublish + 1, m.markPublishTs.toNumber() + 1);
-          await venue.methods.updateMark(new anchor.BN(next), new anchor.BN(publishTs)).accountsPartial({ market, oracleAuthority: oracle.publicKey }).rpc(OPTS);
-          lastPublish = publishTs;
-          lastPost = Date.now();
-          health.relayer = lastPost;
-          if (moved) log("relayer", `mark $${(next / 1e6).toFixed(3)}`);
-        }
+        const next = Math.max(cur - bound, Math.min(cur + bound, Math.round(quote.price * 1e6)));
+        const moved = Math.abs(next - cur) * 10_000 >= cur; // at least 1 bp
+        if (!moved && Date.now() - m.lastPost < 20_000) continue;
+        ixs.push(await venue.methods.updateMark(new anchor.BN(next), new anchor.BN(publishTs))
+          .accountsPartial({ market: m.address, oracleAuthority: oracle.publicKey }).instruction());
+        m.lastPost = Date.now();
+        m.phoenixSlot = quote.slot;
+        if (moved && m.symbol === DEFAULT_SYMBOL) log("relayer", `mark $${(next / 1e6).toFixed(3)}`);
+      }
+      if (ixs.length) {
+        await provider(oracle).sendAndConfirm(new Transaction().add(...ixs), [], OPTS);
+        health.relayer = Date.now();
       }
     } catch (e) {
       log("relayer", "error", errText(e));
@@ -147,7 +138,7 @@ async function keeper(keeperKp: Keypair) {
   const p = provider(keeperKp);
   const ghost = getGhostlineProgram(p);
   const venue = getPaperPerpsProgram(p);
-  const market = getMarketAddress(venue.programId);
+  const marketAddresses = MARKETS.map((m) => getMarketAddress(venue.programId, m.symbol));
   const config = getConfigAddress(ghost.programId);
   const settings = await ghost.account.config.fetch(config);
   const inflight = new Set<string>();
@@ -201,13 +192,16 @@ async function keeper(keeperKp: Keypair) {
     tick++;
     health.keeper = Date.now();
     try {
-      const [m, stops, slotNum] = await Promise.all([
-        venue.account.market.fetch(market),
-        getGhostStops(ghost, market),
+      const [marketAccounts, stops, slotNum] = await Promise.all([
+        venue.account.market.fetchMultiple(marketAddresses),
+        getGhostStops(ghost),
         connection.getSlot("confirmed"),
       ]);
       const slot = new anchor.BN(slotNum);
-      const freshMark = !m.markPrice.isZero() && slot.gte(m.markUpdatedSlot)
+      type MarketAccount = NonNullable<(typeof marketAccounts)[number]>;
+      const marketsByKey = new Map<string, MarketAccount>();
+      marketAccounts.forEach((account, i) => { if (account) marketsByKey.set(marketAddresses[i].toBase58(), account); });
+      const isFresh = (m: MarketAccount) => !m.markPrice.isZero() && slot.gte(m.markUpdatedSlot)
         && slot.sub(m.markUpdatedSlot).lte(m.maxStalenessSlots);
       const active = stops
         .filter(({ account: s }) => [ARMED, PENDING, FIRED].includes(s.status))
@@ -246,6 +240,9 @@ async function keeper(keeperKp: Keypair) {
       while (botChecks.length && botChecks[0] < Date.now() - 3_600_000) botChecks.shift();
       for (const [index, { publicKey, stop: s, key }] of eligible.entries()) {
         const trader = traders[index];
+        const market = s.market;
+        const m = marketsByKey.get(market.toBase58());
+        const freshMark = !!m && isFresh(m);
         const delegate = getDelegateAddress(ghost.programId, s.trader);
         const fireExpired = s.status === FIRED && slot.gt(s.lastCheckSlot.addn(FIRE_TTL_SLOTS));
         if (fireExpired || (trader && (
@@ -264,7 +261,7 @@ async function keeper(keeperKp: Keypair) {
           }, true);
           continue;
         }
-        if (!trader || !freshMark) continue;
+        if (!trader || !freshMark || !m) continue;
         if (s.status === FIRED) {
           // Proofs share a counter, so serialize this keeper's writes to it.
           if (executing) continue;
@@ -308,17 +305,19 @@ async function keeper(keeperKp: Keypair) {
         }, true);
       }
 
-      // Liquidations and public stops every ~4th tick.
+      // Liquidations and public stops every ~4th tick, across all markets.
       if (tick % 4 === 1) {
         const [traders, natives] = await Promise.all([
-          venue.account.trader.all([{ memcmp: { offset: 8 + 64, bytes: market.toBase58() } }]),
+          venue.account.trader.all([{ dataSize: venue.account.trader.size }]), // skips old-layout trader accounts
           venue.account.nativeStop.all(),
         ]);
-        const mark = BigInt(m.markPrice.toString());
         const byKey = new Map(traders.map((t) => [t.publicKey.toBase58(), t.account]));
         for (const { publicKey, account: t } of traders) {
           const lots = BigInt(t.baseLots.toString());
-          if (lots === 0n) continue;
+          const market = t.market;
+          const m = marketsByKey.get(market.toBase58());
+          if (lots === 0n || !m || !isFresh(m)) continue;
+          const mark = BigInt(m.markPrice.toString());
           const equity = BigInt(t.collateral.toString()) * 1000n + lots * (mark - BigInt(t.entryPrice.toString()));
           const required = (lots < 0n ? -lots : lots) * mark * BigInt(m.maintenanceMarginBps) / 10_000n;
           if (equity < required) {
@@ -329,6 +328,9 @@ async function keeper(keeperKp: Keypair) {
         for (const { publicKey, account: n } of natives) {
           const t = byKey.get(n.trader.toBase58());
           if (!n.active || !t || t.baseLots.isZero()) continue;
+          const market = t.market;
+          const m = marketsByKey.get(market.toBase58());
+          if (!m || !isFresh(m)) continue;
           const long = t.baseLots.gtn(0);
           const below = (long && n.kind === 1) || (!long && n.kind === 2);
           const hit = below ? m.markPrice.lte(n.triggerPrice) : m.markPrice.gte(n.triggerPrice);
@@ -383,53 +385,79 @@ const between = ([a, b]: [number, number]) => a + Math.random() * (b - a);
 /** Log-normal size noise: mostly near 1x, occasionally 2-3x, like real order flow. */
 const sizeNoise = () => Math.min(3, Math.exp(0.5 * Math.sqrt(-2 * Math.log(1 - Math.random())) * Math.cos(2 * Math.PI * Math.random())));
 
+/** Bots 0..SOL_OPENERS-1 keep opening on SOL-PERP; the rest only close what they still hold there. */
+const SOL_OPENERS = 6;
+
 async function bots(admin: Keypair, count: number) {
   mkdirSync(join(KEYS, "bots"), { recursive: true });
   mkdirSync(DATA_DIR, { recursive: true });
   const adminVenue = getPaperPerpsProgram(provider(admin));
-  const market = getMarketAddress(adminVenue.programId);
-  const mint = getMintAddress(adminVenue.programId, market);
-  const vault = getVaultAddress(adminVenue.programId, market);
   const mxeKey = await getMXEPublicKey(provider(admin), getGhostlineProgram(provider(admin)).programId);
   if (!mxeKey) throw new Error("MXE key unavailable");
+  const marketInfo = MARKETS.map((def) => {
+    const market = getMarketAddress(adminVenue.programId, def.symbol);
+    return { def, market, mint: getMintAddress(adminVenue.programId, market), vault: getVaultAddress(adminVenue.programId, market), history: [] as { t: number; mark: number }[] };
+  });
+  const others = marketInfo.filter((m) => m.def.symbol !== DEFAULT_SYMBOL);
+  const sol = marketInfo.find((m) => m.def.symbol === DEFAULT_SYMBOL)!;
 
-  const crew = PERSONAS.slice(0, count).map((persona, i) => {
+  // One entry per (bot, market): every bot trades a home market, and SOL-PERP as before.
+  const wallets = PERSONAS.slice(0, count).map((persona, i) => {
     const kp = loadKeypair(join(KEYS, "bots", `bot-${i}.json`), true);
     const p = provider(kp);
-    const venue = getPaperPerpsProgram(p);
-    const ghost = getGhostlineProgram(p);
-    const trader = getTraderAddress(venue.programId, market, kp.publicKey);
-    return { ...persona, kp, venue, ghost, trader, nextAt: Date.now() + i * 3_000 * PACE, closeAt: 0, solCheckedAt: 0 };
+    return { ...persona, i, kp, venue: getPaperPerpsProgram(p), ghost: getGhostlineProgram(p), solCheckedAt: 0 };
   });
+  const crew = wallets.flatMap((w) => [sol, others[w.i % others.length]].map((info) => ({
+    ...w, wallet: w, info, opens: info !== sol || w.i < SOL_OPENERS,
+    trader: getTraderAddress(w.venue.programId, info.market, w.kp.publicKey),
+    nextAt: Date.now() + (w.i * 2 + (info === sol ? 0 : 1)) * 1_500 * PACE, closeAt: 0,
+  })));
 
   // Public registry so the app can label bot accounts on the leaderboard, trades and proofs.
-  const registry = { note: "Shroud devnet trading bots. Activity is automated and labelled in the app.", bots: crew.map((b) => ({ owner: b.kp.publicKey.toBase58(), trader: b.trader.toBase58(), name: b.name, strategy: b.strategy })) };
+  const registry = {
+    note: "Shroud devnet trading bots. Activity is automated and labelled in the app.",
+    bots: crew.map((b) => ({ owner: b.kp.publicKey.toBase58(), trader: b.trader.toBase58(), name: b.name, strategy: b.strategy, market: b.info.def.symbol })),
+  };
   writeFileSync(join(DATA_DIR, "bots.json"), JSON.stringify(registry, null, 2) + "\n");
   const appRegistry = join(__dirname, "../../../app/public");
   if (existsSync(appRegistry)) writeFileSync(join(appRegistry, "bots.json"), JSON.stringify(registry, null, 2) + "\n");
-  health.botCount = crew.length;
-  log("bots", `registry written (${crew.length} bots)`);
+  health.botCount = wallets.length;
+  log("bots", `registry written (${wallets.length} bots, ${crew.length} accounts)`);
 
-  const history: { t: number; mark: number }[] = [];
   for (;;) {
     try {
-      const m = await adminVenue.account.market.fetch(market);
-      const mark = m.markPrice.toNumber();
-      history.push({ t: Date.now(), mark });
-      while (history.length && history[0].t < Date.now() - 10 * 60_000) history.shift();
-      const ago = (ms: number) => history.find((h) => h.t >= Date.now() - ms)?.mark ?? mark;
-      const move2m = (mark - ago(120_000)) / mark;
-      const trend = Math.sign(mark - ago(600_000));
-      // Real markets trade more when price moves: a sharp 2-minute move pulls every bot's next decision forward.
-      if (Math.abs(move2m) > 0.002) for (const b of crew) b.nextAt = Math.min(b.nextAt, Date.now() + Math.random() * 15_000);
+      const [accounts, slot] = await Promise.all([
+        adminVenue.account.market.fetchMultiple(marketInfo.map((m) => m.market)),
+        connection.getSlot("confirmed"),
+      ]);
+      const live = new Map<string, { mark: number; move2m: number; trend: number }>();
+      for (const [k, info] of marketInfo.entries()) {
+        const m = accounts[k];
+        // Unlisted, or a stale mark (stock markets outside US hours): the venue would reject orders.
+        if (!m || m.markPrice.isZero() || slot - m.markUpdatedSlot.toNumber() > m.maxStalenessSlots.toNumber()) continue;
+        const mark = m.markPrice.toNumber();
+        const history = info.history;
+        history.push({ t: Date.now(), mark });
+        while (history.length && history[0].t < Date.now() - 10 * 60_000) history.shift();
+        const ago = (ms: number) => history.find((h) => h.t >= Date.now() - ms)?.mark ?? mark;
+        const move2m = (mark - ago(120_000)) / mark;
+        live.set(info.def.symbol, { mark, move2m, trend: Math.sign(mark - ago(600_000)) });
+        // Real markets trade more when price moves: a sharp 2-minute move pulls the next decisions forward.
+        if (Math.abs(move2m) > 0.002) {
+          for (const b of crew) if (b.info === info) b.nextAt = Math.min(b.nextAt, Date.now() + Math.random() * 15_000);
+        }
+      }
 
       for (const b of crew) {
-        if (Date.now() < b.nextAt) continue;
+        const state = live.get(b.info.def.symbol);
+        if (!state || Date.now() < b.nextAt) continue;
+        const { mark, move2m, trend } = state;
+        const { market, mint, vault, def } = b.info;
         const prof = PROFILE[b.strategy];
         b.nextAt = Date.now() + between(prof.every) * 1_000 * PACE;
         try {
-          if (Date.now() - b.solCheckedAt > 10 * 60_000) {
-            b.solCheckedAt = Date.now();
+          if (Date.now() - b.wallet.solCheckedAt > 10 * 60_000) {
+            b.wallet.solCheckedAt = Date.now();
             if ((await connection.getBalance(b.kp.publicKey)) < 0.03 * LAMPORTS_PER_SOL) {
               await provider(admin).sendAndConfirm(new Transaction().add(SystemProgram.transfer({ fromPubkey: admin.publicKey, toPubkey: b.kp.publicKey, lamports: 0.1 * LAMPORTS_PER_SOL })), [], OPTS);
               log("bots", b.name, "funded 0.1 SOL");
@@ -437,20 +465,25 @@ async function bots(admin: Keypair, count: number) {
           }
           let t = await b.venue.account.trader.fetchNullable(b.trader);
           if (!t) {
+            if (!b.opens) continue;
             await b.venue.methods.registerTrader(0).accountsPartial({ market, trader: b.trader, authority: b.kp.publicKey }).rpc(OPTS);
             t = await b.venue.account.trader.fetch(b.trader);
           }
-          if (t.collateral.lt(new anchor.BN(2_000 * USDC)) && t.baseLots.isZero()) {
+          if (!b.opens && t.baseLots.isZero()) {
+            b.nextAt = Infinity; // retired from this market
+            continue;
+          }
+          if (b.opens && t.collateral.lt(new anchor.BN(2_000 * USDC)) && t.baseLots.isZero()) {
             try {
               const amount = new anchor.BN(10_000 * USDC);
               const faucet = await b.venue.methods.faucet(amount).accountsPartial({ market, collateralMint: mint, ata: ata(b.kp.publicKey, mint), wallet: b.kp.publicKey }).instruction();
               await b.venue.methods.deposit(amount)
                 .accountsPartial({ market, trader: b.trader, authority: b.kp.publicKey, collateralMint: mint, vault, ata: ata(b.kp.publicKey, mint) })
                 .preInstructions([faucet]).rpc(OPTS);
-              log("bots", b.name, "faucet + deposit 10,000 dUSDC");
+              log("bots", b.name, def.ticker, "faucet + deposit 10,000 dUSDC");
             } catch (e) {
               b.nextAt = Date.now() + 30 * 60_000; // faucet cooldown: sit out instead of retrying every tick
-              log("bots", b.name, "faucet skipped:", errText(e));
+              log("bots", b.name, def.ticker, "faucet skipped:", errText(e));
             }
             continue;
           }
@@ -488,7 +521,10 @@ async function bots(admin: Keypair, count: number) {
               : Math.random() < 0.5;
             const equity = t.collateral.toNumber() / 1e6;
             const lev = between(prof.lev) * sizeNoise();
-            const lots = Math.max(1_000, Math.floor((equity * Math.min(lev, 8)) / (mark / 1e6) * LOTS_PER_SOL / 100) * 100);
+            // Size in whole steps of the market's display precision, at least $500 of notional.
+            const step = 10 ** Math.max(0, 3 - def.sizeDecimals);
+            const lotsFor = (usd: number) => Math.floor(usd / (mark / 1e6) * LOTS_PER_SOL / step) * step;
+            const lots = Math.max(lotsFor(500) || step, lotsFor(equity * Math.min(lev, 8)));
             const limit = Math.floor(mark * (long ? 1.02 : 0.98));
             const roll = Math.random();
             const ixs = await tradeInstructions(long ? 0 : 1, new anchor.BN(lots), new anchor.BN(limit), 0);
@@ -501,33 +537,33 @@ async function bots(admin: Keypair, count: number) {
               const { ctPrice, ctIsTp, ctIsLong, ctBind, clientPubkey, nonce, expectedIsLong } = encryptStopTrigger(mxeKey, stop, BigInt(level), tp, long);
               ixs.push(await b.venue.methods.delegateTrader().accountsPartial({ authority: b.kp.publicKey, trader: b.trader, newPositionAuthority: delegate }).instruction());
               ixs.push(await b.ghost.methods.createStop(ctPrice, ctIsTp, ctIsLong, ctBind, clientPubkey, nonce, 150, expectedIsLong, null)
-                .accountsPartial({ owner: b.kp.publicKey, config: getConfigAddress(b.ghost.programId), trader: b.trader, delegate, stop }).instruction());
+                .accountsPartial({ owner: b.kp.publicKey, config: getConfigAddress(b.ghost.programId), market, trader: b.trader, delegate, stop }).instruction());
               note = "private stop";
             } else if (roll < prof.privateStop + prof.publicStop) {
               const dist = between(prof.stopDist);
               const level = Math.round(mark * (long ? 1 - dist : 1 + dist));
               ixs.push(await b.venue.methods.placeNativeStop(new anchor.BN(level), 1, 200)
                 .accountsPartial({ market, trader: b.trader, signer: b.kp.publicKey }).instruction());
-              note = `public SL $${(level / 1e6).toFixed(2)}`;
+              note = `public SL $${(level / 1e6).toFixed(def.priceDecimals)}`;
             }
             await provider(b.kp).sendAndConfirm(new Transaction().add(...ixs), [], OPTS);
             b.closeAt = Date.now() + between(prof.hold) * 60_000;
             health.bots = Date.now();
-            log("bots", b.name, `${long ? "long" : "short"} ${(lots / LOTS_PER_SOL).toFixed(1)} SOL ${note}`);
-          } else if (Date.now() > b.closeAt) {
+            log("bots", b.name, `${long ? "long" : "short"} ${(lots / LOTS_PER_SOL).toFixed(def.sizeDecimals)} ${def.ticker} ${note}`);
+          } else if (!b.opens || Date.now() > b.closeAt) {
             // Close (cancelling any live stop in the same transaction).
             const long = t.baseLots.gtn(0);
             const limit = new anchor.BN(Math.floor(mark * (long ? 0.98 : 1.02)));
             const ixs = await tradeInstructions(long ? 1 : 0, t.baseLots.abs(), limit, REDUCE_ONLY);
             await provider(b.kp).sendAndConfirm(new Transaction().add(...ixs), [], OPTS);
             health.bots = Date.now();
-            log("bots", b.name, "closed");
+            log("bots", b.name, def.ticker, "closed");
           } else {
             // Holding: check again around the planned exit instead of polling.
             b.nextAt = Math.max(b.nextAt, Math.min(b.closeAt, Date.now() + 5 * 60_000));
           }
         } catch (e) {
-          log("bots", b.name, "error", errText(e));
+          log("bots", b.name, def.ticker, "error", errText(e));
         }
       }
     } catch (e) {

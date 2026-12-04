@@ -180,7 +180,7 @@ export class Ghost {
         ctPrice, ctIsTp, ctIsLong, ctBind, Array.from(pub), new BN(deserializeLE(nonce).toString()), slippageBps,
         isLong, expectedEpoch === null ? null : new BN(expectedEpoch.toString()),
       )
-      .accountsPartial({ owner: this.provider.wallet.publicKey, config: configPda(), trader: this.trader, delegate: this.delegate, stop })
+      .accountsPartial({ owner: this.provider.wallet.publicKey, config: configPda(), market: this.venue.market, trader: this.trader, delegate: this.delegate, stop })
       .instruction()
     return {
       ixs: [await this.venue.delegateIx(this.delegate), create],

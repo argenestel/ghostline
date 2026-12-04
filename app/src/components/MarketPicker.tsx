@@ -1,0 +1,73 @@
+import { useMemo, useState } from 'react'
+import { Popover, Text, TextField } from '@radix-ui/themes'
+import { ChevronDown, Search } from 'lucide-react'
+import { compactUsd } from '../format'
+import { useMarketList } from '../marketApi'
+import { fmtPrice, KIND_LABEL, offeredMarkets, selectMarket, useMarket, type Kind } from '../markets'
+
+const ORDER: Kind[] = ['crypto', 'stock', 'etf', 'commodity', 'fx']
+
+/** Instrument title and the market switcher (one per venue market). */
+export function MarketPicker() {
+  const current = useMarket()
+  const markets = offeredMarkets()
+  const [open, setOpen] = useState(false)
+  const [query, setQuery] = useState('')
+  const { rows } = useMarketList(open)
+  const byMarket = useMemo(() => new Map((rows ?? []).map((row) => [row.symbol, row])), [rows])
+  const q = query.trim().toLowerCase()
+  const shown = markets.filter((m) => !q || m.ticker.toLowerCase().includes(q) || m.name.toLowerCase().includes(q))
+  const title = (
+    <div className="instrument-title">
+      <h1>{current.label}</h1>
+      <Text className="label">{current.name} · Perpetual · 10x</Text>
+    </div>
+  )
+  if (markets.length < 2) return title
+  return (
+    <Popover.Root open={open} onOpenChange={(next) => { setOpen(next); if (!next) setQuery('') }}>
+      <Popover.Trigger>
+        <button type="button" className="market-picker-trigger" aria-label={`Market: ${current.label}. Change market`}>
+          {title}
+          <ChevronDown size={16} aria-hidden="true" />
+        </button>
+      </Popover.Trigger>
+      <Popover.Content className="market-picker" align="start" sideOffset={6} aria-label="Markets">
+        <TextField.Root size="2" placeholder="Search markets" value={query} onChange={(event) => setQuery(event.target.value)} autoFocus aria-label="Search markets">
+          <TextField.Slot><Search size={14} /></TextField.Slot>
+        </TextField.Root>
+        <div className="market-picker-head" aria-hidden="true"><span>Market</span><span>Mark</span><span>24h</span><span>Volume</span></div>
+        <div className="market-picker-list" role="listbox" aria-label="Markets">
+          {ORDER.map((kind) => {
+            const group = shown.filter((m) => m.kind === kind)
+            if (!group.length) return null
+            return (
+              <div key={kind} role="group" aria-label={KIND_LABEL[kind]}>
+                <Text as="div" className="market-picker-group">{KIND_LABEL[kind]}</Text>
+                {group.map((m) => {
+                  const row = byMarket.get(m.symbol)
+                  const change = row?.change24h == null ? null : row.change24h * 100
+                  return (
+                    <button
+                      key={m.symbol} type="button" role="option" aria-selected={m === current}
+                      className="market-picker-row" data-active={m === current || undefined}
+                      onClick={() => { setOpen(false); selectMarket(m.symbol) }}
+                    >
+                      <span className="market-picker-name"><strong>{m.ticker}</strong><span>{m.name}</span></span>
+                      <span>{row?.mark ? fmtPrice(row.mark, m) : row && !row.listed ? 'Not listed' : '—'}</span>
+                      <span className={change === null ? 'muted' : change > 0 ? 'long' : change < 0 ? 'short' : ''}>
+                        {change === null ? '—' : `${change < 0 ? '−' : '+'}${Math.abs(change).toFixed(2)}%`}
+                      </span>
+                      <span className="muted">{row ? compactUsd(row.volume24h) : '—'}</span>
+                    </button>
+                  )
+                })}
+              </div>
+            )
+          })}
+          {!shown.length && <Text as="p" className="muted market-picker-empty">No market matches “{query}”.</Text>}
+        </div>
+      </Popover.Content>
+    </Popover.Root>
+  )
+}

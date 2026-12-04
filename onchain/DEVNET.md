@@ -6,10 +6,28 @@ Live since 2026-12-03.
 |---|---|
 | paper_perps (mock venue) | `3YiPvueWE6VSDdyxvqhXmJneNQB8U7omAia4gb2J75Cj` |
 | ghostline_mxe (Arcium MXE, cluster offset 456) | `27sevugC52iB78yAoskeNWJXT24Y1ZjoURQktBiHn4ej` |
-| SOL-PERP market | `Hrjkuj1dKiPbkUAiERAR73xiq3gY8kcJbbTVtLTCp7tu` |
 | Shroud config | `7W14Toc1hDV5L4sMPq2sqS8fxQyTjW4jErtTSaRqY2b5` |
 | Upgrade authority / admin | `BGWoqssaQxfj7k94m23sJuzcM6TrGmd15KGGctB3DY9a` |
 
+### Markets
+
+Listed in `app/src/markets.json` (shared by the app and the scripts). Each market has its own dUSDC mint, vault and
+faucet. Since 2026-12-04, Shroud stops work on any venue market whose admin is the Shroud config admin, with one
+stop per trader account (and so per wallet and market).
+
+| Market | Address | Mark source (Phoenix perps) |
+|---|---|---|
+| SOL-PERP | `GMXCApwnbJNkddd2YexG47x1RP2YQ91nMygqkGRhLoSM` | SOL |
+| BTC-PERP (`BTC`) | `7cDPRPRRKc2PjZkraTnBgzR48t9UjYtL9PJvkUbo42K2` | BTC |
+| ETH-PERP (`ETH`) | `2QHRQMxQt8gn2fKozaczUjxXSPrfaG7Wxz37WLkaMCjN` | ETH |
+| NVDA-PERP (`NVDA`) | `9dkRMGDfcA9To225b6SkLfmfk9XVADJwdbunmWx1f24x` | NVDA |
+| TSLA-PERP (`TSLA`) | `6xWduSrrNpTi12Xkq4DkTVW4tAGYaKovr2URrUC4D8Vs` | TSLA |
+| SPY-PERP (`SPY`) | `53YZFcYJyjAmNg7GLDewB1LXwdsNsTwjuuXLQkTBnYZG` | SPY |
+| GOLD-PERP (`GOLD`) | `8m1eH3WdyChj9cYbkzu5TU7azy4L8nEfCyhf35N19h9Z` | GOLD |
+| EURUSD-PERP (`EURUSD`) | `AaY6Zarr955gaRcz4MBahPB9bK9efjbqFb2NUJhReAeX` | EURUSD |
+
+To list another market, add it to `markets.json` and run, as the venue admin,
+`yarn ts-node scripts/add-markets.ts <oracle-pubkey>` (idempotent; lists at the current Phoenix mark and seeds the vault).
 ## Build: SBPF v3 only
 
 Devnet (Agave 4.5) refuses new deployments of SBPF v0/v1/v2 programs (SIMD-0500), with
@@ -66,12 +84,15 @@ yarn ts-node scripts/status.ts                            # mark age, private st
 ```
 
 `operator.ts` roles:
-- **relayer** posts the median SOL/USD of Coinbase, Binance and Kraken as the mark (oracle authority `.keys/oracle.json`).
-  Orders need a mark newer than 150 slots, so the venue stops trading if the relayer stops.
+- **relayer** posts each market's Phoenix perps mark (`perp-api.phoenix.trade`, `/v1/market/<SYM>/mark-price`) as its
+  venue mark, all markets in one transaction (oracle authority `.keys/oracle.json`). It posts only when the Phoenix mark
+  has updated, so a market Phoenix pauses (stocks outside trading hours) goes stale here too. Orders need a mark newer
+  than 150 slots, so the venue stops trading a market if the relayer stops. (Pyth Hermes now requires an API key.)
 - **keeper** (`.keys/keeper.json`, permissionless) runs MPC checks when the mark leaves a stop's checked range
   (10 min heartbeat otherwise), executes fired stops (writing a `Proof`), liquidates, and cranks public stops.
   Budget roughly 0.25 SOL/hour of fees on devnet.
-- **bots** (`.keys/bots/`) trade with private and public stops. They are listed in `app/public/bots.json`
+- **bots** (`.keys/bots/`) trade with private and public stops. Each bot trades a home market among the non-SOL
+  markets; bots 0–5 also trade SOL-PERP. They are listed (one entry per bot and market) in `app/public/bots.json`
   and labelled "Bot" in the app; their PnL is real on-chain PnL against the venue.
 
 `PACE` slows every loop; it defaults to 3 on the public RPC, which rate-limits hard (429). Use a dedicated devnet RPC

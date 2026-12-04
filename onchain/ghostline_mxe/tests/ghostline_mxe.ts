@@ -335,7 +335,7 @@ describe("Shroud private stop (reveal-on-fire, proofs)", () => {
         trigger.expectedIsLong,
         expectedEpoch
       )
-      .accountsPartial({ owner: signer, config, trader, delegate, stop });
+      .accountsPartial({ owner: signer, config, market, trader, delegate, stop });
   }
 
   async function armStop(

@@ -16,7 +16,8 @@ import {
   type ISeriesApi,
   type UTCTimestamp,
 } from 'lightweight-charts'
-import { MARKET_SYMBOL, MICRO } from './config'
+import { MICRO } from './config'
+import { market } from './markets'
 import type { ChartBar } from './chartData'
 import type { Timeframe } from './marketApi'
 import type { Level } from './types'
@@ -73,7 +74,7 @@ export function Chart(props: ChartProps) {
       crosshair: { mode: CrosshairMode.Normal, vertLine: crosshairLine, horzLine: crosshairLine },
       // lightweight-charts formats UTC; show the viewer's local time like the trade feed does.
       localization: {
-        priceFormatter: (value: number) => '$' + value.toFixed(2),
+        priceFormatter: (value: number) => '$' + value.toLocaleString('en-US', { minimumFractionDigits: market().priceDecimals, maximumFractionDigits: market().priceDecimals }),
         timeFormatter: (time: number) => new Date(time * 1000).toLocaleString(undefined, { month: 'short', day: 'numeric', hour: '2-digit', minute: '2-digit', hour12: false }),
       },
       handleScroll: { mouseWheel: true, pressedMouseMove: true, horzTouchDrag: true, vertTouchDrag: false },
@@ -88,7 +89,7 @@ export function Chart(props: ChartProps) {
       const values = [base.priceRange.minValue, base.priceRange.maxValue, ...near]
       return { ...base, priceRange: { minValue: Math.min(...values, center * 0.995), maxValue: Math.max(...values, center * 1.005) } }
     }
-    const priceFormat = { type: 'price' as const, precision: 2, minMove: 0.01 }
+    const priceFormat = { type: 'price' as const, precision: market().priceDecimals, minMove: 10 ** -market().priceDecimals }
     const candle = instance.addSeries(CandlestickSeries, {
       upColor: colors.current.up, downColor: colors.current.down, wickUpColor: colors.current.up, wickDownColor: colors.current.down,
       borderVisible: false, priceFormat, autoscaleInfoProvider, priceLineStyle: LineStyle.Dotted,
@@ -195,7 +196,7 @@ export function Chart(props: ChartProps) {
 
   return (
     <Box className="chart-frame">
-      <Box className="chart-canvas" ref={host} role="img" aria-label={`${MARKET_SYMBOL} price candles, volume and price levels`} />
+      <Box className="chart-canvas" ref={host} role="img" aria-label={`${market().label} price candles, volume and price levels`} />
       {!bars.length && (
         <Flex className="chart-empty muted" direction="column" align="center" justify="center" gap="3" role="status">
           {loading && <Skeleton width="84px" height="5px" aria-hidden="true" />}

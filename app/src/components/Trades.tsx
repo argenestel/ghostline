@@ -1,11 +1,13 @@
 import { useState } from 'react'
 import { Flex, ScrollArea, Skeleton, Text, Tooltip } from '@radix-ui/themes'
 import { Eye, LockKeyhole, TriangleAlert } from 'lucide-react'
-import { explorerTx, isDevnet, usd } from '../config'
+import { explorerTx, isDevnet } from '../config'
 import { useTrades, type Trade } from '../marketApi'
+import { fmtPrice as px } from '../markets'
+import { market } from '../markets'
 
 const time = (t: number) => new Date(t).toLocaleTimeString(undefined, { hour12: false })
-const size = (value: number) => value.toLocaleString(undefined, { minimumFractionDigits: 1, maximumFractionDigits: 1 })
+const size = (value: number) => value.toLocaleString('en-US', { minimumFractionDigits: market().sizeDecimals, maximumFractionDigits: market().sizeDecimals })
 
 function ViaIcon({ trade }: { trade: Trade }) {
   if (trade.via === 'private-stop') return <Tooltip content="Closed by a private stop whose trigger was revealed when it fired."><LockKeyhole size={12} className="private" aria-label="Private stop" /></Tooltip>
@@ -27,13 +29,13 @@ export function Trades() {
   }
   return (
     <div className="trades">
-      <div className="trades-head" aria-hidden="true"><span>Price</span><span>Size (SOL)</span><span>Time</span></div>
+      <div className="trades-head" aria-hidden="true"><span>Price</span><span>Size ({market().ticker})</span><span>Time</span></div>
       <ScrollArea type="auto" scrollbars="vertical" className="trades-scroll">
         <ol className="trades-list" aria-label="Recent trades" aria-live="off">
           {trades.map((trade) => (
             <li key={trade.sig + trade.t} className="trade-row" data-side={trade.side} data-new={trade.t > since || undefined}>
-              <a href={explorerTx(trade.sig)} target="_blank" rel="noreferrer" title={`${trade.side === 'buy' ? 'Buy' : 'Sell'} ${size(trade.size)} SOL at ${usd(trade.price)}${isDevnet && trade.bot ? ` · ${trade.bot} (bot)` : ''}${trade.closes ? ' · closing' : ''}`}>
-                <span className="trade-price">{usd(trade.price)}</span>
+              <a href={explorerTx(trade.sig)} target="_blank" rel="noreferrer" title={`${trade.side === 'buy' ? 'Buy' : 'Sell'} ${size(trade.size)} ${market().ticker} at ${px(trade.price)}${isDevnet && trade.bot ? ` · ${trade.bot} (bot)` : ''}${trade.closes ? ' · closing' : ''}`}>
+                <span className="trade-price">{px(trade.price)}</span>
                 <span className="trade-size"><ViaIcon trade={trade} />{size(trade.size)}</span>
                 <span className="trade-time">{time(trade.t)}</span>
               </a>

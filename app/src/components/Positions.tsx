@@ -1,8 +1,10 @@
 import { Badge, Button, Flex, Table, Text, Tooltip } from '@radix-ui/themes'
-import { isDevnet, MARKET_SYMBOL, sol, usd } from '../config'
+import { isDevnet, sol, usd } from '../config'
+import { market as currentMarket } from '../markets'
 import { dollars, money } from '../format'
 import { stopStatusLabel } from '../ghost'
 import type { Shroud } from '../hooks/useShroud'
+import { fmtPrice as px } from '../markets'
 
 export function Positions({ app }: { app: Shroud }) {
   const { busy, closePosition, collateral, equity, liq, live, mark, market, me, owner, stopTrigger, stopMatchesPosition, setTab, stop, upnl } = app
@@ -15,7 +17,7 @@ export function Positions({ app }: { app: Shroud }) {
         <Table.Root className="account-table" size="2" aria-label="Open positions">
           <Table.Header><Table.Row>
             <Table.ColumnHeaderCell>Market</Table.ColumnHeaderCell>
-            <Table.ColumnHeaderCell justify="end">Size (SOL)</Table.ColumnHeaderCell>
+            <Table.ColumnHeaderCell justify="end">Size ({currentMarket().ticker})</Table.ColumnHeaderCell>
             <Table.ColumnHeaderCell justify="end">Entry</Table.ColumnHeaderCell>
             <Table.ColumnHeaderCell justify="end">Mark</Table.ColumnHeaderCell>
             <Table.ColumnHeaderCell justify="end">PnL</Table.ColumnHeaderCell>
@@ -24,17 +26,17 @@ export function Positions({ app }: { app: Shroud }) {
             <Table.ColumnHeaderCell aria-label="Actions" />
           </Table.Row></Table.Header>
           <Table.Body><Table.Row>
-            <Table.Cell><Flex gap="2" align="baseline"><Text weight="bold">{MARKET_SYMBOL}</Text><Text className={me.baseLots > 0 ? 'long' : 'short'}>{me.baseLots > 0 ? 'Long' : 'Short'}</Text></Flex></Table.Cell>
+            <Table.Cell><Flex gap="2" align="baseline"><Text weight="bold">{currentMarket().label}</Text><Text className={me.baseLots > 0 ? 'long' : 'short'}>{me.baseLots > 0 ? 'Long' : 'Short'}</Text></Flex></Table.Cell>
             <Table.Cell justify="end">{sol(Math.abs(me.baseLots))}</Table.Cell>
-            <Table.Cell justify="end">{usd(me.entry)}</Table.Cell>
-            <Table.Cell justify="end">{mark ? usd(mark) : '—'}</Table.Cell>
+            <Table.Cell justify="end">{px(me.entry)}</Table.Cell>
+            <Table.Cell justify="end">{mark ? px(mark) : '—'}</Table.Cell>
             <Table.Cell justify="end" className={pnlTone}>{pnl}</Table.Cell>
-            <Table.Cell justify="end" className={liq ? 'liquidation' : 'muted'}>{liq ? usd(liq) : 'None'}</Table.Cell>
+            <Table.Cell justify="end" className={liq ? 'liquidation' : 'muted'}>{liq ? px(liq) : 'None'}</Table.Cell>
             <Table.Cell justify="end">
               {stop && live && stopMatchesPosition ? (
                 <Button size="1" variant="ghost" color="cyan" onClick={() => setTab('stop')}>
                   <Badge color="cyan">{stopStatusLabel(stop, app.slot)}</Badge>
-                  {stopTrigger && `${stopTrigger.isTp ? 'TP' : 'SL'} ${usd(stopTrigger.price)}`}
+                  {stopTrigger && `${stopTrigger.isTp ? 'TP' : 'SL'} ${px(stopTrigger.price)}`}
                 </Button>
               ) : <Text className="muted">Unprotected</Text>}
             </Table.Cell>

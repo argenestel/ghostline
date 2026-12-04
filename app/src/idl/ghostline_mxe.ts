@@ -187,7 +187,6 @@ export type GhostlineMxe = {
         {
           "name": "market",
           "relations": [
-            "config",
             "trader",
             "stop"
           ]
@@ -415,6 +414,12 @@ export type GhostlineMxe = {
           }
         },
         {
+          "name": "market",
+          "docs": [
+            "Any venue market listed by the Shroud admin."
+          ]
+        },
+        {
           "name": "trader"
         },
         {
@@ -579,7 +584,6 @@ export type GhostlineMxe = {
         {
           "name": "market",
           "relations": [
-            "config",
             "trader",
             "stop"
           ]
@@ -1583,6 +1587,9 @@ export type GhostlineMxe = {
           },
           {
             "name": "market",
+            "docs": [
+              "The first market (set at init). Stops work on any venue market whose admin is `admin`."
+            ],
             "type": "pubkey"
           },
           {

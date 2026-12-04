@@ -3,7 +3,8 @@ import { Link, SegmentedControl } from '@radix-ui/themes'
 import { Chart, type ChartStyle } from '../Chart'
 import { chartBars } from '../chartData'
 import { useCandles, type Timeframe } from '../marketApi'
-import { isDevnet, MARKET_SYMBOL } from '../config'
+import { isDevnet } from '../config'
+import { market } from '../markets'
 import type { Shroud } from '../hooks/useShroud'
 import type { Level } from '../types'
 import { ChartStatus } from './Header'
@@ -52,7 +53,7 @@ export function ChartPane({ app }: { app: Shroud }) {
   }, [entry, liq, natives, mode, stopPrice, stopKind, revealed, draft, valid, price, kind, mark])
 
   return (
-    <section className={styles.root} aria-label={`${MARKET_SYMBOL} chart`}>
+    <section className={styles.root} aria-label={`${market().label} chart`}>
       <div className={styles.chartBar}>
         <SegmentedControl.Root size="1" radius="small" aria-label="Candle interval" value={String(tf)} onValueChange={(value) => setTf(Number(value) as Timeframe)}>
           {TIMEFRAMES.map(([value, label]) => <SegmentedControl.Item key={value} value={String(value)}>{label}</SegmentedControl.Item>)}
@@ -67,7 +68,7 @@ export function ChartPane({ app }: { app: Shroud }) {
       <div className={styles.legend} aria-label="Chart legend">
         <span>Mark</span>
         <span className={styles.volumeKey}>{isDevnet ? 'Volume (devnet fills)' : 'Volume'}</span>
-        {isDevnet && hasReference && <span className={styles.referenceKey}>Coinbase reference (no devnet marks)</span>}
+        {isDevnet && hasReference && <span className={styles.referenceKey}>Phoenix reference (no devnet marks)</span>}
         {!!entry && <span className={styles.entryKey}>Entry</span>}
         {!!liq && <span className={styles.liquidationKey}>Liquidation</span>}
         {levels.some((level) => level.kind === 'exposed') && <span className={styles.publicKey}>Public stops</span>}

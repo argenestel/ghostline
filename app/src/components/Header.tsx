@@ -2,11 +2,14 @@ import { useEffect, useRef, useState, type ReactNode } from 'react'
 import { useWalletModal } from '@solana/wallet-adapter-react-ui'
 import { Badge, Button, Callout, DropdownMenu, Flex, Link, Skeleton, TabNav, Text, Tooltip } from '@radix-ui/themes'
 import { CircleAlert, Copy, Droplets, ExternalLink, LogOut, Wallet } from 'lucide-react'
-import { explorerAddr, isDevnet, MARKET_SYMBOL, PRIVATE_STOPS_UNAVAILABLE, sol, usd } from '../config'
+import { explorerAddr, isDevnet, PRIVATE_STOPS_UNAVAILABLE, sol } from '../config'
 import { compactUsd, short } from '../format'
 import { KEEPER_BUNDLE_SOL_MIN } from '../hooks/useShroudEngine'
 import type { Shroud } from '../hooks/useShroud'
 import type { MarketStats } from '../marketApi'
+import { fmtPrice as px } from '../markets'
+import { feedSource, market, SESSION_NOTE } from '../markets'
+import { MarketPicker } from './MarketPicker'
 
 export function Header({ app, view, views }: { app: Shroud; view: string; views: readonly string[] }) {
   const { setVisible } = useWalletModal()
@@ -83,14 +86,14 @@ export function MarketBar({ app, stats, indexerOnline }: { app: Shroud; stats: M
   return (
     <section className="market-bar" aria-label="Market overview">
       <Flex className="instrument" align="center" gap="3">
-        <span className="market-icon" aria-hidden="true"><svg width="23" height="20" viewBox="0 0 23 20" fill="currentColor"><path d="M4 1.5h18l-4 4H0zm-4 6.5h18l4 4H4zm4 6.5h18l-4 4H0z" /></svg></span>
-        <div><h1>{MARKET_SYMBOL}</h1><Text className="label">Perpetual · 10x</Text></div>
+        <span className="market-icon" aria-hidden="true" data-len={market().ticker.length > 4 ? 3 : market().ticker.length}>{market().ticker.slice(0, market().ticker.length > 4 ? 3 : 4)}</span>
+        <MarketPicker />
       </Flex>
       <div className="market-mark">
         <Text className="label">Mark price</Text>
         <Flex align="baseline" gap="2">
           <Text className="market-price" weight="bold" data-tick={tick?.dir} key={tick?.key}>
-            <Skeleton loading={app.market === undefined && !app.rpcErr} minWidth="76px">{app.mark ? usd(app.mark) : '—'}</Skeleton>
+            <Skeleton loading={app.market === undefined && !app.rpcErr} minWidth="76px">{app.mark ? px(app.mark) : '—'}</Skeleton>
           </Text>
           {change !== null && (
             <Tooltip content="Change from the indexer's 24-hour opening price.">
@@ -100,21 +103,21 @@ export function MarketBar({ app, stats, indexerOnline }: { app: Shroud; stats: M
         </Flex>
       </div>
       <dl className="market-stats" aria-label="Market statistics">
-        <Stat label="24h high" value={stats?.high24h ? usd(stats.high24h) : '—'} offline={offline} />
-        <Stat label="24h low" value={stats?.low24h ? usd(stats.low24h) : '—'} offline={offline} />
+        <Stat label="24h high" value={stats?.high24h ? px(stats.high24h) : '—'} offline={offline} />
+        <Stat label="24h low" value={stats?.low24h ? px(stats.low24h) : '—'} offline={offline} />
         <Stat label="24h volume" hint={isDevnet ? 'Notional of every devnet fill in the last 24 hours, including labelled bots.' : 'Total notional traded over the last 24 hours.'} value={stats ? compactUsd(stats.volume24h) : '—'} offline={offline} />
         <Stat label="24h trades" value={stats ? stats.trades24h.toLocaleString() : '—'} offline={offline} />
         <Stat
           label="Open interest"
-          hint={isDevnet ? 'Long and short SOL held across all devnet accounts. The venue is the counterparty.' : 'Long and short open position sizes in SOL.'}
+          hint={isDevnet ? `Long and short ${market().ticker} held across all devnet accounts. The venue is the counterparty.` : `Long and short open position sizes in ${market().ticker}.`}
           value={oi ? (
             <span className="oi">
-              <span>{sol(Math.round(oiTotal * 1000))} SOL</span>
+              <span>{sol(Math.round(oiTotal * 1000))} {market().ticker}</span>
               <span className="oi-bar" aria-label={`${Math.round(oi.long / (oiTotal || 1) * 100)}% long`}>
                 <span style={{ width: `${(oi.long / (oiTotal || 1)) * 100}%` }} />
               </span>
             </span>
-          ) : app.scanned.traders ? `${sol(app.oi)} SOL` : '—'}
+          ) : app.scanned.traders ? `${sol(app.oi)} ${market().ticker}` : '—'}
         />
         <Stat label="Private stops" value={app.scanned.privateStops ? app.livePrivateStops : '—'} tone={app.livePrivateStops ? 'private' : undefined} />
       </dl>
@@ -130,7 +133,7 @@ export function Notices({ app }: { app: Shroud }) {
       {app.markStale && (
         <Callout.Root size="1" color="amber">
           <Callout.Icon><CircleAlert size={15} /></Callout.Icon>
-          <Callout.Text>Price feed paused. Last mark {usd(app.mark)}, {ageMinutes} min ago. Orders and private-stop checks resume when the next mark is published.</Callout.Text>
+          <Callout.Text>{SESSION_NOTE[market().kind] ? `${market().label} is outside trading hours or its price feed is paused. ${SESSION_NOTE[market().kind]} ` : 'Price feed paused. '}Last mark {px(app.mark)}, {ageMinutes} min ago. Orders and private-stop checks resume when the next mark is published.</Callout.Text>
         </Callout.Root>
       )}
       {app.rpcErr && <Callout.Root size="1" color="amber"><Callout.Icon><CircleAlert size={15} /></Callout.Icon><Callout.Text><Tooltip content={app.rpcErr}><Text tabIndex={0}>{isDevnet ? 'Devnet RPC' : 'RPC'} unavailable. Retrying…</Text></Tooltip></Callout.Text></Callout.Root>}
@@ -159,7 +162,7 @@ export function ChartStatus({ app }: { app: Shroud }) {
   if (app.rpcErr) return <Badge color="amber" variant="soft">RPC offline</Badge>
   if (app.markStale) return <Badge color="amber" variant="outline">Stale</Badge>
   return (
-    <Tooltip content={isDevnet ? 'Median SOL/USD from Coinbase, Binance and Kraken, posted on-chain by the devnet price relayer.' : 'The on-chain mark is current.'}>
+    <Tooltip content={isDevnet ? feedSource() : 'The on-chain mark is current.'}>
       <Text size="1" className="chart-live" tabIndex={0}>Live</Text>
     </Tooltip>
   )

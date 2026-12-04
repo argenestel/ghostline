@@ -1,9 +1,11 @@
 import { useState } from 'react'
 import type { TransactionInstruction } from '@solana/web3.js'
-import { isDevnet, LOTS_PER_SOL, MICRO, PRIVATE_STOPS_UNAVAILABLE, sol, usd } from '../config'
+import { isDevnet, LOTS_PER_SOL, MICRO, PRIVATE_STOPS_UNAVAILABLE, sol } from '../config'
 import { forgetReceipt } from '../ghost'
 import { liqPrice } from '../venue'
 import { KEEPER_BUNDLE_SOL_MIN, KEEPER_MIN, type ShroudEngine } from './useShroudEngine'
+import { fmtPrice as px } from '../markets'
+import { market as currentMarket } from '../markets'
 
 const decimal = (value: string) => value.replace(/[^0-9.]/g, '').replace(/(\..*)\./g, '$1')
 const ORDER_SOL_MIN = 0.002
@@ -24,16 +26,16 @@ function useStopDraft(lots: number, reference: number, entry: number, liquidatio
     if (presetPct === null) applyPreset(3)
   }
   const trigger = presetPct !== null && reference
-    ? (reference * (1 + (below ? -1 : 1) * presetPct / 100) / MICRO).toFixed(2)
+    ? (reference * (1 + (below ? -1 : 1) * presetPct / 100) / MICRO).toFixed(currentMarket().priceDecimals)
     : manualTrigger
   const price = Math.round(Number(trigger) * MICRO) || 0
   const validPrice = Number.isSafeInteger(price) && price > 0
   const valid = validPrice && reference > 0 && (below ? price < reference : price > reference)
   const impact = lots / LOTS_PER_SOL * (price - entry) / MICRO
   const liquidationWarning = kind === 'sl' && valid && liquidation !== null && (long ? price <= liquidation : price >= liquidation)
-    ? `Liquidation (${usd(liquidation)}) may occur before this stop executes.` : ''
+    ? `Liquidation (${px(liquidation)}) may occur before this stop executes.` : ''
   const validation = !price ? 'Enter a trigger price.' : !validPrice ? 'Enter a valid trigger price.'
-    : !valid ? `Trigger must be ${below ? 'below' : 'above'} ${usd(reference)}.` : liquidationWarning
+    : !valid ? `Trigger must be ${below ? 'below' : 'above'} ${px(reference)}.` : liquidationWarning
   const setTrigger = (value: string) => { applyPreset(null); updateTrigger(decimal(value)) }
   return { kind, setKind, trigger, setTrigger, price, valid, reference, presetPct, applyPreset, below, slip, setSlip, impact, liquidationWarning, validation }
 }
@@ -41,7 +43,7 @@ function useStopDraft(lots: number, reference: number, entry: number, liquidatio
 export function useOrderTicket(engine: ShroudEngine) {
   const { me, market, markStale, mark, pos, liq, upnl, live, stop, configured, balance, busy, mode, keeperBal, venue, ghost, run, send, keeperTopUp } = engine
   const [side, setSide] = useState<0 | 1>(0)
-  const [size, updateSize] = useState('10')
+  const [size, updateSize] = useState(() => currentMarket().defaultSize)
   const [attach, setAttach] = useState(true)
   // Whether the "Protect existing position" form is open (the chart then previews that stop).
   const [protectOpen, setProtectOpen] = useState(false)
@@ -93,8 +95,8 @@ export function useOrderTicket(engine: ShroudEngine) {
     : balance === null ? 'Checking your SOL balance.'
     : balance < (isDevnet && needsCollateral && !pos ? FAUCET_SOL_MIN : ORDER_SOL_MIN) ? solReason
     : needsCollateral && !pos ? isDevnet ? 'Get 10,000 dUSDC from the faucet first.' : 'Add USDC collateral before placing an order.'
-    : !Number.isFinite(Number(size)) || lots <= 0 || !Number.isSafeInteger(lots) ? 'Enter a size of at least 0.001 SOL.'
-    : Math.abs(Number(size) * LOTS_PER_SOL - lots) > 0.000001 ? 'Use size increments of 0.001 SOL.'
+    : !Number.isFinite(Number(size)) || lots <= 0 || !Number.isSafeInteger(lots) ? `Enter a size of at least 0.001 ${currentMarket().ticker}.`
+    : Math.abs(Number(size) * LOTS_PER_SOL - lots) > 0.000001 ? `Use size increments of 0.001 ${currentMarket().ticker}.`
     : afterCollateral < 0 || (marginUsed > projectedEquity && (sameSide || lots > Math.abs(pos))) ? 'Estimated fill uses more than your available margin. Lower the size.'
     : attachStop && configured !== true ? stopUnavailable
     : attachStop ? orderStop.validation || keeperFundingReason : ''
@@ -105,7 +107,7 @@ export function useOrderTicket(engine: ShroudEngine) {
     : balance < ORDER_SOL_MIN ? solReason
     : live ? 'Your position already has a live private stop.'
     : protectStop.validation || keeperFundingReason
-  const submitLabel = `${afterLots === 0 ? 'Closed' : side === 0 ? 'Long' : 'Short'} ${sol(lots)} SOL${attachStop ? ` with private ${orderStop.kind.toUpperCase()}` : ''}`
+  const submitLabel = `${afterLots === 0 ? 'Closed' : side === 0 ? 'Long' : 'Short'} ${sol(lots)} ${currentMarket().ticker}${attachStop ? ` with private ${orderStop.kind.toUpperCase()}` : ''}`
 
   const submitOrder = () => {
     if (submitReason) return

@@ -1,13 +1,15 @@
 import { useEffect, useMemo, useRef, useState } from 'react'
 import { utils } from '@anchor-lang/core'
 import { Badge, Button, Heading, Link, SegmentedControl, Skeleton, Table, Tooltip } from '@radix-ui/themes'
-import { explorerAddr, explorerTx, isDevnet, sol, usd } from '../config'
+import { explorerAddr, explorerTx, isDevnet, sol } from '../config'
 import { money, short } from '../format'
 import { hex, type ProofState } from '../ghost'
 import { findStopProof, proofHref, traderProofsHref, type proofRoute } from '../proofRoute'
 import { unrealized } from '../venue'
 import type { Shroud } from '../hooks/useShroud'
 import s from './Board.module.css'
+import { fmtPrice as px } from '../markets'
+import { market } from '../markets'
 
 const SLOT_MS = 400
 const ago = (now: number, slot: number) => {
@@ -79,7 +81,7 @@ export function LeaderboardView({ app }: { app: Shroud }) {
                   <Table.Cell justify="end" data-tone={tone(row.pnl)}>{money(row.pnl)}</Table.Cell>
                   <Table.Cell justify="end">{volumeUsd(row.trader.volume / 1e6)}</Table.Cell>
                   <Table.Cell justify="end">{row.trader.trades}</Table.Cell>
-                  <Table.Cell justify="end">{row.trader.baseLots ? `${row.trader.baseLots > 0 ? 'Long' : 'Short'} ${sol(Math.abs(row.trader.baseLots))} SOL` : '—'}</Table.Cell>
+                  <Table.Cell justify="end">{row.trader.baseLots ? `${row.trader.baseLots > 0 ? 'Long' : 'Short'} ${sol(Math.abs(row.trader.baseLots))} ${market().ticker}` : '—'}</Table.Cell>
                   <Table.Cell justify="end" aria-busy={!app.scanned.proofs}>
                     {!app.scanned.proofs ? <Skeleton width="3ch" height="1em" aria-label="Loading proofs" />
                       : row.fired ? <Link href={traderProofsHref(row.key)} underline="always">{row.fired} {row.fired === 1 ? 'proof' : 'proofs'}</Link> : '—'}
@@ -145,8 +147,8 @@ export function ProofsView({ app, route }: { app: Shroud; route: ReturnType<type
                     </Table.RowHeaderCell>
                     <Table.Cell><span className={s.who}>{(isDevnet && bot) || short(proof.owner)}{isDevnet && bot && <span className={s.tag}>bot</span>}</span></Table.Cell>
                     <Table.Cell>{kind(proof)} on {proof.isLong ? 'long' : 'short'}</Table.Cell>
-                    <Table.Cell justify="end">{usd(proof.triggerPrice)}</Table.Cell>
-                    <Table.Cell justify="end">{usd(proof.fillPrice)}</Table.Cell>
+                    <Table.Cell justify="end">{px(proof.triggerPrice)}</Table.Cell>
+                    <Table.Cell justify="end">{px(proof.fillPrice)}</Table.Cell>
                     <Table.Cell justify="end">{hiddenFor(proof)}</Table.Cell>
                     <Table.Cell justify="end">{proof.checks + 1}</Table.Cell>
                     <Table.Cell justify="end">{app.slot ? ago(app.slot, proof.executedSlot) : '—'}</Table.Cell>
@@ -237,18 +239,18 @@ function ProofDetail({ app, proof }: { app: Shroud; proof: ProofState }) {
       <BackToProofs />
       <Heading as="h1" size="5" id="proof-title">Proof #{proof.index + 1}</Heading>
       <p className={s.lede}>
-        {kind(proof)} on a {sol(proof.baseLots)} SOL {proof.isLong ? 'long' : 'short'} by {isDevnet && botName ? `${botName} (bot)` : short(proof.owner)}.
-        Filled at {usd(proof.fillPrice)}, {money(proof.realizedPnl / 1e6)}.
+        {kind(proof)} on a {sol(proof.baseLots)} {market().ticker} {proof.isLong ? 'long' : 'short'} by {isDevnet && botName ? `${botName} (bot)` : short(proof.owner)}.
+        Filled at {px(proof.fillPrice)}, {money(proof.realizedPnl / 1e6)}.
       </p>
       <ol className={s.timeline}>
         <li><h2>Armed, level encrypted</h2><p>Slot {proof.armedSlot.toLocaleString()}. The chain stored only ciphertext. Its fingerprint:</p><code className={s.hash}>{hex(proof.ctHash)}</code></li>
         <li><h2>{proof.checks + 1} MPC {proof.checks === 0 ? 'check' : 'checks'}</h2><p>Arcium nodes compared the encrypted level with the live mark. The final comparison triggered the stop.</p></li>
-        <li><h2>Fired and revealed at {usd(proof.triggerPrice)}</h2><p>Slot {proof.firedSlot.toLocaleString()}, mark {usd(proof.firedMark)}. The level became public only in this step.</p></li>
-        <li><h2>Closed at {usd(proof.fillPrice)}</h2><p>Slot {proof.executedSlot.toLocaleString()}. A reduce-only order capped at {proof.slippageBps / 100}% slippage.</p></li>
+        <li><h2>Fired and revealed at {px(proof.triggerPrice)}</h2><p>Slot {proof.firedSlot.toLocaleString()}, mark {px(proof.firedMark)}. The level became public only in this step.</p></li>
+        <li><h2>Closed at {px(proof.fillPrice)}</h2><p>Slot {proof.executedSlot.toLocaleString()}. A reduce-only order capped at {proof.slippageBps / 100}% slippage.</p></li>
       </ol>
       <div className={s.verify}>
         <h2>Transaction verification</h2>
-        <p>Search transactions before the stop fired for {usd(proof.triggerPrice)} in instruction bytes and logs.</p>
+        <p>Search transactions before the stop fired for {px(proof.triggerPrice)} in instruction bytes and logs.</p>
         {scan.state === 'idle' && <Button type="button" size="1" color="gray" variant="surface" onClick={() => void verify()}>Search transactions</Button>}
         {scan.state === 'running' && <p aria-live="polite">Read {scan.done} of {scan.total} transactions…</p>}
         {scan.state === 'done' && (scan.error

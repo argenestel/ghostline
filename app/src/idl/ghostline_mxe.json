@@ -181,7 +181,6 @@
         {
           "name": "market",
           "relations": [
-            "config",
             "trader",
             "stop"
           ]
@@ -409,6 +408,12 @@
           }
         },
         {
+          "name": "market",
+          "docs": [
+            "Any venue market listed by the Shroud admin."
+          ]
+        },
+        {
           "name": "trader"
         },
         {
@@ -573,7 +578,6 @@
         {
           "name": "market",
           "relations": [
-            "config",
             "trader",
             "stop"
           ]
@@ -1577,6 +1581,9 @@
           },
           {
             "name": "market",
+            "docs": [
+              "The first market (set at init). Stops work on any venue market whose admin is `admin`."
+            ],
             "type": "pubkey"
           },
           {

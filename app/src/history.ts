@@ -2,8 +2,11 @@ import { EventParser } from '@anchor-lang/core'
 import { CLUSTER, isDevnet, PAPER_PERPS_ID } from './config'
 import type { Venue } from './venue'
 import type { Point } from './types'
+import { DEFAULT_MARKET, market } from './markets'
 
-const HISTORY_KEY = isDevnet && !import.meta.env.VITE_VENUE_PROGRAM_ID ? 'shroud.history.v4' : `shroud.history.v4.${CLUSTER}.${PAPER_PERPS_ID.toBase58()}`
+const BASE_KEY = isDevnet && !import.meta.env.VITE_VENUE_PROGRAM_ID ? 'shroud.history.v4' : `shroud.history.v4.${CLUSTER}.${PAPER_PERPS_ID.toBase58()}`
+/** Per market; the default market keeps its original key. */
+const historyKey = () => market() === DEFAULT_MARKET ? BASE_KEY : `${BASE_KEY}.${market().symbol}`
 const LIMIT = 1200
 
 export function mergeHistory(...histories: Point[][]): Point[] {
@@ -19,11 +22,11 @@ export function mergeHistory(...histories: Point[][]): Point[] {
 }
 
 export function loadHistory(): Point[] {
-  try { return mergeHistory(JSON.parse(localStorage.getItem(HISTORY_KEY) ?? '[]')) } catch { return [] }
+  try { return mergeHistory(JSON.parse(localStorage.getItem(historyKey()) ?? '[]')) } catch { return [] }
 }
 
 export function saveHistory(history: Point[]): Point[] {
-  try { localStorage.setItem(HISTORY_KEY, JSON.stringify(history)) } catch { /* The live chart also works without browser storage. */ }
+  try { localStorage.setItem(historyKey(), JSON.stringify(history)) } catch { /* The live chart also works without browser storage. */ }
   return history
 }
 
@@ -35,26 +38,31 @@ export function appendHistory(history: Point[], point: Point): Point[] {
 }
 
 // StrictMode and wallet changes share this single, bounded seed request. Never seed from the public RPC.
-let seedRequest: Promise<Point[]> | undefined
+const seedRequests = new Map<string, Promise<Point[]>>()
 export function seedHistory(venue: Venue): Promise<Point[]> {
   if (!import.meta.env.VITE_RPC_URL) return Promise.resolve([])
-  seedRequest ??= readMarkEvents(venue)
-  return seedRequest
+  const key = venue.market.toBase58()
+  if (!seedRequests.has(key)) seedRequests.set(key, readMarkEvents(venue))
+  return seedRequests.get(key)!
 }
 
 /**
- * The devnet relayer posts the median SOL/USD of Coinbase, Binance and Kraken as the mark, so the
- * last few hours of Coinbase one-minute closes are a faithful backfill for the chart.
+ * The devnet relayer posts the Phoenix perps mark, so the last few hours of Phoenix one-minute mark
+ * closes are a faithful backfill for the chart.
  */
-let referenceRequest: Promise<Point[]> | undefined
+const referenceRequests = new Map<string, Promise<Point[]>>()
 export function seedReference(): Promise<Point[]> {
-  if (!isDevnet) return Promise.resolve([])
-  referenceRequest ??= fetch('https://api.exchange.coinbase.com/products/SOL-USD/candles?granularity=60', { signal: AbortSignal.timeout(6000) })
+  const product = market().phoenix
+  if (!isDevnet || !product) return Promise.resolve([])
+  const cached = referenceRequests.get(product)
+  if (cached) return cached
+  const request = fetch(`https://perp-api.phoenix.trade/v1/candles/${encodeURIComponent(product)}?timeframe=1m&limit=500`, { signal: AbortSignal.timeout(6000) })
     .then((response) => response.json())
-    .then((rows: [number, number, number, number, number, number][]) =>
-      mergeHistory(rows.map(([time, , , , close]) => ({ t: time * 1000, price: Math.round(close * 1e6), ref: true }))))
+    .then((rows: { time: number; markClose: number }[]) =>
+      mergeHistory(rows.map(({ time, markClose }) => ({ t: time, price: Math.round(markClose * 1e6), ref: true }))))
     .catch(() => [])
-  return referenceRequest
+  referenceRequests.set(product, request)
+  return request
 }
 
 async function readMarkEvents(venue: Venue): Promise<Point[]> {

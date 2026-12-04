@@ -73,7 +73,7 @@ async function main() {
     await venue.methods.placeMarketOrder(0, lots, new anchor.BN(Math.floor(mark * 1.02)), 0).accountsPartial({ market, trader, signer: kp.publicKey }).instruction(),
     await venue.methods.delegateTrader().accountsPartial({ authority: kp.publicKey, trader, newPositionAuthority: delegate }).instruction(),
     await ghost.methods.createStop(enc.ctPrice, enc.ctIsTp, enc.ctIsLong, enc.ctBind, enc.clientPubkey, enc.nonce, 150, enc.expectedIsLong, null)
-      .accountsPartial({ owner: kp.publicKey, config, trader, delegate, stop }).instruction(),
+      .accountsPartial({ owner: kp.publicKey, config, market, trader, delegate, stop }).instruction(),
   );
   const armSig = await provider(kp).sendAndConfirm(tx, [], OPTS);
   log(`armed: long 2 SOL at mark $${(mark / 1e6).toFixed(3)}, private SL (encrypted) $${(level / 1e6).toFixed(3)}  tx ${armSig}`);

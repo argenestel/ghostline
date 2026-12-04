@@ -1,9 +1,11 @@
 import { Badge, Code, Flex, Link, Table, Text } from '@radix-ui/themes'
-import { explorerAddr, sol, usd } from '../config'
+import { explorerAddr, sol } from '../config'
 import { publicStopInference, short } from '../format'
 import { hex } from '../ghost'
 import type { Shroud } from '../hooks/useShroud'
 import { LIVE } from '../hooks/useShroudEngine'
+import { fmtPrice as px } from '../markets'
+import { market } from '../markets'
 
 export function PublicRecords({ app }: { app: Shroud }) {
   const publicStops = new Map(app.natives.filter((stop) => stop.active).map((stop) => [stop.trader.toBase58(), stop]))
@@ -30,14 +32,14 @@ export function PublicRecords({ app }: { app: Shroud }) {
             return (
               <Table.Row key={address}>
                 <Table.Cell><Flex gap="2"><Link color="gray" underline="always" href={explorerAddr(address)} target="_blank" rel="noreferrer">{short(address)}</Link>{ownTrader?.equals(trader.address) && <Badge color="gray" variant="outline">Yours</Badge>}</Flex></Table.Cell>
-                <Table.Cell justify="end" className={trader.baseLots ? side.toLowerCase() : 'muted'}>{trader.baseLots ? `${side} ${sol(Math.abs(trader.baseLots))} SOL` : 'Flat'}</Table.Cell>
-                <Table.Cell justify="end">{trader.baseLots ? usd(trader.entry) : '—'}</Table.Cell>
+                <Table.Cell justify="end" className={trader.baseLots ? side.toLowerCase() : 'muted'}>{trader.baseLots ? `${side} ${sol(Math.abs(trader.baseLots))} ${market().ticker}` : 'Flat'}</Table.Cell>
+                <Table.Cell justify="end">{trader.baseLots ? px(trader.entry) : '—'}</Table.Cell>
                 <Table.Cell justify="end"><Flex justify="end" align="center" gap="2">
-                  {native && <Text className="short">Public {native.kind === 1 ? 'SL' : 'TP'} {usd(native.trigger)}</Text>}
+                  {native && <Text className="short">Public {native.kind === 1 ? 'SL' : 'TP'} {px(native.trigger)}</Text>}
                   {privateStop && (
                     <>
                       <Link color={privateStop.revealedPrice ? 'gray' : 'cyan'} underline="always" href={explorerAddr(privateStop.address.toBase58())} target="_blank" rel="noreferrer">
-                        {privateStop.revealedPrice ? `Fired ${privateStop.revealedIsTp ? 'TP' : 'SL'} ${usd(privateStop.revealedPrice)}` : 'Private stop'}
+                        {privateStop.revealedPrice ? `Fired ${privateStop.revealedIsTp ? 'TP' : 'SL'} ${px(privateStop.revealedPrice)}` : 'Private stop'}
                       </Link>
                       {!privateStop.revealedPrice && <Code color="cyan">{hex(privateStop.ctPrice, 6)}…</Code>}
                     </>

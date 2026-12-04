@@ -1,12 +1,14 @@
 import { Badge, Box, Button, Flex, Heading, SegmentedControl, Slider, Switch, Text } from '@radix-ui/themes'
 import { useWalletModal } from '@solana/wallet-adapter-react-ui'
 import { LockKeyhole } from 'lucide-react'
-import { isDevnet, sol, usd } from '../config'
+import { isDevnet, sol } from '../config'
 import { dollars, money } from '../format'
 import { stopStatusLabel } from '../ghost'
 import type { Shroud } from '../hooks/useShroud'
 import { Choice, DecimalField, Help } from './Controls'
 import { Funding } from './Header'
+import { fmtPrice as px } from '../markets'
+import { market } from '../markets'
 
 function orderReason(reason: string) {
   if (reason.startsWith('Estimated fill')) return 'Insufficient margin. Lower the size.'
@@ -24,7 +26,7 @@ export function Ticket({ app }: { app: Shroud }) {
   const closing = pos !== 0 && app.afterLots === 0
   const tradeSide = side === 0 ? 'Long' : 'Short'
   const equityRow = <Flex className="ticket-equity" justify="between" align="baseline" gap="2"><Text className="label">Account equity</Text><Text className="ticket-number">{dollars(equity)}</Text></Flex>
-  const liquidationValue = immediateLiquidation ? 'Immediate' : liqAfter !== null ? usd(liqAfter) : app.market && app.afterLots && !needsCollateral ? 'None' : '—'
+  const liquidationValue = immediateLiquidation ? 'Immediate' : liqAfter !== null ? px(liqAfter) : app.market && app.afterLots && !needsCollateral ? 'None' : '—'
   const sliderValue = equity > 0 ? Math.min(10, Math.max(0.1, Math.round(leverage * 10) / 10)) : 0.1
 
   return (
@@ -51,7 +53,7 @@ export function Ticket({ app }: { app: Shroud }) {
                 <Text as="label" className="label" htmlFor="order-size">Size</Text>
                 <Text className="label" id="size-value">{fill ? `≈ ${value}` : ''}</Text>
               </Flex>
-              <DecimalField id="order-size" value={size} onChange={setSize} unit="SOL" describedBy="size-value"
+              <DecimalField id="order-size" value={size} onChange={setSize} unit={market().ticker} describedBy="size-value"
                 invalid={!needsWallet && !!submitReason && /^(Enter a size|Use size|Estimated fill)/.test(submitReason)} />
             </div>
             <div className="leverage">
@@ -60,7 +62,7 @@ export function Ticket({ app }: { app: Shroud }) {
               <div className="slider-marks" aria-hidden="true"><span>0.1x</span><span>5x</span><span>10x</span></div>
             </div>
             <dl className="ticket-metrics">
-              <div><dt>Entry (est.)</dt><dd>{fill ? usd(fill) : '—'}</dd></div>
+              <div><dt>Entry (est.)</dt><dd>{fill ? px(fill) : '—'}</dd></div>
               <div><dt>Position margin</dt><dd className={equity <= 0 ? 'muted' : undefined}>{fill && equity > 0 ? dollars(marginUsed) : '—'}</dd></div>
               <div><dt>Liquidation <Help label="About liquidation" text="Estimated mark where the position falls below maintenance margin." /></dt><dd className={immediateLiquidation ? 'short' : liqAfter !== null ? 'liquidation' : 'muted'}>{liquidationValue}</dd></div>
               <div><dt>Spread <Help label="About the spread" text="Market orders fill at the mark plus or minus this spread. There is no separate trading fee." /></dt><dd>{app.market ? `${(app.market.halfSpreadBps / 100).toFixed(2)}%` : '—'}</dd></div>
@@ -79,7 +81,7 @@ export function Ticket({ app }: { app: Shroud }) {
                   {app.stopMatchesPosition ? (
                     <Flex justify="between" align="baseline" gap="2">
                       <Text className="label">{stopTrigger ? stopTrigger.isTp ? 'Take-profit' : 'Stop-loss' : app.stopFired ? 'Revealed trigger' : 'Encrypted trigger'}</Text>
-                      {stopTrigger && <Text className={stopTrigger.revealed ? 'ticket-number' : 'ticket-number private'}>{usd(stopTrigger.price)}</Text>}
+                      {stopTrigger && <Text className={stopTrigger.revealed ? 'ticket-number' : 'ticket-number private'}>{px(stopTrigger.price)}</Text>}
                     </Flex>
                   ) : <Text size="1" className="muted">The position changed, so this stop can no longer execute. Retire or cancel it to arm a new one.</Text>}
                   {app.cancelPrivateStop && <Text size="1" className="muted">This order also cancels the private stop.</Text>}
@@ -107,7 +109,7 @@ export function Ticket({ app }: { app: Shroud }) {
             <Button size="2" color="gray" variant="solid" highContrast type="button" disabled={app.connecting} onClick={() => setVisible(true)}>{app.connecting ? 'Connecting…' : 'Connect wallet'}</Button>
           ) : (
             <Button size="2" color={side === 0 ? 'jade' : 'tomato'} highContrast type="button" onClick={() => void app.submitOrder()} disabled={!!submitReason} aria-describedby={submitReason ? 'order-reason' : undefined}>
-              {busy ? 'Transaction pending…' : app.lots > 0 ? `${closing ? 'Close' : tradeSide} ${sol(app.lots)} SOL` : `${tradeSide} SOL`}
+              {busy ? 'Transaction pending…' : app.lots > 0 ? `${closing ? 'Close' : tradeSide} ${sol(app.lots)} ${market().ticker}` : `${tradeSide} ${market().ticker}`}
             </Button>
           )}
           {!needsWallet && submitReason && (

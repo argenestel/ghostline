@@ -11,6 +11,7 @@ import { BottomTabs } from './components/BottomTabs'
 import { useMarketStats } from './marketApi'
 import { proofRoute } from './proofRoute'
 import { deploymentConfigured } from './config'
+import { useMarket } from './markets'
 
 const views = ['Trade', 'Leaderboard', 'Proofs'] as const
 
@@ -29,7 +30,13 @@ function subscribeToMarketColumn(onChange: () => void) {
 }
 const isCompact = () => window.matchMedia(marketColumnQuery).matches
 
+/** Remounts everything per market, so no state (venue accounts, stops, history, polls) crosses markets. */
 export default function App() {
+  const market = useMarket()
+  return <Terminal key={market.symbol} />
+}
+
+function Terminal() {
   const app = useShroud()
   const compact = useSyncExternalStore(subscribeToMarketColumn, isCompact)
   const { data, error } = useMarketStats()

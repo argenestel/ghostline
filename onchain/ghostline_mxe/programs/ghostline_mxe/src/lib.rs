@@ -114,7 +114,7 @@ pub mod ghostline_mxe {
         stop.set_inner(GhostStop {
             owner: ctx.accounts.owner.key(),
             trader: ctx.accounts.trader.key(),
-            market: ctx.accounts.config.market,
+            market: ctx.accounts.market.key(),
             client_pubkey,
             nonce,
             ct_price,
@@ -417,6 +417,7 @@ pub mod ghostline_mxe {
 pub struct Config {
     pub admin: Pubkey,
     pub venue_program: Pubkey,
+    /// The first market (set at init). Stops work on any venue market whose admin is `admin`.
     pub market: Pubkey,
     pub check_cooldown_slots: u64,
     pub pending_timeout_slots: u64,
@@ -553,9 +554,12 @@ pub struct CreateStop<'info> {
     pub owner: Signer<'info>,
     #[account(seeds = [CONFIG_SEED], bump = config.bump)]
     pub config: Account<'info, Config>,
+    /// Any venue market listed by the Shroud admin.
+    #[account(constraint = market.admin == config.admin @ ErrorCode::WrongMarket)]
+    pub market: Account<'info, Market>,
     #[account(
         constraint = trader.authority == owner.key() @ ErrorCode::UnauthorizedOwner,
-        constraint = trader.market == config.market @ ErrorCode::WrongMarket,
+        constraint = trader.market == market.key() @ ErrorCode::WrongMarket,
         constraint = trader.position_authority == delegate.key() @ ErrorCode::InvalidDelegate,
     )]
     pub trader: Account<'info, Trader>,
@@ -579,8 +583,9 @@ pub struct CreateStop<'info> {
 pub struct CheckStop<'info> {
     #[account(mut)]
     pub payer: Signer<'info>,
-    #[account(seeds = [CONFIG_SEED], bump = config.bump, has_one = market @ ErrorCode::WrongMarket)]
+    #[account(seeds = [CONFIG_SEED], bump = config.bump)]
     pub config: Box<Account<'info, Config>>,
+    #[account(constraint = market.admin == config.admin @ ErrorCode::WrongMarket)]
     pub market: Box<Account<'info, Market>>,
     #[account(has_one = market @ ErrorCode::WrongMarket)]
     pub trader: Box<Account<'info, Trader>>,
@@ -708,9 +713,9 @@ pub struct ExecuteFired<'info> {
         seeds = [CONFIG_SEED],
         bump = config.bump,
         has_one = venue_program,
-        has_one = market @ ErrorCode::WrongMarket,
     )]
     pub config: Account<'info, Config>,
+    #[account(constraint = market.admin == config.admin @ ErrorCode::WrongMarket)]
     pub market: Account<'info, Market>,
     #[account(mut, has_one = market @ ErrorCode::WrongMarket)]
     pub trader: Account<'info, Trader>,
@@ -748,7 +753,6 @@ pub struct CancelStop<'info> {
 pub struct RetireStop<'info> {
     #[account(seeds = [CONFIG_SEED], bump = config.bump)]
     pub config: Account<'info, Config>,
-    #[account(constraint = trader.market == config.market @ ErrorCode::WrongMarket)]
     pub trader: Account<'info, Trader>,
     /// CHECK: The PDA address is verified by its seeds and compared with the live authority.
     #[account(seeds = [b"delegate", trader.key().as_ref()], bump)]
@@ -758,7 +762,7 @@ pub struct RetireStop<'info> {
         seeds = [STOP_SEED, trader.key().as_ref()],
         bump = stop.bump,
         has_one = trader @ ErrorCode::WrongTrader,
-        constraint = stop.market == config.market @ ErrorCode::WrongMarket,
+        constraint = stop.market == trader.market @ ErrorCode::WrongMarket,
     )]
     pub stop: Account<'info, GhostStop>,
 }

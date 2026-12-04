@@ -33,7 +33,35 @@ export const CHECK_STOP_CIRCUIT = "check_stop_bound";
 const COMP_DEF_OFFSET = Buffer.from(
   getCompDefAccOffset(CHECK_STOP_CIRCUIT)
 ).readUInt32LE();
-const MARKET_SYMBOL = Buffer.from("SOL-PERP");
+/** Devnet venue markets, shared with the app (app/src/markets.json). */
+export type MarketDef = {
+  symbol: string; ticker: string; name: string; kind: string; phoenix: string;
+  halfSpreadBps: number; priceDecimals: number; sizeDecimals: number; defaultSize: string;
+};
+export const PHOENIX_API = "https://perp-api.phoenix.trade";
+/** The Phoenix perps mark (USD) for a market and the Phoenix slot it was last updated in. */
+export async function phoenixMark(symbol: string): Promise<{ price: number; slot: number }> {
+  const r = await fetch(`${PHOENIX_API}/v1/market/${encodeURIComponent(symbol)}/mark-price`, { signal: AbortSignal.timeout(5_000) });
+  if (!r.ok) throw new Error(`Phoenix mark ${symbol}: ${r.status}`);
+  const body = (await r.json()) as { markPrice: { price: number; slot: number } };
+  return body.markPrice;
+}
+/** Phoenix mark candles (USD), oldest first. `tf` in seconds: 60, 300, 900 or 3600. */
+export async function phoenixCandles(symbol: string, tf: number, limit = 500) {
+  const timeframe = ({ 60: "1m", 300: "5m", 900: "15m", 3600: "1h" } as Record<number, string>)[tf] ?? "1m";
+  const r = await fetch(`${PHOENIX_API}/v1/candles/${encodeURIComponent(symbol)}?timeframe=${timeframe}&limit=${limit}`, { signal: AbortSignal.timeout(5_000) });
+  if (!r.ok) throw new Error(`Phoenix candles ${symbol}: ${r.status}`);
+  const rows = (await r.json()) as { time: number; markOpen: number; markHigh: number; markLow: number; markClose: number }[];
+  return rows.map((c) => ({ t: c.time / 1000, o: c.markOpen, h: c.markHigh, l: c.markLow, c: c.markClose })).sort((a, b) => a.t - b.t);
+}
+export const MARKETS: MarketDef[] = require("../../../app/src/markets.json").markets;
+export const DEFAULT_SYMBOL = "SOL-PERP";
+/** On-chain market symbol: the ASCII name, zero-padded to 8 bytes. */
+export const symbolBytes = (symbol: string) => {
+  const bytes = Buffer.alloc(8);
+  Buffer.from(symbol).copy(bytes, 0, 0, 8);
+  return bytes;
+};
 const COMMITMENT = "confirmed";
 const UPLOAD_BATCH_SIZE = Number(process.env.UPLOAD_BATCH_SIZE ?? 8);
 
@@ -142,9 +170,9 @@ export function getDelegateAddress(
   )[0];
 }
 
-export function getMarketAddress(venueProgramId: PublicKey): PublicKey {
+export function getMarketAddress(venueProgramId: PublicKey, symbol = DEFAULT_SYMBOL): PublicKey {
   return PublicKey.findProgramAddressSync(
-    [Buffer.from("market"), Buffer.from("v2"), MARKET_SYMBOL],
+    [Buffer.from("market"), Buffer.from("v2"), symbolBytes(symbol)],
     venueProgramId
   )[0];
 }
@@ -208,13 +236,15 @@ export async function initMarket(
   market: PublicKey,
   admin: PublicKey,
   initialMark: anchor.BN,
-  oracleAuthority: PublicKey
+  oracleAuthority: PublicKey,
+  symbol = DEFAULT_SYMBOL,
+  halfSpreadBps = HALF_SPREAD_BPS
 ): Promise<string> {
   return venue.methods
     .initMarket(
-      Array.from(MARKET_SYMBOL),
+      Array.from(symbolBytes(symbol)),
       initialMark,
-      HALF_SPREAD_BPS,
+      halfSpreadBps,
       MAINTENANCE_MARGIN_BPS,
       new anchor.BN(MAX_STALENESS_SLOTS),
       oracleAuthority
