@@ -70,7 +70,7 @@ export function PrivateStopDetails({ app }: { app: Shroud }) {
         </Flex>}
         <Flex gap="2" wrap="wrap">
           {isDevnet && app.mode === 'wallet' && keeperBal < KEEPER_MIN && live && <Tooltip content={`Top up the keeper with ${KEEPER_TOPUP} SOL.`}><Button size="1" variant="outline" color="gray" disabled={!!busy} onClick={() => void app.fundKeeper()}>Fund keeper</Button></Tooltip>}
-          {canCheckStop && <Button size="1" variant="outline" color="gray" disabled={!actionReady || app.markStale} onClick={() => void app.checkNow()}>{stop.status === 2 ? 'Retry check' : 'Check now'}</Button>}
+          {canCheckStop && <Tooltip content={isDevnet ? 'Runs a private check from the in-tab keeper.' : 'Runs a private check now. Your wallet pays the network fee.'}><Button size="1" variant="outline" color="gray" disabled={!actionReady || app.markStale} onClick={() => void app.checkNow()}>{stop.status === 2 ? 'Retry check' : 'Check now'}</Button></Tooltip>}
           {delegated && !live && <Button size="1" variant="outline" color="gray" disabled={!!busy} onClick={() => void app.revoke()}>Revoke permission</Button>}
         </Flex>
       </Automation>

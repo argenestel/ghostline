@@ -109,9 +109,12 @@ export function useShroudEngine() {
       proofRefreshPending.current = false
       // First load: fetch every unfinished source at once, so no page waits behind the others.
       // Afterwards, refresh one source per scan in turn.
+      // At most two at once (public RPCs rate-limit getProgramAccounts), the open page's data first.
+      const first: typeof SCAN_SOURCES[number] = /^#proof/.test(window.location.hash) ? 'proofs' : 'traders'
       const sources: (typeof SCAN_SOURCES[number])[] = refreshProofs ? ['proofs']
-        : completedScans.current.size < SCAN_SOURCES.length ? SCAN_SOURCES.filter((source) => !completedScans.current.has(source))
-        : [SCAN_SOURCES[scanSource.current++ % SCAN_SOURCES.length]]
+        : completedScans.current.size < SCAN_SOURCES.length
+          ? [first, ...SCAN_SOURCES.filter((source) => source !== first)].filter((source) => !completedScans.current.has(source)).slice(0, 2)
+          : [SCAN_SOURCES[scanSource.current++ % SCAN_SOURCES.length]]
       let retryRefresh = false
       try {
         // These scans are market-wide and remain valid if the selected wallet changes.

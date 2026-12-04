@@ -48,7 +48,7 @@ export function Positions({ app }: { app: Shroud }) {
       ) : (
         <Text as="div" className="panel-empty">
           No open position
-          <small>{!owner ? 'Connect a wallet to see your positions.' : me?.collateral ? '' : isDevnet ? 'Deposit dUSDC collateral to trade.' : 'Deposit USDC collateral to trade.'}</small>
+          <small>{!owner ? 'Connect a wallet to see your positions.' : me?.collateral ? '' : isDevnet ? 'Get dUSDC in the order ticket to trade.' : 'Deposit USDC collateral to trade.'}</small>
         </Text>
       )}
     </>

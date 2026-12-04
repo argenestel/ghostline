@@ -12,5 +12,7 @@
 .legend .referenceKey::before { border-color: var(--gray-8); border-top-width: 4px; }
 .legend .attribution { margin-inline-start: auto; color: var(--muted); font-size: 11px; }
 @media (width < 820px) {
-  .chartBar { flex-wrap: wrap; }
+  .chartBar { flex-wrap: wrap; gap: 6px; padding-inline: 8px; }
+  /* The status bar already shows the price feed state on small screens. */
+  .status { display: none; }
 }

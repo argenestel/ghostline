@@ -1,4 +1,4 @@
-import { useMemo, useState } from 'react'
+import { useEffect, useMemo, useRef, useState } from 'react'
 import { utils } from '@anchor-lang/core'
 import { Badge, Button, Heading, Link, SegmentedControl, Skeleton, Table, Tooltip } from '@radix-ui/themes'
 import { explorerAddr, explorerTx, isDevnet, sol, usd } from '../config'
@@ -107,7 +107,7 @@ export function ProofsView({ app, route }: { app: Shroud; route: ReturnType<type
       <section className={s.page} aria-labelledby="proof-title">
         <BackToProofs />
         <Heading as="h1" size="5" id="proof-title">Stop proof</Heading>
-        <p className={s.empty} role="status">{!app.scanned.proofs || app.proofRefreshing ? 'Loading proof…' : 'Proof not available yet.'}</p>
+        <p className={s.empty} role="status">{!app.scanned.proofs || app.proofRefreshing ? app.scanErrors.proofs ? 'Could not reach the RPC. Retrying…' : 'Loading proof…' : 'Proof not available yet.'}</p>
       </section>
     )
   }
@@ -161,7 +161,7 @@ export function ProofsView({ app, route }: { app: Shroud; route: ReturnType<type
 }
 
 type Scan = { state: 'idle' } | { state: 'running'; done: number; total: number }
-  | { state: 'done'; before: { signature: string; slot: number; found: boolean }[]; reveal?: string; error?: boolean }
+  | { state: 'done'; before: { signature: string; slot: number; found: boolean | null }[]; reveal?: string; error?: boolean }
 
 const leBytes = (value: number) => { const bytes = new Uint8Array(8); new DataView(bytes.buffer).setBigUint64(0, BigInt(value), true); return bytes }
 const contains = (haystack: Uint8Array, needle: Uint8Array) => {
@@ -185,7 +185,11 @@ function BackToProofs() {
 }
 
 function ProofDetail({ app, proof }: { app: Shroud; proof: ProofState }) {
-  const [scan, setScan] = useState<Scan>({ state: 'idle' })
+  const [scan, setScanState] = useState<Scan>({ state: 'idle' })
+  // Stop updating (and stop reading transactions) once the page is left.
+  const alive = useRef(true)
+  useEffect(() => { alive.current = true; return () => { alive.current = false } }, [])
+  const setScan = (next: Scan) => { if (alive.current) setScanState(next) }
   const botName = isDevnet ? app.bots.get(proof.trader.toBase58())?.name : undefined
 
   /** Reads every transaction that touched the stop between arming and firing and searches it for the level. */
@@ -204,9 +208,10 @@ function ProofDetail({ app, proof }: { app: Shroud; proof: ProofState }) {
       const preFire = window.filter((item) => item.slot < proof.firedSlot)
       const needle = leBytes(proof.triggerPrice)
       const text = [String(proof.triggerPrice), (proof.triggerPrice / 1e6).toFixed(2)]
-      const results: { signature: string; slot: number; found: boolean }[] = []
+      const results: { signature: string; slot: number; found: boolean | null }[] = []
       setScan({ state: 'running', done: 0, total: preFire.length })
       for (const item of preFire) {
+        if (!alive.current) return
         await new Promise((resolve) => setTimeout(resolve, 250))
         const transaction = await retry(() => connection.getTransaction(item.signature, { commitment: 'confirmed', maxSupportedTransactionVersion: 0 }))
         const datas = [
@@ -214,7 +219,9 @@ function ProofDetail({ app, proof }: { app: Shroud; proof: ProofState }) {
           ...(transaction?.meta?.innerInstructions?.flatMap((inner) => inner.instructions.map((ix) => utils.bytes.bs58.decode(ix.data))) ?? []),
         ]
         const logs = transaction?.meta?.logMessages?.join('\n') ?? ''
-        results.push({ signature: item.signature, slot: item.slot, found: datas.some((data) => contains(data, needle)) || text.some((t) => logs.includes(t)) })
+        // A transaction the RPC no longer serves is reported as unavailable, never as "no level".
+        const found = transaction ? datas.some((data) => contains(data, needle)) || text.some((t) => logs.includes(t)) : null
+        results.push({ signature: item.signature, slot: item.slot, found })
         setScan({ state: 'running', done: results.length, total: preFire.length })
       }
       setScan({ state: 'done', before: results, reveal: window.find((item) => item.slot === proof.firedSlot)?.signature })
@@ -223,6 +230,7 @@ function ProofDetail({ app, proof }: { app: Shroud; proof: ProofState }) {
     }
   }
   const leaks = scan.state === 'done' ? scan.before.filter((item) => item.found).length : 0
+  const unavailable = scan.state === 'done' ? scan.before.filter((item) => item.found === null).length : 0
 
   return (
     <section className={s.page} aria-labelledby="proof-title">
@@ -247,15 +255,17 @@ function ProofDetail({ app, proof }: { app: Shroud; proof: ProofState }) {
           ? <><p data-tone="short">Transaction search interrupted.</p><Button type="button" size="1" color="gray" variant="surface" onClick={() => void verify()}>Retry</Button></>
           : (
             <>
-              <p className={s.verdict} data-tone={leaks ? 'short' : 'long'}>
-                {leaks ? `Found the level in ${leaks} of ${scan.before.length} transactions before the stop fired.` : `Not found in any of the ${scan.before.length} transactions before the stop fired.`}
+              <p className={s.verdict} data-tone={leaks ? 'short' : unavailable ? undefined : 'long'}>
+                {leaks ? `Found the level in ${leaks} of ${scan.before.length} transactions before the stop fired.`
+                  : unavailable ? `Not found in ${scan.before.length - unavailable} transactions before the stop fired; ${unavailable} could not be read from this RPC.`
+                  : `Not found in any of the ${scan.before.length} transactions before the stop fired.`}
               </p>
               <ul className={s.txList}>
                 {scan.before.map((item) => (
                   <li key={item.signature}>
                     <a href={explorerTx(item.signature)} target="_blank" rel="noreferrer">{short(item.signature)}</a>
                     <span>slot {item.slot.toLocaleString()}</span>
-                    <span data-tone={item.found ? 'short' : undefined}>{item.found ? 'contains level' : 'no level'}</span>
+                    <span data-tone={item.found ? 'short' : undefined}>{item.found ? 'contains level' : item.found === null ? 'unavailable' : 'no level'}</span>
                   </li>
                 ))}
                 {scan.reveal && <li><a href={explorerTx(scan.reveal)} target="_blank" rel="noreferrer">{short(scan.reveal)}</a><span>slot {proof.firedSlot.toLocaleString()}</span><span>reveal</span></li>}

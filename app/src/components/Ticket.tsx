@@ -51,7 +51,8 @@ export function Ticket({ app }: { app: Shroud }) {
                 <Text as="label" className="label" htmlFor="order-size">Size</Text>
                 <Text className="label" id="size-value">{fill ? `≈ ${value}` : ''}</Text>
               </Flex>
-              <DecimalField id="order-size" value={size} onChange={setSize} unit="SOL" describedBy="size-value" />
+              <DecimalField id="order-size" value={size} onChange={setSize} unit="SOL" describedBy="size-value"
+                invalid={!needsWallet && !!submitReason && /^(Enter a size|Use size|Estimated fill)/.test(submitReason)} />
             </div>
             <div className="leverage">
               <Flex justify="between" align="baseline" gap="2"><Text className="label">Order leverage</Text><output className={equity <= 0 ? 'muted' : undefined}>{fill && equity > 0 ? `${Number(leverage.toFixed(2))}x` : '—'}</output></Flex>
@@ -75,10 +76,12 @@ export function Ticket({ app }: { app: Shroud }) {
               </Flex>
               {live && stop ? (
                 <>
-                  <Flex justify="between" align="baseline" gap="2">
-                    <Text className="label">{stopTrigger ? stopTrigger.isTp ? 'Take-profit' : 'Stop-loss' : app.stopFired ? 'Revealed trigger' : 'Encrypted trigger'}</Text>
-                    {stopTrigger && <Text className={stopTrigger.revealed ? 'ticket-number' : 'ticket-number private'}>{usd(stopTrigger.price)}</Text>}
-                  </Flex>
+                  {app.stopMatchesPosition ? (
+                    <Flex justify="between" align="baseline" gap="2">
+                      <Text className="label">{stopTrigger ? stopTrigger.isTp ? 'Take-profit' : 'Stop-loss' : app.stopFired ? 'Revealed trigger' : 'Encrypted trigger'}</Text>
+                      {stopTrigger && <Text className={stopTrigger.revealed ? 'ticket-number' : 'ticket-number private'}>{usd(stopTrigger.price)}</Text>}
+                    </Flex>
+                  ) : <Text size="1" className="muted">The position changed, so this stop can no longer execute. Retire or cancel it to arm a new one.</Text>}
                   {app.cancelPrivateStop && <Text size="1" className="muted">This order also cancels the private stop.</Text>}
                   <Button color="gray" variant="surface" type="button" onClick={() => { app.setTab('stop'); document.getElementById('account-tabs')?.scrollIntoView({ block: 'nearest' }) }}>View private stop</Button>
                 </>
@@ -138,7 +141,7 @@ function StopFields({ draft, prefix, referenceLabel }: { draft: Shroud['orderSto
           <Text className="label">PnL at trigger</Text>
           <Text className={`ticket-number ${valid ? impact >= 0 ? 'long' : 'short' : 'muted'}`}>{valid ? money(impact) : '—'}</Text>
         </Flex>
-        <Flex align="center" gap="1"><Text as="label" className="label" htmlFor={`${prefix}-slippage`}>Max slippage</Text><Choice id={`${prefix}-slippage`} value={String(slip)} onChange={(next) => setSlip(Number(next))} options={[["50", "0.5%"], ["100", "1%"], ["200", "2%"]]} /></Flex>
+        <Flex align="center" gap="1"><Text as="label" className="label" htmlFor={`${prefix}-slippage`}>Slippage</Text><Choice id={`${prefix}-slippage`} value={String(slip)} onChange={(next) => setSlip(Number(next))} options={[["50", "0.5%"], ["100", "1%"], ["200", "2%"]]} /></Flex>
       </Flex>
     </>
   )

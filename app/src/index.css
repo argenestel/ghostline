@@ -120,7 +120,6 @@ svg { flex-shrink: 0; }
 .automation { border-top: 1px solid var(--rule); padding-top: 6px; }
 .automation summary { width: fit-content; cursor: pointer; color: var(--gray-11); }
 .automation summary:hover { color: var(--gray-12); }
-.automation summary:focus-visible { outline: 2px solid var(--gray-8); outline-offset: 2px; }
 
 /* Size the Radix content wrapper only for a standalone empty state, not when it shares the panel. */
 .bottom-tabs .rt-ScrollAreaViewport > div:has(> .panel-empty:only-child) { height: 100%; }
@@ -164,7 +163,7 @@ svg { flex-shrink: 0; }
 .trades-list { list-style: none; margin: 0; padding: 0 0 8px; }
 .trade-row a { align-items: center; min-height: 24px; color: inherit; text-decoration: none; font-size: 14px; }
 .trade-row a:hover { background: var(--gray-a3); }
-.trade-row a:focus-visible { outline: 2px solid var(--cyan-8); outline-offset: -2px; }
+.trade-row a:focus-visible { outline-offset: -2px; }
 .trade-row[data-side='buy'] .trade-price { color: var(--jade-11); }
 .trade-row[data-side='sell'] .trade-price { color: var(--tomato-11); }
 .trade-size { display: inline-flex; align-items: center; justify-content: flex-end; gap: 5px; }
@@ -235,6 +234,8 @@ svg { flex-shrink: 0; }
   .ticket-content { padding: 12px; }
   .submit-wrap { padding: 7px 12px max(7px, env(safe-area-inset-bottom)); }
   .bottom-panel { min-height: 150px; }
+  /* A fade on the right edge shows that more tabs scroll into view. */
+  .tab-strip .rt-ScrollAreaViewport { mask-image: linear-gradient(to right, #000 calc(100% - 28px), transparent); }
   .panel-empty { min-height: 120px; }
   .tab-content > .trades { height: 240px; }
   .status-bar { flex-wrap: wrap; padding: 6px 12px max(6px, env(safe-area-inset-bottom)); }

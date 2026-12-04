@@ -48,7 +48,7 @@ export function PublicRecords({ app }: { app: Shroud }) {
             )
           })}</Table.Body>
         </Table.Root>
-      ) : <Text as="div" className="panel-empty muted">{app.scanned.traders ? 'No public records yet' : 'Loading public records…'}</Text>}
+      ) : <Text as="div" className="panel-empty muted">{app.scanned.traders ? 'No public records yet' : app.scanErrors.traders ? 'Could not reach the RPC. Retrying…' : 'Loading public records…'}</Text>}
       {ownStop && <dl className="public-inference"><dt className="label">Public inference</dt><dd>{publicStopInference(ownStop)}</dd></dl>}
     </>
   )
