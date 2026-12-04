@@ -3,7 +3,7 @@ import { PublicKey, SystemProgram } from '@solana/web3.js'
 import idl from './idl/paper_perps.json'
 import type { PaperPerps } from './idl/paper_perps'
 import { MICRO, PAPER_PERPS_ID } from './config'
-import { market as currentMarket } from './markets'
+import { DEFAULT_MARKET, MARKETS, market as currentMarket } from './markets'
 
 /**
  * Client for the Shroud devnet venue (on-chain name paper_perps). Its interface mirrors Phoenix
@@ -80,10 +80,33 @@ export class Venue {
       mint: m.collateralMint, vault: m.vault, totalCollateral: n(m.totalCollateral), insurance: n(m.insurance), badDebt: n(m.badDebt),
     }
   }
-  /** Every public stop on the venue: this is what a watcher can read. */
+  /** Every public stop on this market: this is what a watcher can read. */
   async fetchAllNativeStops(): Promise<NativeStopState[]> {
     const all = await this.program.account.nativeStop.all()
-    return all.map(({ publicKey, account: s }) => ({ address: publicKey, trader: s.trader, trigger: n(s.triggerPrice), kind: s.kind, slippageBps: s.slippageBps, active: s.active }))
+    const onThisMarket = await this.onThisMarket(all.map(({ account }) => account.trader))
+    return all.filter(({ account }) => onThisMarket(account.trader))
+      .map(({ publicKey, account: s }) => ({ address: publicKey, trader: s.trader, trigger: n(s.triggerPrice), kind: s.kind, slippageBps: s.slippageBps, active: s.active }))
+  }
+  /**
+   * Which of these trader accounts are on this market (public stops and proofs name a trader, not a market).
+   * A trader account that is gone or on an unlisted market predates multi-market support and was SOL-PERP.
+   */
+  async onThisMarket(traders: PublicKey[]): Promise<(trader: PublicKey) => boolean> {
+    const unique = [...new Map(traders.map((t) => [t.toBase58(), t])).values()]
+    const marketOf = new Map<string, string | null>()
+    for (let i = 0; i < unique.length; i += 100) {
+      const batch = unique.slice(i, i + 100)
+      const infos = await this.provider.connection.getMultipleAccountsInfo(batch, 'confirmed')
+      // Trader layout: discriminator (8), authority (32), position authority (32), market (32).
+      infos.forEach((info, j) => marketOf.set(batch[j].toBase58(), info && info.data.length >= 104 ? new PublicKey(info.data.subarray(72, 104)).toBase58() : null))
+    }
+    const listed = new Set(MARKETS.map((m) => marketPda(m.symbol).toBase58()))
+    const here = this.market.toBase58()
+    const isDefault = here === marketPda(DEFAULT_MARKET.symbol).toBase58()
+    return (trader) => {
+      const market = marketOf.get(trader.toBase58())
+      return market && listed.has(market) ? market === here : isDefault
+    }
   }
   /** Every trader on this market (the leaderboard). */
   async fetchAllTraders(): Promise<TraderState[]> {

@@ -8,7 +8,8 @@
 .ticket-form {
   display: flex;
   flex-direction: column;
-  max-height: 100%;
+  height: 100%;
+  min-height: 0;
 }
 .ticket .ticket-heading {
   display: flex;
@@ -23,10 +24,11 @@
 }
 .ticket-content {
   display: grid;
+  flex: 1;
   align-content: start;
   gap: 12px;
   min-height: 0;
-  padding: 14px var(--ticket-pad) 0;
+  padding: 14px var(--ticket-pad) 8px;
   overflow-y: auto;
   scrollbar-width: thin;
 }
@@ -146,6 +148,7 @@
   flex: none;
   gap: 8px;
   padding: 12px var(--ticket-pad) 16px;
+  border-top: 1px solid var(--rule);
   background: var(--panel);
 }
 .submit-wrap > .rt-Button { height: 36px; font-weight: 650; }
@@ -154,13 +157,21 @@
   .ticket { container: order-ticket / size; }
 }
 @container order-ticket (max-height: 630px) {
-  .ticket-content { gap: 8px; padding-top: 8px; }
+  .ticket-content { gap: 6px; padding-block: 8px 6px; }
   .ticket .size-field .decimal-field { --text-field-height: 36px; }
   .ticket-metrics { padding-top: 5px; }
+  .ticket-metrics > div { min-height: 22px; }
   .private-ticket { gap: 6px; padding-top: 8px; }
   .submit-wrap { padding-block: 8px 12px; }
 }
+@container order-ticket (max-height: 565px) {
+  .ticket-content { gap: 5px; padding-block: 6px; }
+  .ticket-metrics > div { min-height: 20px; }
+  .private-ticket { gap: 4px; }
+  .submit-wrap { padding-block: 6px 10px; }
+}
 @media (width < 820px) {
   .ticket { order: 2; border-left: 0; border-top: 1px solid var(--rule); }
-  .ticket-content { overflow: visible; }
+  .ticket-form { height: auto; }
+  .ticket-content { flex: auto; overflow: visible; }
 }

@@ -18,11 +18,12 @@ export const PRIVATE_STOPS_UNAVAILABLE = isDevnet ? 'Private stops are being upg
 
 /** Units used by paper_perps. */
 export const MICRO = 1_000_000 // micro-USD per USD
-export const LOTS_PER_SOL = 1_000 // 1 lot = 0.001 of the base asset, in every market
+export const LOTS_PER_UNIT = 1_000 // 1 lot = 0.001 of the base asset, in every market
 
 const explorerCluster = isDevnet ? '?cluster=devnet' : ''
 export const explorerTx = (sig: string) => `https://explorer.solana.com/tx/${sig}${explorerCluster}`
 export const explorerAddr = (addr: string) => `https://explorer.solana.com/address/${addr}${explorerCluster}`
 
 export const usd = (micro: number | bigint) => '$' + (Number(micro) / MICRO).toLocaleString(undefined, { minimumFractionDigits: 2, maximumFractionDigits: 2 })
-export const sol = (lots: number) => (lots / LOTS_PER_SOL).toLocaleString('en-US', { maximumFractionDigits: 3 })
+/** Size in base units of the traded asset (1 lot = 0.001). */
+export const units = (lots: number) => (lots / LOTS_PER_UNIT).toLocaleString('en-US', { maximumFractionDigits: 3 })

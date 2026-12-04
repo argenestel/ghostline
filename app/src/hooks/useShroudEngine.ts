@@ -5,7 +5,7 @@ import { notifications } from '@mantine/notifications'
 import { connection, loadKeeperKey, makeKeeperProvider, makeWalletProvider, readonlyProvider } from '../wallet'
 import { Venue, liqPrice, type MarketState, type NativeStopState, type TraderState } from '../venue'
 import { Ghost, loadReceipt, forgetReceipt, discardLegacyReceipts, fireExpired, configPda, boundCompDef, hex, type GhostStopState, type ProofState } from '../ghost'
-import { API_BASE, deploymentConfigured, explorerTx, isDevnet, LOTS_PER_SOL, MICRO, sol } from '../config'
+import { API_BASE, deploymentConfigured, explorerTx, isDevnet, LOTS_PER_UNIT, MICRO, units } from '../config'
 import { appendHistory, loadHistory, mergeHistory, saveHistory, seedHistory, seedReference } from '../history'
 import { errText } from '../format'
 import type { LogItem, Tab } from '../types'
@@ -112,10 +112,12 @@ export function useShroudEngine() {
       // First load: fetch every unfinished source at once, so no page waits behind the others.
       // Afterwards, refresh one source per scan in turn.
       // At most two at once (public RPCs rate-limit getProgramAccounts), the open page's data first.
-      const first: typeof SCAN_SOURCES[number] = /^#proof/.test(window.location.hash) ? 'proofs' : 'traders'
+      // The current page's data first; the leaderboard needs traders and proofs (its filled-stops column).
+      const hash = window.location.hash
+      const first: (typeof SCAN_SOURCES[number])[] = /^#proof/.test(hash) ? ['proofs'] : hash === '#leaderboard' ? ['traders', 'proofs'] : ['traders']
       const sources: (typeof SCAN_SOURCES[number])[] = refreshProofs ? ['proofs']
         : completedScans.current.size < SCAN_SOURCES.length
-          ? [first, ...SCAN_SOURCES.filter((source) => source !== first)].filter((source) => !completedScans.current.has(source)).slice(0, 2)
+          ? [...first, ...SCAN_SOURCES.filter((source) => !first.includes(source))].filter((source) => !completedScans.current.has(source)).slice(0, 2)
           : [SCAN_SOURCES[scanSource.current++ % SCAN_SOURCES.length]]
       let retryRefresh = false
       try {
@@ -359,7 +361,7 @@ export function useShroudEngine() {
   const stopBelow = receipt?.isTp ? !stop?.armedIsLong : stop?.armedIsLong
   const stopReached = !!(receipt && stopMatchesPosition && mark && (stopBelow ? mark <= receipt.price : mark >= receipt.price))
   const liq = me && market ? liqPrice(me, market.maintenanceBps) : null
-  const upnl = pos ? ((mark - (me?.entry ?? 0)) * pos) / LOTS_PER_SOL / MICRO : 0
+  const upnl = pos ? ((mark - (me?.entry ?? 0)) * pos) / LOTS_PER_UNIT / MICRO : 0
   // Scans lag. Always replace the owner's scanned row, including deletion after clearing a stop.
   const allTraders = useMemo(() => owner ? [...traders.filter((trader) => !trader.address.equals(venue.trader)), ...(me ? [me] : [])] : traders, [traders, venue, me, owner])
   const allPrivateStops = useMemo(() => owner ? [...privateStops.filter((item) => !item.address.equals(ghost.stop)), ...(stop ? [stop] : [])] : privateStops, [privateStops, ghost, stop, owner])
@@ -369,7 +371,7 @@ export function useShroudEngine() {
 
   const keeperTopUp = (): TransactionInstruction[] => isDevnet && owner && keeperKey && balance !== null && balance >= KEEPER_BUNDLE_SOL_MIN && keeperBal < KEEPER_MIN
     ? [SystemProgram.transfer({ fromPubkey: owner, toPubkey: keeperKey.publicKey, lamports: KEEPER_TOPUP * LAMPORTS_PER_SOL })] : []
-  const closePosition = () => run(`Closed ${sol(Math.abs(pos))} ${currentMarket().ticker} ${pos > 0 ? 'long' : 'short'}`, async () => {
+  const closePosition = () => run(`Closed ${units(Math.abs(pos))} ${currentMarket().ticker} ${pos > 0 ? 'long' : 'short'}`, async () => {
     const instructions: TransactionInstruction[] = []
     if (live) instructions.push(await ghost.cancelIx())
     instructions.push(await venue.orderIx(pos > 0 ? 1 : 0, Math.abs(pos), mark, true))

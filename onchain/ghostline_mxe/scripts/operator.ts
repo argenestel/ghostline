@@ -41,6 +41,7 @@ import {
   getTraderAddress,
   getVaultAddress,
   MARKETS,
+  PHOENIX_MAX_MARK_AGE_SLOTS,
   phoenixMark,
   USDC,
 } from "./client";
@@ -100,31 +101,53 @@ async function relayer(oracle: Keypair) {
         Promise.allSettled(markets.map((m) => phoenixMark(m.phoenix))),
         venue.account.market.fetchMultiple(markets.map((m) => m.address)),
       ]);
-      const ixs = [];
+      const posts: { m: (typeof markets)[number]; ix: anchor.web3.TransactionInstruction; slot: number; next: number; moved: boolean }[] = [];
       const nowSecs = Math.floor(Date.now() / 1000);
       for (const [index, m] of markets.entries()) {
         const account = accounts[index];
         const result = quotes[index];
         const quote = result.status === "fulfilled" ? result.value : null;
-        // Only a Phoenix mark updated since the last post is relayed: a closed market's mark stops, and so does ours.
+        // Only a fresh Phoenix mark that changed since the last post is relayed. A closed or paused Phoenix market
+        // stops updating its mark, so ours goes stale too (also right after an operator restart).
         if (!account || !quote || !(quote.price > 0) || quote.slot <= m.phoenixSlot) continue;
+        if (quote.now - quote.slot > PHOENIX_MAX_MARK_AGE_SLOTS) continue;
+        // The venue only requires publish times to increase.
         const publishTs = Math.max(nowSecs, account.markPublishTs.toNumber() + 1);
-        if (publishTs > nowSecs + 5) continue; // the on-chain publish time must increase and stay near real time
         const cur = account.markPrice.toNumber();
         // Stay inside the on-chain 10% per-update sanity bound.
         const bound = Math.floor(cur * 0.09);
         const next = Math.max(cur - bound, Math.min(cur + bound, Math.round(quote.price * 1e6)));
         const moved = Math.abs(next - cur) * 10_000 >= cur; // at least 1 bp
         if (!moved && Date.now() - m.lastPost < 20_000) continue;
-        ixs.push(await venue.methods.updateMark(new anchor.BN(next), new anchor.BN(publishTs))
-          .accountsPartial({ market: m.address, oracleAuthority: oracle.publicKey }).instruction());
-        m.lastPost = Date.now();
-        m.phoenixSlot = quote.slot;
-        if (moved && m.symbol === DEFAULT_SYMBOL) log("relayer", `mark $${(next / 1e6).toFixed(3)}`);
+        const ix = await venue.methods.updateMark(new anchor.BN(next), new anchor.BN(publishTs))
+          .accountsPartial({ market: m.address, oracleAuthority: oracle.publicKey }).instruction();
+        posts.push({ m, ix, slot: quote.slot, next, moved });
       }
-      if (ixs.length) {
-        await provider(oracle).sendAndConfirm(new Transaction().add(...ixs), [], OPTS);
+      // Record a post only once it landed. One transaction for all markets; if it fails, one per market, so a
+      // single bad update cannot hold back the others.
+      const landed = (batch: typeof posts) => {
+        for (const { m, slot, next, moved } of batch) {
+          m.lastPost = Date.now();
+          m.phoenixSlot = slot;
+          if (moved && m.symbol === DEFAULT_SYMBOL) log("relayer", `mark $${(next / 1e6).toFixed(3)}`);
+        }
         health.relayer = Date.now();
+      };
+      if (posts.length) {
+        try {
+          await provider(oracle).sendAndConfirm(new Transaction().add(...posts.map((p) => p.ix)), [], OPTS);
+          landed(posts);
+        } catch (e) {
+          log("relayer", "batch failed, posting markets one by one:", errText(e));
+          for (const post of posts) {
+            try {
+              await provider(oracle).sendAndConfirm(new Transaction().add(post.ix), [], OPTS);
+              landed([post]);
+            } catch (err) {
+              log("relayer", post.m.symbol, "error", errText(err));
+            }
+          }
+        }
       }
     } catch (e) {
       log("relayer", "error", errText(e));
@@ -444,7 +467,7 @@ async function bots(admin: Keypair, count: number) {
         live.set(info.def.symbol, { mark, move2m, trend: Math.sign(mark - ago(600_000)) });
         // Real markets trade more when price moves: a sharp 2-minute move pulls the next decisions forward.
         if (Math.abs(move2m) > 0.002) {
-          for (const b of crew) if (b.info === info) b.nextAt = Math.min(b.nextAt, Date.now() + Math.random() * 15_000);
+          for (const b of crew) if (b.info === info && b.nextAt !== Infinity) b.nextAt = Math.min(b.nextAt, Date.now() + Math.random() * 15_000);
         }
       }
 

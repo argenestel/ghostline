@@ -1,7 +1,7 @@
 import { Badge, Box, Button, Flex, Heading, SegmentedControl, Slider, Switch, Text } from '@radix-ui/themes'
 import { useWalletModal } from '@solana/wallet-adapter-react-ui'
 import { ArrowDownRight, ArrowUpRight, LockKeyhole, Wallet } from 'lucide-react'
-import { isDevnet, sol } from '../config'
+import { isDevnet, units } from '../config'
 import { dollars, money } from '../format'
 import { stopStatusLabel } from '../ghost'
 import type { Shroud } from '../hooks/useShroud'
@@ -107,7 +107,7 @@ export function Ticket({ app }: { app: Shroud }) {
             <Button size="2" color="gray" variant="solid" highContrast type="button" disabled={app.connecting} onClick={() => setVisible(true)}><Wallet size={15} aria-hidden="true" />{app.connecting ? 'Connecting…' : 'Connect wallet'}</Button>
           ) : (
             <Button size="2" color={side === 0 ? 'jade' : 'tomato'} highContrast type="button" onClick={() => void app.submitOrder()} disabled={!!submitReason} aria-describedby={submitReason ? 'order-reason' : undefined}>
-              {busy ? 'Transaction pending…' : app.lots > 0 ? `${closing ? 'Close' : tradeSide} ${sol(app.lots)} ${market().ticker}` : `${tradeSide} ${market().ticker}`}
+              {busy ? 'Transaction pending…' : app.lots > 0 ? `${closing ? 'Close' : tradeSide} ${units(app.lots)} ${market().ticker}` : `${tradeSide} ${market().ticker}`}
             </Button>
           )}
           {!needsWallet && submitReason && (

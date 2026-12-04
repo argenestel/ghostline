@@ -35,7 +35,7 @@ export function PublicRecords({ app }: { app: Shroud }) {
                 <Table.Cell justify="end" className={trader.baseLots ? side.toLowerCase() : 'muted'}>{trader.baseLots ? `${side} ${fmtSize(Math.abs(trader.baseLots))} ${market().ticker}` : 'Flat'}</Table.Cell>
                 <Table.Cell justify="end">{trader.baseLots ? px(trader.entry) : '—'}</Table.Cell>
                 <Table.Cell justify="end"><Flex justify="end" align="center" gap="2">
-                  {native && <Text>Public {native.kind === 1 ? 'SL' : 'TP'} {px(native.trigger)}</Text>}
+                  {native && <Text className="short">Public {native.kind === 1 ? 'SL' : 'TP'} {px(native.trigger)}</Text>}
                   {privateStop && (
                     <>
                       <Link color={privateStop.revealedPrice ? 'gray' : 'cyan'} underline="always" href={explorerAddr(privateStop.address.toBase58())} target="_blank" rel="noreferrer">

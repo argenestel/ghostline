@@ -55,6 +55,7 @@
   letter-spacing: .02em;
 }
 .market-icon[data-len='4'] { font-size: 9px; }
+.market-icon[data-len='6'] { align-content: center; line-height: 1.05; }
 .instrument-title { min-width: 0; }
 .instrument-title h1 {
   margin: 0;
@@ -93,20 +94,21 @@
 
 .market-stats {
   display: grid;
-  grid-template-columns: repeat(4, 1fr) 1.45fr 1fr;
+  grid-template-columns: repeat(6, max-content);
   align-items: start;
-  gap: 12px;
+  gap: clamp(12px, 2vw, 32px);
   margin: 0;
 }
-.market-stats > div { min-width: 0; text-align: right; white-space: nowrap; }
+.market-stats > div { min-width: 0; white-space: nowrap; }
 .market-stats dd { margin: 3px 0 0; font-size: 14px; line-height: 18px; font-weight: 570; }
-.oi { display: inline-block; position: relative; }
+.oi { display: inline-grid; gap: 5px; justify-items: end; }
 .oi-bar {
-  position: absolute;
-  top: calc(100% + 2px);
-  right: 0;
-  height: 2px;
+  position: static;
   width: 100%;
+  min-width: 68px;
+  height: 3px;
+  border-radius: 2px;
+  overflow: hidden;
   background: var(--short);
 }
 .oi-bar > span {
@@ -137,7 +139,7 @@
   box-shadow: none;
   font-variant-numeric: tabular-nums;
 }
-.market-picker-search.rt-TextFieldRoot {
+.market-picker .market-picker-search.rt-TextFieldRoot.rt-variant-surface {
   flex: none;
   margin: 10px;
   background: var(--ground);
@@ -145,15 +147,16 @@
   border-radius: var(--radius-2);
   box-shadow: none;
   --text-field-height: 34px;
-  --text-field-focus-color: var(--muted);
+  --text-field-border-width: 0px;
+  --text-field-focus-color: transparent;
 }
 .market-picker-search .rt-TextFieldSlot { color: var(--muted); }
-.market-picker .market-picker-search:focus-within {
+.market-picker .market-picker-search.rt-TextFieldRoot:focus-within {
   border-color: var(--muted);
   outline: 1px solid var(--muted);
-  outline-offset: -1px;
+  outline-offset: 0;
 }
-.market-picker .market-picker-search input:focus-visible { outline: none; }
+.market-picker .market-picker-search input.rt-TextFieldInput:focus-visible { outline: none; }
 .market-picker-head,
 .market-picker-row {
   display: grid;
@@ -258,7 +261,7 @@
     border-top: 1px solid var(--rule);
     padding-top: 8px;
   }
-  .market-stats > div { display: flex; justify-content: space-between; align-items: baseline; gap: 6px; }
+  .market-stats > div { display: flex; justify-content: space-between; align-items: baseline; gap: 6px; text-align: right; }
   .market-stats dd { margin: 0; font-size: 13px; }
 }
 @media (width < 600px) {

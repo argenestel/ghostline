@@ -1,6 +1,7 @@
 import type { PublicKey } from '@solana/web3.js'
-import { isDevnet, usd } from './config'
+import { isDevnet } from './config'
 import type { GhostStopState } from './ghost'
+import { fmtPrice } from './markets'
 
 export const short = (key: PublicKey | string) => {
   const value = typeof key === 'string' ? key : key.toBase58()
@@ -27,5 +28,5 @@ export const compactUsd = (value: number) => '$' + new Intl.NumberFormat('en-US'
 
 export function publicStopInference(stop: GhostStopState) {
   const bound = stop.armedIsLong ? stop.lowChecked : stop.highChecked
-  return stop.checks && bound > 0 ? `If it is a stop-loss, the trigger is ${stop.armedIsLong ? 'below' : 'above'} ${usd(bound)}.` : 'No checked bound.'
+  return stop.checks && bound > 0 ? `If it is a stop-loss, the trigger is ${stop.armedIsLong ? 'below' : 'above'} ${fmtPrice(bound)}.` : 'No checked bound.'
 }

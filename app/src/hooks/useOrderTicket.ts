@@ -1,6 +1,6 @@
 import { useState } from 'react'
 import type { TransactionInstruction } from '@solana/web3.js'
-import { isDevnet, LOTS_PER_SOL, MICRO, PRIVATE_STOPS_UNAVAILABLE, sol } from '../config'
+import { isDevnet, LOTS_PER_UNIT, MICRO, PRIVATE_STOPS_UNAVAILABLE, units } from '../config'
 import { forgetReceipt } from '../ghost'
 import { liqPrice } from '../venue'
 import { KEEPER_BUNDLE_SOL_MIN, KEEPER_MIN, type ShroudEngine } from './useShroudEngine'
@@ -31,7 +31,7 @@ function useStopDraft(lots: number, reference: number, entry: number, liquidatio
   const price = Math.round(Number(trigger) * MICRO) || 0
   const validPrice = Number.isSafeInteger(price) && price > 0
   const valid = validPrice && reference > 0 && (below ? price < reference : price > reference)
-  const impact = lots / LOTS_PER_SOL * (price - entry) / MICRO
+  const impact = lots / LOTS_PER_UNIT * (price - entry) / MICRO
   const liquidationWarning = kind === 'sl' && valid && liquidation !== null && (long ? price <= liquidation : price >= liquidation)
     ? `Liquidation (${px(liquidation)}) may occur before this stop executes.` : ''
   const validation = !price ? 'Enter a trigger price.' : !validPrice ? 'Enter a valid trigger price.'
@@ -49,26 +49,26 @@ export function useOrderTicket(engine: ShroudEngine) {
   const [protectOpen, setProtectOpen] = useState(false)
   const needsWallet = mode === 'readonly'
 
-  const lots = Math.round(Number(size) * LOTS_PER_SOL) || 0
+  const lots = Math.round(Number(size) * LOTS_PER_UNIT) || 0
   const collateral = me?.collateral ?? 0
   const needsCollateral = collateral <= 0
   const canClaimCollateral = isDevnet && !needsWallet && !busy && balance !== null && balance >= FAUCET_SOL_MIN
   const equity = collateral / MICRO + upnl
   const fill = market ? Math.floor(mark * (10_000 + (side === 0 ? 1 : -1) * market.halfSpreadBps) / 10_000) : 0
-  const notional = lots / LOTS_PER_SOL * fill / MICRO
+  const notional = lots / LOTS_PER_UNIT * fill / MICRO
   const leverage = equity > 0 ? notional / equity : 0
   const afterLots = pos + (side === 0 ? lots : -lots)
   const cancelPrivateStop = live && Math.sign(afterLots) !== Math.sign(pos)
   const sameSide = !pos || Math.sign(pos) === (side === 0 ? 1 : -1)
   const closedLots = sameSide ? 0 : Math.min(Math.abs(pos), lots)
-  const realizedOnClose = Math.trunc(closedLots * Math.sign(pos) * (fill - (me?.entry ?? fill)) / LOTS_PER_SOL)
+  const realizedOnClose = Math.trunc(closedLots * Math.sign(pos) * (fill - (me?.entry ?? fill)) / LOTS_PER_UNIT)
   const afterCollateral = collateral + realizedOnClose
   const afterEntry = pos && Math.sign(afterLots) === Math.sign(pos)
     ? sameSide ? Math.floor((me!.entry * Math.abs(pos) + fill * lots) / (Math.abs(pos) + lots)) : me!.entry
     : fill
-  const projectedPnl = (mark - afterEntry) * afterLots / LOTS_PER_SOL / MICRO
+  const projectedPnl = (mark - afterEntry) * afterLots / LOTS_PER_UNIT / MICRO
   const projectedEquity = afterCollateral / MICRO + projectedPnl
-  const marginUsed = Math.abs(afterLots) / LOTS_PER_SOL * mark / MICRO * 0.1
+  const marginUsed = Math.abs(afterLots) / LOTS_PER_UNIT * mark / MICRO * 0.1
   const liquidation = market && afterLots && me && collateral > 0
     ? liqPrice({ ...me, collateral: afterCollateral, baseLots: afterLots, entry: afterEntry }, market.maintenanceBps)
     : null
@@ -82,7 +82,9 @@ export function useOrderTicket(engine: ShroudEngine) {
 
   const setSize = (value: string) => updateSize(decimal(value))
   const setLeverage = (value: number) => {
-    if (fill && equity > 0) updateSize(String(Math.floor(equity * Math.min(10, Math.max(0.1, value)) / (fill / MICRO) * LOTS_PER_SOL) / LOTS_PER_SOL))
+    // Rounded down to the market's size step (never finer than one lot, 0.001).
+    const step = LOTS_PER_UNIT / 10 ** Math.min(3, currentMarket().sizeDecimals)
+    if (fill && equity > 0) updateSize(String(Math.floor(equity * Math.min(10, Math.max(0.1, value)) / (fill / MICRO) * LOTS_PER_UNIT / step) * step / LOTS_PER_UNIT))
   }
   const keeperFundingReason = isDevnet && keeperBal < KEEPER_MIN && balance !== null && balance < KEEPER_BUNDLE_SOL_MIN
     ? `At least ${KEEPER_BUNDLE_SOL_MIN} SOL is required for the keeper top-up, stop account rent, and fees.` : ''
@@ -96,7 +98,7 @@ export function useOrderTicket(engine: ShroudEngine) {
     : balance < (isDevnet && needsCollateral && !pos ? FAUCET_SOL_MIN : ORDER_SOL_MIN) ? solReason
     : needsCollateral && !pos ? isDevnet ? 'Get 10,000 dUSDC from the faucet first.' : 'Add USDC collateral before placing an order.'
     : !Number.isFinite(Number(size)) || lots <= 0 || !Number.isSafeInteger(lots) ? `Enter a size of at least 0.001 ${currentMarket().ticker}.`
-    : Math.abs(Number(size) * LOTS_PER_SOL - lots) > 0.000001 ? `Use size increments of 0.001 ${currentMarket().ticker}.`
+    : Math.abs(Number(size) * LOTS_PER_UNIT - lots) > 0.000001 ? `Use size increments of 0.001 ${currentMarket().ticker}.`
     : afterCollateral < 0 || (marginUsed > projectedEquity && (sameSide || lots > Math.abs(pos))) ? 'Estimated fill uses more than your available margin. Lower the size.'
     : attachStop && configured !== true ? stopUnavailable
     : attachStop ? orderStop.validation || keeperFundingReason : ''
@@ -107,7 +109,7 @@ export function useOrderTicket(engine: ShroudEngine) {
     : balance < ORDER_SOL_MIN ? solReason
     : live ? 'Your position already has a live private stop.'
     : protectStop.validation || keeperFundingReason
-  const submitLabel = `${afterLots === 0 ? 'Closed' : side === 0 ? 'Long' : 'Short'} ${sol(lots)} ${currentMarket().ticker}${attachStop ? ` with private ${orderStop.kind.toUpperCase()}` : ''}`
+  const submitLabel = `${afterLots === 0 ? 'Closed' : side === 0 ? 'Long' : 'Short'} ${units(lots)} ${currentMarket().ticker}${attachStop ? ` with private ${orderStop.kind.toUpperCase()}` : ''}`
 
   const submitOrder = () => {
     if (submitReason) return
