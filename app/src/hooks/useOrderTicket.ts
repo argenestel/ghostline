@@ -102,13 +102,14 @@ export function useOrderTicket(engine: ShroudEngine) {
     : attachStop ? keeperFundingReason : ''
   const protectBelow = kind === 'sl' ? pos > 0 : pos < 0
   const currentLiquidation = me && !needsCollateral && liq !== null && (pos > 0 ? liq < me.entry : liq > me.entry) ? liq : null
+  const protectLiquidationWarning = stopLiquidationWarning(currentLiquidation, pos > 0)
   const protectReason = busy ? 'Your transaction is pending.' : !pos ? 'Open a position first.'
     : markStale ? 'Price feed paused. Private stops resume when the next price lands.'
     : configured !== true ? 'Waiting for Shroud on this devnet cluster.'
     : balance === null || balance < ORDER_SOL_MIN ? 'Get devnet SOL to cover transaction fees.'
     : live ? 'Your position already has a live private stop.'
     : !Number.isSafeInteger(trig) || trig <= 0 || !(protectBelow ? trig < mark : trig > mark) ? `Trigger must be ${protectBelow ? 'below' : 'above'} ${usd(mark)} for your open position.`
-    : stopLiquidationWarning(currentLiquidation, pos > 0) || keeperFundingReason
+    : protectLiquidationWarning || keeperFundingReason
   const submitLabel = `${side === 0 ? 'Long' : 'Short'} ${sol(lots)} SOL${attachStop ? ` with private ${kind === 'sl' ? 'SL' : 'TP'}` : ''}`
 
   const submitOrder = () => {
@@ -142,7 +143,7 @@ export function useOrderTicket(engine: ShroudEngine) {
   return {
     side, setSide, size, setSize, attach, setAttach, kind, setKind, trigger, setTrigger, presetPct, applyPreset, slip, setSlip,
     lots, collateral, equity, fill, notional, leverage, setLeverage, afterLots, marginUsed, liqAfter, immediateLiquidation,
-    stopLong, referencePrice, trig, below, trigOk, stopImpact, liquidationWarning, submitReason, protectReason, submitLabel, cancelPrivateStop,
+    stopLong, referencePrice, trig, below, trigOk, stopImpact, liquidationWarning, protectLiquidationWarning, submitReason, protectReason, submitLabel, cancelPrivateStop,
     needsWallet, needsCollateral, canClaimCollateral, enableDemoWallet: () => setUseDemoWallet(true),
     submitOrder, protectOnly, placePublicStop,
   }

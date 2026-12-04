@@ -2,12 +2,18 @@ import { EventParser } from '@anchor-lang/core'
 import type { Venue } from './venue'
 import type { Point } from './types'
 
-const HISTORY_KEY = 'shroud.history.v3' // v3: real SOL/USD marks only (v2 held simulated demo prices)
+const HISTORY_KEY = 'shroud.history.v4' // v3 mixed Coinbase and devnet prices without source tags.
 const LIMIT = 1200
 
 export function mergeHistory(...histories: Point[][]): Point[] {
   const points = histories.flat().filter((point) => Number.isFinite(point.t) && point.t > 0 && Number.isFinite(point.price) && point.price > 0)
-  const unique = new Map(points.sort((a, b) => a.t - b.t).map((point) => [Math.floor(point.t / 1000), point]))
+  const unique = new Map<number, Point>()
+  for (const point of points.sort((a, b) => a.t - b.t)) {
+    const second = Math.floor(point.t / 1000)
+    const previous = unique.get(second)
+    if (point.ref && previous && !previous.ref) continue
+    unique.set(second, point)
+  }
   return [...unique.values()].slice(-LIMIT)
 }
 
@@ -23,7 +29,7 @@ export function saveHistory(history: Point[]): Point[] {
 export function appendHistory(history: Point[], point: Point): Point[] {
   const last = history.at(-1)
   // Keep at least one observation per minute so unchanged live marks don't look like an outage.
-  if (last?.price === point.price && Math.floor(last.t / 60_000) === Math.floor(point.t / 60_000)) return history
+  if (last?.price === point.price && last.ref === point.ref && Math.floor(last.t / 60_000) === Math.floor(point.t / 60_000)) return history
   return saveHistory(mergeHistory(history, [point]))
 }
 
@@ -44,7 +50,7 @@ export function seedReference(): Promise<Point[]> {
   referenceRequest ??= fetch('https://api.exchange.coinbase.com/products/SOL-USD/candles?granularity=60', { signal: AbortSignal.timeout(6000) })
     .then((response) => response.json())
     .then((rows: [number, number, number, number, number, number][]) =>
-      mergeHistory(rows.map(([time, , , , close]) => ({ t: time * 1000, price: Math.round(close * 1e6) }))))
+      mergeHistory(rows.map(([time, , , , close]) => ({ t: time * 1000, price: Math.round(close * 1e6), ref: true }))))
     .catch(() => [])
   return referenceRequest
 }

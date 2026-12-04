@@ -19,7 +19,7 @@ export function Ticket({ app }: { app: Shroud }) {
   const { setVisible } = useWalletModal()
   const {
     side, setSide, size, setSize, attach, setAttach, kind, setKind, trigger, setTrigger, presetPct, applyPreset, slip, setSlip,
-    fill, notional, equity, marginUsed, liqAfter, immediateLiquidation, liquidationWarning,
+    fill, notional, equity, marginUsed, liqAfter, immediateLiquidation, liquidationWarning, protectLiquidationWarning,
     leverage, setLeverage, referencePrice, below, trig, trigOk,
     live, receipt, stop, stopImpact, pos, submitReason, protectReason, busy, needsWallet, needsCollateral, canClaimCollateral,
   } = app
@@ -29,6 +29,11 @@ export function Ticket({ app }: { app: Shroud }) {
   const equityRow = <Flex className="ticket-equity" justify="between" align="baseline" gap="2"><Text className="label">Account equity</Text><Text className="ticket-number">{dollars(equity)}</Text></Flex>
   const liquidationValue = immediateLiquidation ? 'Immediate' : liqAfter !== null ? usd(liqAfter) : app.market && app.afterLots && !needsCollateral ? 'None' : '—'
   const sliderValue = equity > 0 ? Math.min(10, Math.max(0.1, Math.round(leverage * 10) / 10)) : 0.1
+  const protectWarning = protectReason === protectLiquidationWarning && protectLiquidationWarning
+  const stopWarning = liquidationWarning || protectWarning
+  const showProtectWarning = protectWarning && protectWarning !== stopWarning
+  const protectReasonId = protectWarning ? (showProtectWarning ? 'protect-liquidation-warning' : 'stop-liquidation-warning') : 'protect-reason'
+  const orderWarning = !!liquidationWarning && submitReason === liquidationWarning
 
   return (
     <aside className="ticket" aria-labelledby="ticket-heading">
@@ -66,7 +71,6 @@ export function Ticket({ app }: { app: Shroud }) {
             </div>
             <dl className="ticket-metrics">
               <div><dt>Entry (est.)</dt><dd>{fill ? usd(fill) : '—'}</dd></div>
-              <div><dt>Notional</dt><dd>{value}</dd></div>
               <div><dt>Margin used</dt><dd className={equity <= 0 ? 'muted' : undefined}>{fill && equity > 0 ? dollars(marginUsed) : '—'}</dd></div>
               <div><dt>Liquidation <Help label="About liquidation" text="Estimated mark where the position falls below maintenance margin." /></dt><dd className={immediateLiquidation ? 'short' : liqAfter !== null ? 'liquidation' : 'muted'}>{liquidationValue}</dd></div>
               <div><dt>Fees</dt><dd>{app.market ? `${(app.market.halfSpreadBps / 100).toFixed(2)}% spread` : '—'}</dd></div>
@@ -98,9 +102,10 @@ export function Ticket({ app }: { app: Shroud }) {
                   </SegmentedControl.Root>
                   <div className="ticket-field-row">
                     <Text as="label" className="label" htmlFor="private-stop-trigger">Trigger price</Text>
-                    <DecimalField id="private-stop-trigger" value={trigger} onChange={setTrigger} unit="USD" invalid={!!liquidationWarning || (trig > 0 && !trigOk)} describedBy={liquidationWarning ? 'stop-liquidation-warning' : undefined} />
+                    <DecimalField id="private-stop-trigger" value={trigger} onChange={setTrigger} unit="USD" invalid={!!stopWarning || (trig > 0 && !trigOk)} describedBy={stopWarning ? 'stop-liquidation-warning' : undefined} />
                   </div>
-                  {liquidationWarning && <Text color="amber" size="1" id="stop-liquidation-warning" aria-live="polite">{liquidationWarning}</Text>}
+                  {stopWarning && <Text color="amber" size="1" id="stop-liquidation-warning" aria-live="polite">{stopWarning}</Text>}
+                  {showProtectWarning && <Text color="amber" size="1" id="protect-liquidation-warning" aria-live="polite">Existing position. {protectWarning}</Text>}
                   <div className="presets" role="group" aria-label="Trigger distance from entry">
                     {[1, 2, 3, 5].map((percent) => (
                       <Button key={percent} aria-pressed={presetPct === percent} type="button" disabled={!referencePrice} onClick={() => applyPreset(percent)} size="1" variant={presetPct === percent ? 'soft' : 'outline'} color={presetPct === percent ? 'cyan' : 'gray'}>{below ? '−' : '+'}{percent}%</Button>
@@ -118,8 +123,8 @@ export function Ticket({ app }: { app: Shroud }) {
             </section>
             {pos !== 0 && !live && attach && (
               <Flex direction="column" gap="1">
-                <Button aria-describedby={protectReason ? 'protect-reason' : undefined} variant="outline" color="cyan" type="button" disabled={!!protectReason} onClick={() => void app.protectOnly()}>Add private {kind === 'sl' ? 'SL' : 'TP'}</Button>
-                {protectReason && <Text className="label" id="protect-reason">{orderReason(protectReason)}</Text>}
+                <Button aria-describedby={protectReason ? protectReasonId : undefined} variant="outline" color="cyan" type="button" disabled={!!protectReason} onClick={() => void app.protectOnly()}>Add private {kind === 'sl' ? 'SL' : 'TP'}</Button>
+                {protectReason && !protectWarning && <Text className="label" id="protect-reason">{orderReason(protectReason)}</Text>}
               </Flex>
             )}
           </Box>
@@ -127,13 +132,13 @@ export function Ticket({ app }: { app: Shroud }) {
         <div className="submit-wrap">
           {!needsCollateral && <>{equityRow}<Funding app={app} /></>}
           {needsWallet ? (
-            <Button size="2" color="gray" variant="surface" type="button" disabled={app.connecting} onClick={() => setVisible(true)} aria-describedby="order-reason">{app.connecting ? 'Connecting' : 'Connect wallet'}</Button>
+            <Button size="2" color="gray" variant="solid" highContrast type="button" disabled={app.connecting} onClick={() => setVisible(true)} aria-describedby="order-reason">{app.connecting ? 'Connecting' : 'Connect wallet'}</Button>
           ) : (
-            <Button size="2" color={side === 0 ? 'jade' : 'tomato'} highContrast type="submit" disabled={!!submitReason} aria-describedby={submitReason ? 'order-reason' : undefined}>
+            <Button size="2" color={side === 0 ? 'jade' : 'tomato'} highContrast type="submit" disabled={!!submitReason} aria-describedby={submitReason ? orderWarning ? 'stop-liquidation-warning' : 'order-reason' : undefined}>
               {busy ? 'Transaction pending…' : app.lots > 0 ? `${tradeSide} ${sol(app.lots)} SOL` : `${tradeSide} SOL`}
             </Button>
           )}
-          {submitReason && (
+          {submitReason && !orderWarning && (
             <Flex justify="between" align="center" gap="2" wrap="wrap">
               <Text className="label" id="order-reason" aria-live="polite">{orderReason(submitReason)}</Text>
               {needsWallet && <Button size="1" type="button" color="gray" variant="outline" disabled={app.connecting} onClick={app.enableDemoWallet}>Use demo wallet</Button>}

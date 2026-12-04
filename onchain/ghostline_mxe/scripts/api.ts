@@ -20,7 +20,7 @@ export type Via = "order" | "private-stop" | "public-stop" | "liquidation";
 export type FillRec = { t: number; sig: string; trader: string; side: 0 | 1; lots: number; price: number; remaining: number; pnl: number; via: Via };
 export type MarkRec = { t: number; price: number };
 type LiqRec = { t: number; sig: string; trader: string; badDebt: number };
-type Candle = { t: number; o: number; h: number; l: number; c: number; v: number; vb: number; vs: number; n: number; ref?: true };
+type Candle = { t: number; o: number; h: number; l: number; c: number; v: number; vb: number; vs: number; n: number; first?: number; ref?: true };
 
 /** Written by the other operator roles so /api/stats can report whether the devnet services are alive. */
 export const health = { relayer: 0, keeper: 0, bots: 0, botCount: 0, keeperChecks: 0 };
@@ -173,14 +173,17 @@ export async function startApi(connection: Connection, opts: { port: number; dat
     const now = Date.now();
     const from = Math.floor((now - limit * ms) / ms) * ms;
     const byBucket = new Map<number, Candle>();
-    let prev: number | null = null;
+    let prev: MarkRec | undefined;
     for (const m of marks) {
-      if (m.t < from) { prev = m.price; continue; }
+      if (m.t < from) { prev = m; continue; }
       const b = Math.floor(m.t / ms) * ms;
       const c = byBucket.get(b);
-      if (!c) byBucket.set(b, { t: b / 1000, o: prev ?? m.price, h: Math.max(prev ?? m.price, m.price), l: Math.min(prev ?? m.price, m.price), c: m.price, v: 0, vb: 0, vs: 0, n: 0 });
+      if (!c) {
+        const open = prev && m.t - prev.t <= 5 * ms ? prev.price : m.price;
+        byBucket.set(b, { t: b / 1000, o: open, h: Math.max(open, m.price), l: Math.min(open, m.price), c: m.price, first: m.price, v: 0, vb: 0, vs: 0, n: 0 });
+      }
       else { c.h = Math.max(c.h, m.price); c.l = Math.min(c.l, m.price); c.c = m.price; }
-      prev = m.price;
+      prev = m;
     }
     // Continuous series: flat candles where no mark landed in a bucket.
     const firstIndexed = marks.find((m) => m.t >= from)?.t;

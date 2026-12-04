@@ -174,9 +174,11 @@ export function Chart(props: ChartProps) {
     }))
     const closes = bars.map((bar) => 'c' in bar ? { time: bar.t as UTCTimestamp, value: bar.c / MICRO } : { time: bar.t as UTCTimestamp })
     line.setData(closes.map((point, i) => {
+      const bar = bars[i]
       const next = closes[i + 1]
       // Lightweight Charts connects line values across whitespace. Hide the segment leaving a gap edge.
-      return 'value' in point && next && !('value' in next) ? { ...point, color: 'transparent' } : point
+      if ('value' in point && next && !('value' in next)) return { ...point, color: 'transparent' }
+      return 'c' in bar && bar.ref ? { ...point, color: c.ref } : point
     }))
     dot.setData(closes)
     vol.setData(bars.map((bar) => {
@@ -209,7 +211,7 @@ export function Chart(props: ChartProps) {
         color: css.getPropertyValue(LEVEL_COLORS[level.kind]).trim(),
         lineWidth: level.kind === 'private' ? 2 : 1,
         lineStyle: isPrivate ? LineStyle.Dashed : level.kind === 'liq' ? LineStyle.Dotted : LineStyle.Solid,
-        axisLabelVisible: true,
+        axisLabelVisible: level.axisLabelVisible ?? true,
         axisLabelTextColor: css.getPropertyValue('--ground').trim(),
         title: level.label,
       })

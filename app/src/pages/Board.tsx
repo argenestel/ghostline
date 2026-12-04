@@ -1,8 +1,7 @@
-// Library-neutral Leaderboard and Proofs views. Plain HTML that inherits each variant's font,
-// text colour and background, so the same data reads natively in every theme.
 import { useMemo, useState, useSyncExternalStore } from 'react'
+import { Badge, Button, Heading, Link, SegmentedControl, Skeleton, Table, Tooltip } from '@radix-ui/themes'
 import { explorerAddr, explorerTx, sol, usd } from '../config'
-import { dollars, money, short } from '../format'
+import { money, short } from '../format'
 import { hex, type ProofState } from '../ghost'
 import { unrealized } from '../venue'
 import type { Shroud } from '../hooks/useShroud'
@@ -22,11 +21,14 @@ const ago = (now: number, slot: number) => {
 const kind = (proof: ProofState) => (proof.isTp ? 'Take profit' : 'Stop loss')
 const hiddenFor = (proof: ProofState) => {
   const minutes = Math.round(((proof.firedSlot - proof.armedSlot) * SLOT_MS) / 60_000)
-  return minutes < 1 ? '<1 min' : `${minutes} min`
+  if (minutes < 1) return '<1 min'
+  return minutes < 60 ? `${minutes} min` : `${Math.floor(minutes / 60)}h ${minutes % 60}m`
 }
 const tone = (value: number) => (value > 0 ? 'long' : value < 0 ? 'short' : undefined)
+const volumeFormat = new Intl.NumberFormat(undefined, { maximumFractionDigits: 0 })
+const volumeUsd = (value: number) => `$${volumeFormat.format(value)}`
 
-export function LeaderboardView({ app, onOpenProofs }: { app: Shroud; onOpenProofs: () => void }) {
+export function LeaderboardView({ app }: { app: Shroud }) {
   const [peopleOnly, setPeopleOnly] = useState(false)
   const fired = useMemo(() => {
     const counts = new Map<string, number>()
@@ -47,48 +49,49 @@ export function LeaderboardView({ app, onOpenProofs }: { app: Shroud; onOpenProo
     <section className={s.page} aria-labelledby="board-title">
       <div className={s.head}>
         <div>
-          <h1 id="board-title" className={s.title}>Leaderboard</h1>
-          <p className={s.lede}>{rows.length} traders · {dollars(volume)} traded on devnet</p>
+          <Heading as="h1" size="5" id="board-title">Leaderboard</Heading>
+          <p className={s.lede}>{app.scanned.traders ? `${rows.length} traders · ${volumeUsd(volume)} traded on devnet` : 'Devnet traders'}</p>
         </div>
-        <div className={s.toggle} role="group" aria-label="Who to show">
-          <button type="button" aria-pressed={!peopleOnly} onClick={() => setPeopleOnly(false)}>Everyone</button>
-          <button type="button" aria-pressed={peopleOnly} onClick={() => setPeopleOnly(true)}>People only</button>
-        </div>
+        <SegmentedControl.Root size="1" aria-label="Who to show" value={peopleOnly ? 'people' : 'all'} onValueChange={(value) => setPeopleOnly(value === 'people')}>
+          <SegmentedControl.Item value="all">Everyone</SegmentedControl.Item>
+          <SegmentedControl.Item value="people">People only</SegmentedControl.Item>
+        </SegmentedControl.Root>
       </div>
-      {!app.scanned.traders ? <p className={s.empty}>Loading traders…</p>
-        : rows.length === 0 ? <p className={s.empty}>No trades yet. Place one from the Trade page.</p>
+      {!app.scanned.traders ? <p className={s.empty} role="status">Loading traders…</p>
+        : rows.length === 0 ? <p className={s.empty}>No trades yet.</p>
         : (
-          <div className={s.scroll}>
-            <table className={s.table}>
-              <thead>
-                <tr>
-                  <th className={s.num}>#</th><th>Trader</th><th className={s.num}>PnL</th><th className={s.num}>Volume</th>
-                  <th className={s.num}>Trades</th><th className={s.num}>Position</th><th className={s.num}>Private stops filled</th>
-                </tr>
-              </thead>
-              <tbody>
-                {rows.map((row, index) => (
-                  <tr key={row.key} data-you={row.you || undefined}>
-                    <td className={s.num}>{index + 1}</td>
-                    <td>
-                      <span className={s.who}>
-                        {row.bot?.name ?? short(row.trader.authority)}
-                        {row.bot && <span className={s.tag}>Bot</span>}
-                        {row.you && <span className={s.tag} data-you>You</span>}
-                      </span>
-                    </td>
-                    <td className={s.num} data-tone={tone(row.pnl)}>{money(row.pnl)}</td>
-                    <td className={s.num}>{dollars(row.trader.volume / 1e6)}</td>
-                    <td className={s.num}>{row.trader.trades}</td>
-                    <td className={s.num}>{row.trader.baseLots ? `${row.trader.baseLots > 0 ? 'Long' : 'Short'} ${sol(Math.abs(row.trader.baseLots))}` : '—'}</td>
-                    <td className={s.num}>
-                      {row.fired ? <button type="button" className={s.link} onClick={() => { setTraderFilter(row.key); onOpenProofs() }}>{row.fired} · proofs</button> : '—'}
-                    </td>
-                  </tr>
-                ))}
-              </tbody>
-            </table>
-          </div>
+          <Table.Root size="1" className={s.table}>
+            <Table.Header>
+              <Table.Row>
+                <Table.ColumnHeaderCell justify="end">#</Table.ColumnHeaderCell><Table.ColumnHeaderCell>Trader</Table.ColumnHeaderCell>
+                <Table.ColumnHeaderCell justify="end">PnL</Table.ColumnHeaderCell><Table.ColumnHeaderCell justify="end">Volume</Table.ColumnHeaderCell>
+                <Table.ColumnHeaderCell justify="end">Trades</Table.ColumnHeaderCell><Table.ColumnHeaderCell justify="end">Position</Table.ColumnHeaderCell>
+                <Table.ColumnHeaderCell justify="end">Private stops filled</Table.ColumnHeaderCell>
+              </Table.Row>
+            </Table.Header>
+            <Table.Body>
+              {rows.map((row, index) => (
+                <Table.Row key={row.key} data-you={row.you || undefined}>
+                  <Table.Cell justify="end">{index + 1}</Table.Cell>
+                  <Table.RowHeaderCell>
+                    <span className={s.who}>
+                      {row.bot?.name ?? short(row.trader.authority)}
+                      {row.bot && <Badge color="gray" variant="outline">Bot</Badge>}
+                      {row.you && <Badge color="cyan">You</Badge>}
+                    </span>
+                  </Table.RowHeaderCell>
+                  <Table.Cell justify="end" data-tone={tone(row.pnl)}>{money(row.pnl)}</Table.Cell>
+                  <Table.Cell justify="end">{volumeUsd(row.trader.volume / 1e6)}</Table.Cell>
+                  <Table.Cell justify="end">{row.trader.trades}</Table.Cell>
+                  <Table.Cell justify="end">{row.trader.baseLots ? `${row.trader.baseLots > 0 ? 'Long' : 'Short'} ${sol(Math.abs(row.trader.baseLots))} SOL` : '—'}</Table.Cell>
+                  <Table.Cell justify="end" aria-busy={!app.scanned.proofs}>
+                    {!app.scanned.proofs ? <Skeleton width="3ch" height="1em" aria-label="Loading proofs" />
+                      : row.fired ? <Link href="#proofs" underline="always" onClick={() => setTraderFilter(row.key)}>{row.fired} {row.fired === 1 ? 'proof' : 'proofs'}</Link> : '—'}
+                  </Table.Cell>
+                </Table.Row>
+              ))}
+            </Table.Body>
+          </Table.Root>
         )}
       <p className={s.note}>PnL is realized plus open PnL at the current mark. Bots are automated devnet accounts run by Shroud to keep the market active.</p>
     </section>
@@ -107,41 +110,47 @@ export function ProofsView({ app }: { app: Shroud }) {
     <section className={s.page} aria-labelledby="proofs-title">
       <div className={s.head}>
         <div>
-          <h1 id="proofs-title" className={s.title}>{trader ? `Proofs for ${name(trader) ?? short(trader)}` : 'Proofs'}</h1>
-          <p className={s.lede}>Every private stop that closed a position. Each shows its level stayed hidden on-chain until it fired.</p>
-          {trader && <button type="button" className={s.link} onClick={() => setTraderFilter(null)}>Show all proofs</button>}
+          <Heading as="h1" size="5" id="proofs-title">{trader ? `Proofs for ${name(trader) ?? short(trader)}` : 'Proofs'}</Heading>
+          <p className={s.lede}>Private stops that closed a position. Each level stayed encrypted on-chain until it fired.</p>
         </div>
+        {trader && <Button type="button" size="1" color="gray" variant="surface" onClick={() => setTraderFilter(null)}>Show all proofs</Button>}
       </div>
-      {!app.scanned.proofs ? <p className={s.empty}>Loading proofs…</p>
-        : proofs.length === 0 ? <p className={s.empty}>No private stop has filled yet. Proofs appear here when one does.</p>
+      {!app.scanned.proofs ? <p className={s.empty} role="status">Loading proofs…</p>
+        : proofs.length === 0 ? <p className={s.empty}>No private stops filled.</p>
         : (
-          <div className={s.scroll}>
-            <table className={s.table}>
-              <thead>
-                <tr>
-                  <th>Proof</th><th>Trader</th><th>Stop</th><th className={s.num}>Level</th><th className={s.num}>Fill</th>
-                  <th className={s.num}>Hidden for</th><th className={s.num}>Private checks</th><th className={s.num}>Filled</th>
-                </tr>
-              </thead>
-              <tbody>
-                {proofs.map((proof) => {
-                  const key = proof.trader.toBase58()
-                  return (
-                    <tr key={proof.index}>
-                      <td><button type="button" className={s.link} onClick={() => setOpen(proof.index)}>#{proof.index + 1}</button></td>
-                      <td><span className={s.who}>{name(key) ?? short(proof.owner)}{app.bots.has(key) && <span className={s.tag}>Bot</span>}</span></td>
-                      <td>{kind(proof)} on {proof.isLong ? 'long' : 'short'}</td>
-                      <td className={s.num}>{usd(proof.triggerPrice)}</td>
-                      <td className={s.num}>{usd(proof.fillPrice)}</td>
-                      <td className={s.num}>{hiddenFor(proof)}</td>
-                      <td className={s.num}>{proof.checks}</td>
-                      <td className={s.num}>{app.slot ? ago(app.slot, proof.executedSlot) : '—'}</td>
-                    </tr>
-                  )
-                })}
-              </tbody>
-            </table>
-          </div>
+          <Table.Root size="1" className={s.table}>
+            <Table.Header>
+              <Table.Row>
+                <Table.ColumnHeaderCell>Proof</Table.ColumnHeaderCell><Table.ColumnHeaderCell>Trader</Table.ColumnHeaderCell><Table.ColumnHeaderCell>Stop</Table.ColumnHeaderCell>
+                <Table.ColumnHeaderCell justify="end">Level</Table.ColumnHeaderCell><Table.ColumnHeaderCell justify="end">Fill</Table.ColumnHeaderCell>
+                <Table.ColumnHeaderCell justify="end">Hidden for</Table.ColumnHeaderCell>
+                <Table.ColumnHeaderCell justify="end"><Tooltip content="Encrypted comparisons run, including the one that fired"><span tabIndex={0}>MPC checks</span></Tooltip></Table.ColumnHeaderCell>
+                <Table.ColumnHeaderCell justify="end">Filled</Table.ColumnHeaderCell>
+              </Table.Row>
+            </Table.Header>
+            <Table.Body>
+              {proofs.map((proof) => {
+                const key = proof.trader.toBase58()
+                const bot = name(key)
+                return (
+                  <Table.Row key={proof.index} className={s.proofRow}>
+                    <Table.RowHeaderCell>
+                      <Link asChild underline="always" className={s.rowAction}>
+                        <button type="button" aria-label={`Open proof ${proof.index + 1}`} onClick={() => setOpen(proof.index)}>#{proof.index + 1}</button>
+                      </Link>
+                    </Table.RowHeaderCell>
+                    <Table.Cell><span className={s.who}>{bot ?? short(proof.owner)}{bot && <Badge color="gray" variant="outline">Bot</Badge>}</span></Table.Cell>
+                    <Table.Cell>{kind(proof)} on {proof.isLong ? 'long' : 'short'}</Table.Cell>
+                    <Table.Cell justify="end">{usd(proof.triggerPrice)}</Table.Cell>
+                    <Table.Cell justify="end">{usd(proof.fillPrice)}</Table.Cell>
+                    <Table.Cell justify="end">{hiddenFor(proof)}</Table.Cell>
+                    <Table.Cell justify="end">{proof.checks + 1}</Table.Cell>
+                    <Table.Cell justify="end">{app.slot ? ago(app.slot, proof.executedSlot) : '—'}</Table.Cell>
+                  </Table.Row>
+                )
+              })}
+            </Table.Body>
+          </Table.Root>
         )}
     </section>
   )
@@ -209,25 +218,25 @@ function ProofDetail({ app, proof, onBack }: { app: Shroud; proof: ProofState; o
 
   return (
     <section className={s.page} aria-labelledby="proof-title">
-      <button type="button" className={s.link} onClick={onBack}>All proofs</button>
-      <h1 id="proof-title" className={s.title}>Proof #{proof.index + 1}</h1>
+      <Button type="button" size="1" color="gray" variant="surface" mb="2" onClick={onBack}>Back to proofs</Button>
+      <Heading as="h1" size="5" id="proof-title">Proof #{proof.index + 1}</Heading>
       <p className={s.lede}>
         {kind(proof)} on a {sol(proof.baseLots)} SOL {proof.isLong ? 'long' : 'short'} by {botName ? `${botName} (bot)` : short(proof.owner)}.
         Filled at {usd(proof.fillPrice)}, {money(proof.realizedPnl / 1e6)}.
       </p>
       <ol className={s.timeline}>
         <li><h2>Armed, level encrypted</h2><p>Slot {proof.armedSlot.toLocaleString()}. The chain stored only ciphertext. Its fingerprint:</p><code className={s.hash}>{hex(proof.ctHash)}</code></li>
-        <li><h2>Checked {proof.checks} times in private</h2><p>Arcium nodes compared the encrypted level with the live mark. Each check returned only "not yet".</p></li>
+        <li><h2>{proof.checks + 1} MPC {proof.checks === 0 ? 'check' : 'checks'}</h2><p>Arcium nodes compared the encrypted level with the live mark. The final comparison triggered the stop.</p></li>
         <li><h2>Fired and revealed at {usd(proof.triggerPrice)}</h2><p>Slot {proof.firedSlot.toLocaleString()}, mark {usd(proof.firedMark)}. The level became public only in this step.</p></li>
         <li><h2>Closed at {usd(proof.fillPrice)}</h2><p>Slot {proof.executedSlot.toLocaleString()}. A reduce-only order capped at {proof.slippageBps / 100}% slippage.</p></li>
       </ol>
       <div className={s.verify}>
         <h2>Check it yourself</h2>
-        <p>Search every transaction before the fire for {usd(proof.triggerPrice)}, as raw bytes and as text.</p>
-        {scan.state === 'idle' && <button type="button" className={s.button} onClick={() => void verify()}>Search transactions</button>}
+        <p>Search transactions before the stop fired for {usd(proof.triggerPrice)} in instruction bytes and logs.</p>
+        {scan.state === 'idle' && <Button type="button" size="1" color="gray" variant="surface" onClick={() => void verify()}>Search transactions</Button>}
         {scan.state === 'running' && <p aria-live="polite">Read {scan.done} of {scan.total} transactions…</p>}
         {scan.state === 'done' && (scan.error
-          ? <><p data-tone="short">The search stopped: devnet is limiting requests.</p><button type="button" className={s.button} onClick={() => void verify()}>Try again</button></>
+          ? <><p data-tone="short">Transaction search interrupted.</p><Button type="button" size="1" color="gray" variant="surface" onClick={() => void verify()}>Try again</Button></>
           : (
             <>
               <p className={s.verdict} data-tone={leaks ? 'short' : 'long'}>

@@ -16,11 +16,13 @@
 .legend .privateKey::before { border-color: var(--private); border-top-style: dashed; }
 .legend .volumeKey::before { width: 10px; height: 10px; border: 0; background: linear-gradient(90deg, var(--jade-a6) 50%, var(--tomato-a6) 50%); }
 .legend .referenceKey::before { border-color: var(--gray-8); border-top-width: 4px; }
+.legend .attribution { margin-inline-start: auto; color: var(--muted); font-size: 11px; }
 @media (820px <= width < 980px), (width < 550px) {
   .toolbar { display: grid; grid-template-columns: 1fr auto; }
   .heading { grid-column: 1 / -1; }
 }
 @media (width < 820px) {
+  .chartBar { flex-wrap: wrap; }
   .frame { flex: none; height: 270px; }
 }
 @media (width < 365px) {

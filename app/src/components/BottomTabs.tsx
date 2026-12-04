@@ -1,4 +1,4 @@
-import { useSyncExternalStore } from 'react'
+import type { ReactNode } from 'react'
 import { Flex, Link, ScrollArea, Tabs, Text } from '@radix-ui/themes'
 import { explorerTx } from '../config'
 import { ago } from '../format'
@@ -7,37 +7,33 @@ import type { Tab } from '../types'
 import { Positions } from './Positions'
 import { PrivateStopDetails } from './PrivateStopDetails'
 import { StopBook } from './StopBook'
+import { Trades } from './Trades'
 import { WatcherRecords } from './WatcherRecords'
 
-const query = '(width < 1200px)'
-function subscribe(onChange: () => void) {
-  const media = window.matchMedia(query)
-  media.addEventListener('change', onChange)
-  return () => media.removeEventListener('change', onChange)
-}
-const isCompact = () => window.matchMedia(query).matches
-
-export function BottomTabs({ app }: { app: Shroud }) {
-  const compact = useSyncExternalStore(subscribe, isCompact)
-  const selected = app.tab === 'book' && !compact ? 'positions' : app.tab
-  const panels = [
-    ['positions', <Positions app={app} />], ['stop', <PrivateStopDetails app={app} />],
-    ['watch', <WatcherRecords app={app} />], ['activity', <Activity log={app.log} />],
-    ...(compact ? [['book', <StopBook app={app} embedded />]] as const : []),
-  ] as const
+export function BottomTabs({ app, compact }: { app: Shroud; compact: boolean }) {
+  const selected = !compact && (app.tab === 'book' || app.tab === 'trades') ? 'positions' : app.tab
+  const panels: Partial<Record<Tab, ReactNode>> = {
+    positions: <Positions app={app} />,
+    stop: <PrivateStopDetails app={app} />,
+    watch: <WatcherRecords app={app} />,
+    activity: <Activity log={app.log} />,
+    ...(compact && { book: <StopBook app={app} embedded /> }),
+  }
   return (
     <section className="bottom-panel" aria-label="Positions and stops">
       <Tabs.Root value={selected} onValueChange={(value) => app.setTab(value as Tab)} className="bottom-tabs">
         <ScrollArea className="tab-strip" scrollbars="horizontal" type="auto">
-          <Tabs.List color="gray" aria-label="Account views">
+          <Tabs.List color="gray" aria-label="Account and market views">
             <Tabs.Trigger value="positions">Positions <Text className="tab-count">{app.pos ? 1 : 0}</Text></Tabs.Trigger>
+            {compact && <Tabs.Trigger value="trades">Trades</Tabs.Trigger>}
             <Tabs.Trigger value="stop">Private stop {app.live && <span role="img" aria-label="Live" className="live-dot" />}</Tabs.Trigger>
             <Tabs.Trigger value="watch">What watchers see</Tabs.Trigger>
             <Tabs.Trigger value="activity">Activity</Tabs.Trigger>
             {compact && <Tabs.Trigger value="book">Stop book</Tabs.Trigger>}
           </Tabs.List>
         </ScrollArea>
-        {panels.map(([id, content]) => <Tabs.Content key={id} value={id} className="tab-content"><ScrollArea type="auto" scrollbars="vertical">{content}</ScrollArea></Tabs.Content>)}
+        {Object.entries(panels).map(([id, content]) => <Tabs.Content key={id} value={id} className="tab-content"><ScrollArea type="auto" scrollbars="vertical">{content}</ScrollArea></Tabs.Content>)}
+        {compact && <Tabs.Content value="trades" className="tab-content"><Trades /></Tabs.Content>}
       </Tabs.Root>
     </section>
   )

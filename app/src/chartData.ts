@@ -7,38 +7,48 @@ const MAX_BRIDGED_INTERVALS = 5
 type SourceBar = Candle & { unobserved?: true }
 export type ChartBar = Candle | { t: number }
 
-function makeCandle(t: number, mark: number, open: number): Candle {
-  return { t, o: open, h: Math.max(open, mark), l: Math.min(open, mark), c: mark, v: 0, vb: 0, vs: 0, n: 0 }
+function makeCandle(t: number, mark: number, open: number, ref?: true): Candle {
+  return { t, o: open, h: Math.max(open, mark), l: Math.min(open, mark), c: mark, v: 0, vb: 0, vs: 0, n: 0, first: mark, ref }
 }
 
 /** Buckets local marks when the indexer is unavailable. */
 function candlesFromHistory(history: Point[], tf: Timeframe): Candle[] {
   const candles: Candle[] = []
+  let previous: Point | undefined
   for (const point of [...history].sort((a, b) => a.t - b.t)) {
     if (!(point.price > 0)) continue
     const t = Math.floor(point.t / (tf * 1000)) * tf
     const last = candles.at(-1)
     if (last?.t === t) {
-      last.h = Math.max(last.h, point.price)
-      last.l = Math.min(last.l, point.price)
-      last.c = point.price
+      if (last.ref && !point.ref) {
+        candles[candles.length - 1] = makeCandle(t, point.price, point.price)
+      } else {
+        if (last.ref !== point.ref) continue
+        last.h = Math.max(last.h, point.price)
+        last.l = Math.min(last.l, point.price)
+        last.c = point.price
+      }
     } else {
-      const open = last && t - last.t <= MAX_BRIDGED_INTERVALS * tf ? last.c : point.price
-      candles.push(makeCandle(t, point.price, open))
+      const adjacent = previous && previous.ref === point.ref && point.t - previous.t <= MAX_BRIDGED_INTERVALS * tf * 1000
+      candles.push(makeCandle(t, point.price, adjacent && last ? last.c : point.price, point.ref))
     }
+    previous = point
   }
   return candles.slice(-MAX_BARS)
 }
 
 function tagIndexerGaps(candles: Candle[]): SourceBar[] {
+  const hasFirstMarks = candles.some((candle) => candle.first !== undefined)
   let lastMark: Candle | undefined
   return candles.map((candle) => {
-    // After indexed marks begin, the API fills missing buckets with flat carries or Coinbase bars.
-    if (lastMark && (candle.ref || (!candle.n && candle.o === lastMark.c
-      && candle.h === candle.o && candle.l === candle.o && candle.c === candle.o))) {
+    if (candle.ref) return candle
+    // Older API responses can only identify carries by their flat OHLC and lack of fills.
+    const legacyCarry = lastMark && !candle.n && candle.o === lastMark.c
+      && candle.h === candle.o && candle.l === candle.o && candle.c === candle.o
+    if (candle.first === undefined && (hasFirstMarks || legacyCarry)) {
       return { ...candle, unobserved: true }
     }
-    if (!candle.ref) lastMark = candle
+    lastMark = candle
     return candle
   })
 }
@@ -57,15 +67,23 @@ function withLiveMark(candles: SourceBar[], tf: Timeframe, mark: number, observe
   return [...earlier, makeCandle(t, mark, open)]
 }
 
-function reopenAfterGap(candle: Candle, priorClose: number): Candle {
-  if (candle.ref || candle.o !== priorClose) return candle
-  // The indexed open is the previous mark, which can also appear as an artificial wick.
-  return { ...candle, o: candle.c, h: candle.h === priorClose ? candle.c : candle.h, l: candle.l === priorClose ? candle.c : candle.l }
+function reopenAfterBreak(candle: Candle, priorClose: number, gap: boolean): Candle {
+  if (candle.ref) return candle
+  const jumped = Math.abs(candle.o - priorClose) > priorClose * 0.02
+  const legacyCarry = gap && candle.first === undefined && candle.o === priorClose
+  if (!jumped && !legacyCarry) return candle
+  // Old indexers only provide OHLC, so use the close as the fallback for the first mark.
+  const open = candle.first ?? candle.c
+  if (open === candle.o) return candle
+  return {
+    ...candle, o: open,
+    h: candle.h === candle.o ? Math.max(open, candle.c) : Math.max(candle.h, open),
+    l: candle.l === candle.o ? Math.min(open, candle.c) : Math.min(candle.l, open),
+  }
 }
 
 export function chartBars(indexed: Candle[] | null, history: Point[], tf: Timeframe, mark: number, observedAt: number | null): ChartBar[] {
-  const usingIndexer = !!indexed?.length
-  const source = usingIndexer ? tagIndexerGaps(indexed) : candlesFromHistory(history, tf)
+  const source = indexed?.length ? tagIndexerGaps(indexed) : candlesFromHistory(history, tf)
   const candles = withLiveMark(source, tf, mark, observedAt)
   const bars: ChartBar[] = []
   let last: Candle | undefined
@@ -77,18 +95,22 @@ export function chartBars(indexed: Candle[] | null, history: Point[], tf: Timefr
       pending.push(candle)
       continue
     }
-    if (last && candle.t - last.t > maxGap) {
-      // Keep gaps on the time scale without creating prices. Limit the slots for a very old gap.
-      for (let t = Math.max(last.t + tf, candle.t - MAX_BARS * tf); t < candle.t; t += tf) bars.push({ t })
-      bars.push(usingIndexer ? reopenAfterGap(candle, last.c) : candle)
+    const gap = !!last && candle.t - last.t > maxGap
+    const fromReference = last?.ref && !candle.ref
+    if (last && (gap || fromReference)) {
+      // Adjacent reference and devnet buckets still need a slot to break the series.
+      const start = Math.min(last.t + tf, (last.t + candle.t) / 2)
+      for (let t = Math.max(start, candle.t - MAX_BARS * tf); t < candle.t; t += tf) bars.push({ t })
+      bars.push(reopenAfterBreak(candle, last.c, gap))
     } else {
-      bars.push(...pending, candle)
+      if (last && !last.ref && !candle.ref) bars.push(...pending)
+      bars.push(candle)
     }
     pending = []
     last = candle
   }
 
   const tail = pending.at(-1)
-  if (last && tail && tail.t - last.t <= maxGap) bars.push(...pending)
+  if (last && !last.ref && tail && tail.t - last.t <= maxGap) bars.push(...pending)
   return bars
 }

@@ -7,10 +7,7 @@ import { compactUsd, short } from '../format'
 import type { Shroud } from '../hooks/useShroud'
 import type { MarketStats } from '../marketApi'
 
-export const views = ['Trade', 'Leaderboard', 'Proofs'] as const
-export type View = typeof views[number]
-
-export function Header({ app, view }: { app: Shroud; view: View }) {
+export function Header({ app, view, views }: { app: Shroud; view: string; views: readonly string[] }) {
   const { setVisible } = useWalletModal()
   return (
     <header className="topbar">
@@ -77,8 +74,7 @@ function useTick(value: number) {
 
 export function MarketBar({ app, stats, indexerOnline }: { app: Shroud; stats: MarketStats | null; indexerOnline: boolean | null }) {
   const tick = useTick(app.mark)
-  const first = app.history[0]?.price
-  const change = stats?.change24h != null ? stats.change24h * 100 : first && app.mark ? (app.mark / first - 1) * 100 : null
+  const change = app.mark > 0 && indexerOnline && stats?.change24h != null ? stats.change24h * 100 : null
   const oi = stats?.openInterest
   const oiTotal = oi ? oi.long + oi.short : 0
   const offline = indexerOnline === false
@@ -95,8 +91,8 @@ export function MarketBar({ app, stats, indexerOnline }: { app: Shroud; stats: M
             <Skeleton loading={app.market === undefined && !app.rpcErr} minWidth="76px">{app.mark ? usd(app.mark) : '—'}</Skeleton>
           </Text>
           {change !== null && (
-            <Tooltip content={stats?.change24h != null ? 'Change over the last 24 hours of on-chain marks.' : 'Change since the first mark in chart history.'}>
-              <Text className={`label ${change > 0 ? 'long' : change < 0 ? 'short' : ''}`} tabIndex={0}>{change < 0 ? '−' : '+'}{Math.abs(change).toFixed(2)}%</Text>
+            <Tooltip content="Change from the indexer's 24-hour opening price.">
+              <Text className={`label ${change > 0 ? 'long' : change < 0 ? 'short' : ''}`} tabIndex={0}>{change < 0 ? '−' : '+'}{Math.abs(change).toFixed(2)}% 24h</Text>
             </Tooltip>
           )}
         </Flex>
@@ -135,7 +131,7 @@ export function Notices({ app }: { app: Shroud }) {
           <Callout.Text>Price feed paused. Last mark {usd(app.mark)}, {ageMinutes} min ago. Orders and private-stop checks resume when the next price lands.</Callout.Text>
         </Callout.Root>
       )}
-      {app.rpcErr && <Callout.Root size="1" color="gray"><Callout.Icon><CircleAlert size={15} /></Callout.Icon><Tooltip content={app.rpcErr}><Text tabIndex={0}>Devnet RPC unavailable. Retrying…</Text></Tooltip></Callout.Root>}
+      {app.rpcErr && <Callout.Root size="1" color="amber"><Callout.Icon><CircleAlert size={15} /></Callout.Icon><Callout.Text><Tooltip content={app.rpcErr}><Text tabIndex={0}>Devnet RPC unavailable. Retrying…</Text></Tooltip></Callout.Text></Callout.Root>}
       {app.market === null && <Callout.Root size="1" color="gray"><Callout.Icon><CircleAlert size={15} /></Callout.Icon><Text>Devnet market unavailable</Text></Callout.Root>}
       {app.configured === false && <Callout.Root size="1" color="gray"><Callout.Icon><CircleAlert size={15} /></Callout.Icon><Text>Private stops unavailable. Switch off to trade.</Text></Callout.Root>}
     </Flex>
@@ -157,15 +153,15 @@ export function Funding({ app }: { app: Shroud }) {
   )
 }
 
-export function ChartSimulation({ app }: { app: Shroud }) {
-  if (app.markStale) return <Badge color="gray" variant="outline">Stale</Badge>
+export function ChartStatus({ app }: { app: Shroud }) {
+  if (app.rpcErr) return <Badge color="amber" variant="soft">RPC offline</Badge>
+  if (app.markStale) return <Badge color="amber" variant="outline">Stale</Badge>
   return (
-    <span
+    <Text size="1" className="chart-live"
       title="Median SOL/USD from Coinbase, Binance and Kraken, posted on-chain by the devnet price relayer."
-      style={{ fontSize: 14, whiteSpace: 'nowrap', opacity: 0.75 }}
     >
-      ● Live SOL/USD
-    </span>
+      Live
+    </Text>
   )
 }
 

@@ -4,7 +4,7 @@ import { useEffect, useState } from 'react'
 export const API_BASE = (import.meta.env.VITE_API_BASE as string | undefined) ?? '/api'
 
 export type Timeframe = 60 | 300 | 900 | 3600
-export type Candle = { t: number; o: number; h: number; l: number; c: number; v: number; vb: number; vs: number; n: number; ref?: true }
+export type Candle = { t: number; o: number; h: number; l: number; c: number; v: number; vb: number; vs: number; n: number; first?: number; ref?: true }
 export type Via = 'order' | 'private-stop' | 'public-stop' | 'liquidation'
 export type Trade = {
   t: number; sig: string; trader: string; owner: string | null; bot: string | null; side: 'buy' | 'sell'

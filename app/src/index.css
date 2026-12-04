@@ -33,12 +33,7 @@ svg { flex-shrink: 0; }
 
 .terminal { display: grid; flex: 1; min-height: 0; grid-template: minmax(0, 2.1fr) minmax(0, 1fr) / minmax(0, 1fr) clamp(252px, 19.5vw, 310px) clamp(328px, 24.3vw, 390px); grid-template-areas: 'chart book ticket' 'bottom bottom ticket'; }
 .terminal > * { min-width: 0; min-height: 0; }
-.chart-pane { grid-area: chart; display: flex; flex-direction: column; }
-.chart-toolbar, .book-top { min-height: 54px; padding: 10px 16px; border-bottom: 1px solid var(--rule); }
-.chart-caption { min-height: 36px; padding: 6px 16px; }
-.chart-key { display: inline-flex; align-items: center; gap: 6px; font-size: var(--font-size-1); }
-.chart-key::before { content: ''; width: 13px; border-top: 2px solid currentColor; }
-.chart-key.private::before { border-top-style: dashed; }
+.book-top { min-height: 54px; padding: 10px 16px; border-bottom: 1px solid var(--rule); }
 .chart-frame { flex: 1; position: relative; min-height: 0; }
 .chart-canvas { position: absolute; inset: 0; }
 .chart-empty { position: absolute; inset: 0; pointer-events: none; }
@@ -80,12 +75,8 @@ svg { flex-shrink: 0; }
 .ticket-metrics { padding: 8px 0 0; border-top: 1px solid var(--rule); display: grid; gap: 3px; }
 .metric { display: flex; justify-content: space-between; align-items: baseline; gap: 8px; }
 .metric dd { text-align: end; }
-.private-block { display: grid; gap: 8px; border: 1px dashed var(--rule); border-radius: var(--radius-3); padding: 10px; }
-.private-block[data-active] { border-color: var(--cyan-8); }
 .presets { display: grid; grid-template-columns: repeat(4, minmax(0, 1fr)); gap: 6px; }
 .funding { padding: 8px 10px; border: 1px solid var(--rule); border-radius: var(--radius-3); }
-.submit-bar { display: grid; gap: 4px; padding: 9px 16px 12px; border-top: 1px solid var(--rule); background: var(--panel); }
-.submit-reason { text-align: center; }
 
 .bottom-panel { grid-area: bottom; border-top: 1px solid var(--rule); min-height: 0; overflow: hidden; }
 .bottom-tabs { height: 100%; display: flex; flex-direction: column; }
@@ -124,30 +115,15 @@ svg { flex-shrink: 0; }
 }
 @media (width < 820px) {
   .app { height: auto; min-height: 100dvh; }
-  .topbar { flex-wrap: wrap; gap: 0 12px; padding: 0 12px; }
   .wordmark, .wallet-actions { min-height: 52px; }
   .wallet-actions { gap: 8px; }
-  .top-nav { width: 100%; order: 3; height: 38px; }
   .market-bar { flex-wrap: wrap; gap: 10px 14px; padding: 12px; }
-  .instrument { padding-right: 14px; }
   .market-mark { min-width: 0; }
-  .market-stats { width: 100%; overflow-x: auto; gap: 19px; }
-  .terminal { display: flex; flex-direction: column; padding-bottom: calc(100px + env(safe-area-inset-bottom)); }
   .chart-frame { flex: none; height: 300px; }
-  .chart-toolbar { padding-inline: 12px; }
-  .chart-caption { padding-inline: 12px; }
   .ticket { border-left: 0; border-top: 1px solid var(--rule); }
-  .ticket-content { padding: 16px 12px; }
-  .submit-bar { position: fixed; inset: auto 0 0; z-index: 4; padding: 8px 12px max(8px, env(safe-area-inset-bottom)); }
   .bottom-panel { min-height: 150px; }
   .details-metrics { grid-template-columns: repeat(2, minmax(0, 1fr)); }
 }
-@media (width < 375px) {
-  .chart-toolbar .rt-Button { padding-inline: 8px; }
-  .chart-toolbar { padding-inline: 8px; }
-  .topbar .wallet-actions .rt-Button { padding-inline: 8px; }
-}
-
 /* Empty states sit in the middle of the panel instead of a lone line at the top. */
 .panel-empty { min-height: 140px; display: grid; place-content: center; gap: 4px; text-align: center; font-size: var(--font-size-3); }
 .panel-empty small { display: block; margin-top: 4px; font-size: var(--font-size-2); color: var(--muted); max-width: 52ch; }
@@ -156,12 +132,6 @@ svg { flex-shrink: 0; }
 .tab-strip .rt-TabsTrigger { color: var(--muted); }
 .tab-strip .rt-TabsTrigger[data-state='active'] { color: var(--gray-12); }
 .tab-strip .rt-TabsTrigger[data-state='active']::before { background-color: var(--gray-12); }
-
-/* Short laptop screens: keep the chart usable and let the page scroll instead of squeezing every panel. */
-@media (min-width: 820px) and (max-height: 860px) {
-  .app { height: auto; min-height: 100dvh; }
-  .terminal { flex: none; grid-template-rows: 420px 240px; }
-}
 
 /* Market header: six stats, a long/short open-interest bar and a price tick flash. */
 .oi { display: inline-grid; gap: 4px; }
@@ -214,9 +184,6 @@ svg { flex-shrink: 0; }
 .service[data-state='live']::before { background: var(--jade-9); box-shadow: 0 0 0 0 var(--jade-a7); animation: live-ping 2.4s ease-out infinite; }
 .service[data-state='down']::before { background: var(--amber-9); }
 @keyframes live-ping { from { box-shadow: 0 0 0 0 var(--jade-a7); } to { box-shadow: 0 0 0 6px transparent; } }
-@media (width < 820px) {
-  .status-bar { flex-wrap: wrap; padding: 6px 12px calc(6px + 100px); }
-}
 @media (prefers-reduced-motion: reduce) {
   .trade-row[data-new] a, .service[data-state='live']::before { animation: none; }
 }
@@ -237,6 +204,9 @@ svg { flex-shrink: 0; }
 .private-ticket { gap: 3px; padding: 5px 8px; }
 .private-ticket .rt-SelectTrigger { --select-trigger-height: 26px; min-height: 0; }
 .submit-wrap { flex: none; margin-inline: 0; padding: 6px 14px max(7px, env(safe-area-inset-bottom)); }
+.market-mark { border-left: 0; padding-left: 0; }
+.chart-live { display: inline-flex; align-items: center; gap: 6px; white-space: nowrap; }
+.chart-live::before { content: ''; width: 7px; height: 7px; border-radius: 50%; background: var(--jade-9); }
 
 @media (min-width: 820px) {
   .ticket-scroll { overflow-y: auto; scrollbar-width: thin; }
@@ -244,6 +214,32 @@ svg { flex-shrink: 0; }
 @media (min-width: 820px) and (max-height: 860px) {
   .app:has(.terminal) { height: 100dvh; }
   .app:has(.terminal) .topbar { min-height: 54px; }
+  .market-bar { box-sizing: border-box; min-height: 54px; padding-block: 5px; }
+  .market-mark > .label { display: block; }
+  .market-price { font-size: 24px; }
+  .market-stats :is(dt, dd) { line-height: 1.2; }
   .notices .rt-CalloutRoot { padding-block: 4px; }
   .terminal { flex: 1; grid-template-rows: minmax(0, 2.1fr) minmax(0, 1fr); }
+  .ticket-content { padding-block: 5px; }
+  .ticket-metrics > div { min-height: 19px; }
+}
+
+@media (width < 820px) {
+  .topbar { display: grid; grid-template-columns: minmax(0, 1fr) auto; gap: 0 8px; padding: 0 12px; }
+  .topbar .rt-TabNavRoot { grid-row: 2; grid-column: 1 / -1; height: 38px; }
+  .topbar .rt-TabNavList { margin: 0; box-shadow: none; }
+  .instrument { border-right: 0; padding-right: 0; }
+  .market-stats { display: grid; grid-template-columns: repeat(3, minmax(0, 1fr)); gap: 8px 12px; width: 100%; }
+  .market-stats div { white-space: normal; }
+  .terminal { display: flex; flex-direction: column; }
+  .ticket-content { padding: 12px; }
+  .submit-wrap { position: static; padding-inline: 12px; }
+  .tab-content > .trades { height: 240px; }
+  .status-bar { flex-wrap: wrap; padding: 6px 12px max(6px, env(safe-area-inset-bottom)); }
+}
+
+@media (width < 375px) {
+  .wordmark.rt-Link { gap: 6px; font-size: 21px; }
+  .wordmark svg { width: 22px; height: 22px; }
+  .topbar .wallet-actions .rt-Button { padding-inline: 7px; gap: 5px; font-size: 13px; }
 }

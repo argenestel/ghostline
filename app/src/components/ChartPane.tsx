@@ -1,13 +1,12 @@
 import { useMemo, useState } from 'react'
-import { Flex, Heading, SegmentedControl } from '@radix-ui/themes'
+import { Heading, Link, SegmentedControl } from '@radix-ui/themes'
 import { Chart, type ChartStyle } from '../Chart'
 import { chartBars } from '../chartData'
 import { useCandles, type Timeframe } from '../marketApi'
 import { MARKET_SYMBOL } from '../config'
 import type { Shroud } from '../hooks/useShroud'
 import type { Band, Level } from '../types'
-import { Help } from './Controls'
-import { ChartSimulation } from './Header'
+import { ChartStatus } from './Header'
 import styles from './ChartPane.module.css'
 
 const TIMEFRAMES: [Timeframe, string][] = [[60, '1m'], [300, '5m'], [900, '15m'], [3600, '1h']]
@@ -29,19 +28,22 @@ export function ChartPane({ app }: { app: Shroud }) {
   const entry = pos ? me?.entry : null
   const receiptPrice = receipt?.price
   const receiptKind = receipt?.isTp ? 'TP' : 'SL'
-  // Rounded so the level list (and the chart's price lines) only rebuild when the mark moves a dollar.
-  const nearDollar = Math.round(mark / 1e6) * 1e6
   const levels = useMemo(() => {
     const list: Level[] = []
     if (entry) list.push({ price: entry, label: 'Entry', kind: 'entry' })
     if (liq) list.push({ price: liq, label: 'Liquidation', kind: 'liq' })
-    // Name only the public stop nearest the mark; the others keep their line and price tag, so the axis stays readable.
-    const publicStops = natives.filter((native) => native.active).sort((a, b) => Math.abs(a.trigger - nearDollar) - Math.abs(b.trigger - nearDollar))
-    publicStops.forEach((native, index) => list.push({ price: native.trigger, label: index === 0 ? `Public ${native.kind === 1 ? 'SL' : 'TP'}` : '', kind: 'exposed' }))
+    const publicStops = natives.filter((native) => native.active && native.trigger > 0)
+      .sort((a, b) => Math.abs(a.trigger - mark) - Math.abs(b.trigger - mark))
+    const labeledStops: number[] = []
+    for (const { trigger, kind } of publicStops) {
+      const axisLabelVisible = !labeledStops.some((price) => Math.abs(price - trigger) <= price * 0.003)
+      list.push({ price: trigger, label: labeledStops.length === 0 ? `Public ${kind === 1 ? 'SL' : 'TP'}` : '', kind: 'exposed', axisLabelVisible })
+      if (axisLabelVisible) labeledStops.push(trigger)
+    }
     if (!watcher && live && receiptPrice) list.push({ price: receiptPrice, label: `Private ${receiptKind}`, kind: 'private' })
     if (!watcher && !live && attach && trigOk && afterLots) list.push({ price: trig, label: `${kind === 'sl' ? 'SL' : 'TP'} preview`, kind: 'preview' })
     return list
-  }, [entry, liq, natives, watcher, live, receiptPrice, receiptKind, attach, trigOk, afterLots, trig, kind, nearDollar])
+  }, [entry, liq, natives, watcher, live, receiptPrice, receiptKind, attach, trigOk, afterLots, trig, kind, mark])
 
   const checkedBound = stop?.checks ? (stop.armedIsLong ? stop.lowChecked : stop.highChecked) : null
   const band = useMemo<Band>(() => {
@@ -56,15 +58,12 @@ export function ChartPane({ app }: { app: Shroud }) {
   return (
     <section className={styles.root} aria-label={`${MARKET_SYMBOL} chart`}>
       <div className={styles.toolbar}>
-        <Flex align="center" gap="2" className={styles.heading}>
-          <Heading as="h2" size="4">Price chart</Heading>
-          <Help label="Chart information" text="Watcher view hides private prices and shows any range inferred from checks. Chart: TradingView Lightweight Charts™. © TradingView, Inc." />
-        </Flex>
+        <Heading as="h2" size="4" className={styles.heading}>Price chart</Heading>
         <SegmentedControl.Root size="2" radius="small" aria-label="Chart privacy view" value={watcher ? 'watcher' : 'yours'} onValueChange={(value) => app.setWatcher(value === 'watcher')}>
           <SegmentedControl.Item value="yours">Your view</SegmentedControl.Item>
           <SegmentedControl.Item value="watcher">Watcher view</SegmentedControl.Item>
         </SegmentedControl.Root>
-        <ChartSimulation app={app} />
+        <ChartStatus app={app} />
       </div>
       <div className={styles.chartBar}>
         <SegmentedControl.Root size="1" radius="small" aria-label="Candle interval" value={String(tf)} onValueChange={(value) => setTf(Number(value) as Timeframe)}>
@@ -85,6 +84,7 @@ export function ChartPane({ app }: { app: Shroud }) {
         {levels.some((level) => level.kind === 'exposed') && <span className={styles.publicKey}>Public stops</span>}
         {showPrivate && <span className={styles.privateKey}>{live ? 'Your private stop' : 'Private stop preview'}</span>}
         {band && <span className={styles.privateKey}>Inferred range</span>}
+        <Link className={styles.attribution} color="gray" href="https://www.tradingview.com/" target="_blank" rel="noreferrer">Lightweight Charts™ © TradingView, Inc.</Link>
       </div>
     </section>
   )
