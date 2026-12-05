@@ -10,6 +10,7 @@ import { unrealized, Venue, type TraderState } from '../venue'
 import type { Shroud } from '../hooks/useShroud'
 import { readonlyProvider } from '../wallet'
 import s from './Board.module.css'
+import { traderHref } from '../growth'
 import { fmtPrice as px, fmtSizeUnit, market, offeredMarkets, type Market } from '../markets'
 
 const SLOT_MS = 400
@@ -35,7 +36,8 @@ const roiPct = (value: number) => `${value < 0 ? '−' : '+'}${Math.abs(value).t
 const rankValue = (row: BoardRow, metric: RankBy) => ({ volume: `${volumeUsd(row.volume)} traded`, pnl: `${money(row.pnl)} PnL`,
   roi: row.roi === null ? 'ROI unavailable' : `${roiPct(row.roi)} ROI`, fired: `${row.fired} ${row.fired === 1 ? 'stop' : 'stops'} filled` })[metric]
 
-export function LeaderboardView({ app }: { app: Shroud }) {
+/** All-time ranking from on-chain trader accounts. `points` (devnet) adds each wallet's points. */
+export function AllTimeBoard({ app, points }: { app: Shroud; points?: ReadonlyMap<string, number> }) {
   const [peopleOnly, setPeopleOnly] = useState(true)
   const [metric, setRankBy] = useState<RankBy>('volume')
   const [mobile, setMobile] = useState(() => window.matchMedia(mobileBoard).matches)
@@ -148,10 +150,9 @@ export function LeaderboardView({ app }: { app: Shroud }) {
   const volumeAhead = rank > 0 ? rows[rank - 1].volume - rows[rank].volume : 0
 
   return (
-    <section className={s.page} aria-labelledby="board-title">
+    <>
       <div className={s.head}>
         <div>
-          <Heading as="h1" size="5" id="board-title">Leaderboard</Heading>
           <p className={s.lede}>{loaded ? `${rows.length} ${rows.length === 1 ? 'trader' : 'traders'} · ${volumeUsd(volume)} traded${isDevnet ? ' on devnet' : ''}` : isDevnet ? 'Devnet traders' : 'Traders'}</p>
         </div>
         <div className={s.boardControls}>
@@ -179,6 +180,7 @@ export function LeaderboardView({ app }: { app: Shroud }) {
             <Table.ColumnHeaderCell justify="end" className={s.rank}>#</Table.ColumnHeaderCell><Table.ColumnHeaderCell>Trader</Table.ColumnHeaderCell>
             <Table.ColumnHeaderCell justify="end" aria-sort={rankBy === 'volume' ? 'descending' : undefined}>Volume</Table.ColumnHeaderCell>
             <Table.ColumnHeaderCell justify="end" aria-sort={rankBy === 'pnl' ? 'descending' : undefined}>PnL</Table.ColumnHeaderCell>
+            {points && <Table.ColumnHeaderCell justify="end">Points</Table.ColumnHeaderCell>}
             <Table.ColumnHeaderCell justify="end" aria-sort={rankBy === 'roi' ? 'descending' : undefined}>Est. ROI</Table.ColumnHeaderCell>
             <Table.ColumnHeaderCell justify="end">Trades</Table.ColumnHeaderCell><Table.ColumnHeaderCell justify="end">Positions</Table.ColumnHeaderCell>
             <Table.ColumnHeaderCell justify="end" aria-sort={rankBy === 'fired' ? 'descending' : undefined}>Stops filled</Table.ColumnHeaderCell>
@@ -191,9 +193,10 @@ export function LeaderboardView({ app }: { app: Shroud }) {
             const proof = row.latestProof
             return <Table.Row key={row.key} data-you={you || undefined}>
               <Table.Cell justify="end" className={s.rank}>{index + 1}</Table.Cell>
-              <Table.RowHeaderCell><span className={s.who}>{row.bot || short(row.key)}{row.bot && <span className={s.tag}>bot</span>}{you && <Badge color="gray" variant="soft">You</Badge>}</span></Table.RowHeaderCell>
+              <Table.RowHeaderCell><span className={s.who}>{row.bot ? row.bot : isDevnet ? <a className={s.traderLink} href={traderHref(row.key)}>{short(row.key)}</a> : short(row.key)}{row.bot && <span className={s.tag}>bot</span>}{you && <Badge color="gray" variant="soft">You</Badge>}</span></Table.RowHeaderCell>
               <Table.Cell justify="end">{volumeUsd(row.volume)}</Table.Cell>
               <Table.Cell justify="end" data-tone={tone(row.pnl)}>{money(row.pnl)}</Table.Cell>
+              {points && <Table.Cell justify="end">{row.bot ? '—' : (points.get(row.key) ?? 0).toLocaleString()}</Table.Cell>}
               <Table.Cell justify="end" data-tone={tone(row.roi ?? 0)}>{row.roi === null ? '—' : roiPct(row.roi)}</Table.Cell>
               <Table.Cell justify="end">{row.trades}</Table.Cell>
               <Table.Cell justify="end">{position ? `${position.trader.baseLots > 0 ? 'Long' : 'Short'} ${fmtSizeUnit(Math.abs(position.trader.baseLots), position.instrument)}` : row.positions.length || '—'}</Table.Cell>
@@ -210,7 +213,7 @@ export function LeaderboardView({ app }: { app: Shroud }) {
         {loaded ? 'No trades in this view yet.' : failed || app.rpcErr ? 'Could not reach the RPC. Retrying…' : 'Loading traders…'}
       </p>}
       <p className={s.note}>PnL includes open PnL at each market’s last mark. Estimated ROI uses net funding and observed deposits; older deposits may not be available.{isDevnet && ' People only excludes registered Shroud bots.'}</p>
-    </section>
+    </>
   )
 }
 

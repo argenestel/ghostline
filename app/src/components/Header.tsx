@@ -12,6 +12,8 @@ import { marketSession } from '../marketHours'
 import { MarketPicker } from './MarketPicker'
 import { Tip } from './Controls'
 import { Logo } from './Logo'
+import { PointsChip } from './PointsChip'
+import { PriceAlerts } from './PriceAlerts'
 
 const navIcons = { Trade: ChartNoAxesCombined, Leaderboard: ListOrdered, Proofs: ShieldCheck } as const
 
@@ -33,6 +35,7 @@ export function Header({ app, view, views }: { app: Shroud; view: string; views:
       </TabNav.Root>
       <Flex align="center" gap="3" className="wallet-actions">
         {isDevnet && <Badge className="network-label" variant="soft" color="gray">Devnet</Badge>}
+        <PointsChip app={app} />
         <WalletControl app={app} />
       </Flex>
     </header>
@@ -170,6 +173,7 @@ export function MarketBar({ app, stats, indexerOnline }: { app: Shroud; stats: M
         />
         <Stat label="Private stops" value={app.scanned.privateStops ? app.livePrivateStops : '—'} tone={app.livePrivateStops ? 'private' : undefined} />
       </dl>
+      <div className="market-alerts"><PriceAlerts mark={app.mark} /></div>
     </section>
   )
 }

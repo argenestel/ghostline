@@ -18,7 +18,8 @@ import { appendFileSync, existsSync, mkdirSync, readFileSync, writeFileSync } fr
 import { createServer } from "node:http";
 import { join } from "node:path";
 import { setTimeout as delay } from "node:timers/promises";
-import { DEFAULT_SYMBOL, getMarketAddress, getPaperPerpsProgram, getTraderAddress, MARKETS, phoenixCandles } from "./client";
+import { DEFAULT_SYMBOL, getGhostlineProgram, getGhostStops, getMarketAddress, getPaperPerpsProgram, getTraderAddress, MARKETS, phoenixCandles } from "./client";
+import { createReferrals, createStopLedger, parseWeek, pointsTable, ranked, referralCode, referralStats, resolveCode, seasonRows, topReferrers, weekLabel, weekStart, type Position } from "./growth";
 import { starterWallet, type Funding } from "./funding";
 import { createAnalytics, EventBodyError, eventIp, eventLimiter, parseEvent, readEvent } from "./analytics";
 import { aggregateHourly, fillStart, FOUR_HOURS, marketHealth, notional, tradeRows, traderKey, type Candle, type FillRec } from "./apiData";
@@ -41,6 +42,9 @@ export async function startApi(connection: Connection, opts: { port: number; dat
   mkdirSync(dataDir, { recursive: true });
   const provider = new anchor.AnchorProvider(connection, new anchor.Wallet(anchor.web3.Keypair.generate()), { commitment: "confirmed" });
   const venue = getPaperPerpsProgram(provider);
+  const ghostline = getGhostlineProgram(provider);
+  const referrals = createReferrals(dataDir);
+  const stopLedger = createStopLedger(dataDir);
   const symbolOf = new Map(MARKETS.map((m) => [getMarketAddress(venue.programId, m.symbol).toBase58(), m.symbol]));
   const addressOf = new Map(MARKETS.map((m) => [m.symbol, getMarketAddress(venue.programId, m.symbol)]));
   const parser = new anchor.EventParser(venue.programId, new anchor.BorshCoder(venue.idl));
@@ -76,6 +80,7 @@ export async function startApi(connection: Connection, opts: { port: number; dat
   let analytics: ReturnType<typeof createAnalytics> | undefined;
   const getAnalytics = () => analytics ??= createAnalytics(dataDir);
   const allowEvent = eventLimiter();
+  const allowReferral = eventLimiter();
   const backfilledAt = new Map<string, number>();
   let rpcAt = 0, rpcFailures = 0;
   log(`loaded ${fills.length} fills, ${[...marksBy.values()].reduce((n, l) => n + l.length, 0)} marks from ${dataDir}`);
@@ -185,7 +190,7 @@ export async function startApi(connection: Connection, opts: { port: number; dat
   }
 
   // Trader accounts of every market: open interest by side, owner lookup and each fill's market, refreshed every 30s.
-  type TraderRow = { address: string; authority: string; lots: number; volume: number; m: string };
+  type TraderRow = { address: string; authority: string; lots: number; entry: number; volume: number; m: string };
   let traders: TraderRow[] = [];
   const traderMarket = new Map<string, string>();
   const marketState = new Map<string, { mark: number; markAt: number; insurance: number; badDebt: number; halfSpreadBps: number }>();
@@ -206,13 +211,20 @@ export async function startApi(connection: Connection, opts: { port: number; dat
         const m = symbolOf.get(a.market.toBase58());
         if (!m) return [];
         traderMarket.set(publicKey.toBase58(), m);
-        return [{ address: publicKey.toBase58(), authority: a.authority.toBase58(), lots: a.baseLots.toNumber(), volume: a.volumeQuote.toNumber(), m }];
+        return [{ address: publicKey.toBase58(), authority: a.authority.toBase58(), lots: a.baseLots.toNumber(), entry: a.entryPrice.toNumber(), volume: a.volumeQuote.toNumber(), m }];
       });
       rpcAt = Date.now();
       rpcFailures = 0;
     } catch (e) {
       rpcFailures++;
       log("account refresh failed", String((e as Error).message ?? e).slice(0, 100));
+      return;
+    }
+    // Private stops seen on-chain earn points even after their accounts close.
+    try {
+      stopLedger.observe((await getGhostStops(ghostline)).map(({ publicKey, account }) => ({ address: `${publicKey.toBase58()}:${account.createdSlot.toString()}`, owner: account.owner.toBase58() })));
+    } catch (e) {
+      log("stop scan failed", String((e as Error).message ?? e).slice(0, 100));
     }
   }
 
@@ -360,6 +372,65 @@ export async function startApi(connection: Connection, opts: { port: number; dat
     });
   }
 
+  // Seasons, points and referrals (devnet only; points have no value). Recomputed at most every 30 s.
+  type Growth = { at: number; owners: Map<string, string>; bots: Set<string>; points: ReturnType<typeof pointsTable>; volume: Map<string, number>; positions: Position[] };
+  let growthCache: Growth | undefined;
+  function growth(): Growth {
+    if (growthCache && Date.now() - growthCache.at < 30_000) return growthCache;
+    // Until the first account read, owners are unknown: compute without caching so the first real read is used.
+    const ready = rpcAt > 0;
+    const owners = new Map(traders.map((t) => [t.address, t.authority]));
+    const bots = new Set(botRegistry().map((b) => b.owner));
+    const referrerOf = referrals.referrerOf();
+    const points = pointsTable(fills, owners, bots, referrerOf, stopLedger.armedBy());
+    const volume = new Map<string, number>();
+    for (const f of fills) {
+      const wallet = owners.get(f.trader);
+      if (wallet) volume.set(wallet, (volume.get(wallet) ?? 0) + notional(f));
+    }
+    const positions = traders.filter((t) => t.lots).map((t) => ({ wallet: t.authority, lots: t.lots, entry: t.entry, mark: marketState.get(t.m)?.mark ?? 0 }));
+    const result = { at: Date.now(), owners, bots, points, volume, positions };
+    if (ready) growthCache = result;
+    return result;
+  }
+  const pointsOf = (g: Growth) => new Map([...g.points].map(([wallet, p]) => [wallet, p.total]));
+  const seasonCache = new Map<number, { at: number; body: { current: boolean } & Record<string, unknown> }>();
+  function season(start: number) {
+    const cached = seasonCache.get(start);
+    const end = start + 7 * 86_400_000;
+    // A cached current week goes stale the moment it ends (winners appear).
+    if (cached && Date.now() - cached.at < 30_000 && !(cached.body.current && Date.now() >= end)) return cached.body;
+    const g = growth();
+    const current = Date.now() < end;
+    const rows = seasonRows(fills, start, end, g.owners, g.bots, pointsOf(g), current ? g.positions : []);
+    const body = {
+      week: weekLabel(start), start, end, current,
+      traderCount: rows.length, totalVolume: rows.reduce((sum, row) => sum + row.volume, 0),
+      volume: ranked(rows, "volume"), pnl: ranked(rows, "pnl"),
+      winners: current ? null : { volume: ranked(rows, "volume", 3), pnl: ranked(rows, "pnl", 3) },
+    };
+    if (rpcAt === 0) return body;
+    // Evict the least recently computed week when full.
+    if (seasonCache.size >= 32) seasonCache.delete([...seasonCache].sort((a, b) => a[1].at - b[1].at)[0][0]);
+    seasonCache.set(start, { at: Date.now(), body });
+    return body;
+  }
+  function seasons() {
+    const first = fills.length ? weekStart(fills[0].t) : weekStart(Date.now());
+    const list = [];
+    for (let start = weekStart(Date.now()) - 7 * 86_400_000; start >= first && list.length < 12; start -= 7 * 86_400_000) {
+      const { week, winners } = season(start) as { week: string; winners: unknown };
+      list.push({ week, start, winners });
+    }
+    return list;
+  }
+  function pointsFor(wallet: string) {
+    const g = growth();
+    const mine = g.points.get(wallet) ?? { volume: 0, privateStops: 0, referrals: 0, total: 0 };
+    const rank = mine.total > 0 ? 1 + [...g.points.values()].filter((p) => p.total > mine.total).length : null;
+    return { wallet, points: mine.total, breakdown: mine, rank, code: referralCode(wallet) };
+  }
+
   function trades(symbol: string, limit: number, wallet?: PublicKey) {
     const owners = new Map(traders.map((t) => [t.address, t.authority]));
     const bots = new Map(botRegistry().map((b) => [b.trader, b.name]));
@@ -471,6 +542,59 @@ export async function startApi(connection: Connection, opts: { port: number; dat
             log("analytics storage unavailable");
             return send(503, { error: "analytics unavailable" }, 0);
           }
+        }
+        case "/api/season": {
+          const week = url.searchParams.get("week") ?? "current";
+          const start = week === "current" ? weekStart(Date.now()) : parseWeek(week);
+          const first = weekStart(fills[0]?.t ?? Date.now());
+          if (start === null || start > Date.now() || start < first) return send(400, { error: "invalid week" }, 0);
+          return send(200, season(start), 15);
+        }
+        case "/api/seasons": return send(200, { seasons: seasons() }, 60);
+        case "/api/points": {
+          if (!url.searchParams.has("wallet")) {
+            const table = [...growth().points].filter(([, p]) => p.total > 0).sort((x, y) => y[1].total - x[1].total).slice(0, 1000);
+            return send(200, { points: table.map(([wallet, p]) => [wallet, p.total]) }, 30);
+          }
+          const wallet = traderKey(url.searchParams.get("wallet"));
+          if (!wallet) return send(400, { error: "invalid wallet" }, 0);
+          return send(200, pointsFor(wallet.toBase58()), 15);
+        }
+        case "/api/referrals": {
+          const wallet = traderKey(url.searchParams.get("wallet"));
+          if (!wallet) return send(400, { error: "invalid wallet" }, 0);
+          const g = growth();
+          return send(200, referralStats(wallet.toBase58(), referrals.referrerOf(), g.volume), 15);
+        }
+        case "/api/referrers": {
+          const g = growth();
+          return send(200, { referrers: topReferrers(referrals.referrerOf(), g.volume).map((r) => ({ ...r, points: g.points.get(r.wallet)?.total ?? 0 })) }, 30);
+        }
+        case "/api/referral": {
+          if (req.method !== "POST") { res.setHeader("allow", "POST"); return send(405, { error: "method not allowed" }, 0); }
+          const source = eventIp(req, proxyToken);
+          if (!allowReferral(source.key, source.trusted ? 10 : 3)) { res.setHeader("retry-after", "20"); return send(429, { error: "rate limited" }, 0); }
+          if (req.headers["content-type"]?.split(";")[0].trim() !== "application/json") return send(415, { error: "invalid body" }, 0);
+          let input: unknown;
+          try { input = await readEvent(req); }
+          catch (error) {
+            if (error instanceof EventBodyError) return send(error.status, { error: "invalid body" }, 0);
+            throw error;
+          }
+          if (!input || typeof input !== "object" || Array.isArray(input)) return send(400, { error: "invalid referral" }, 0);
+          const body = input as Record<string, unknown>;
+          const wallet = traderKey(body.wallet)?.toBase58();
+          if (!wallet || typeof body.ref !== "string") return send(400, { error: "invalid referral" }, 0);
+          if (!rpcAt) { res.setHeader("retry-after", "30"); return send(503, { error: "starting" }, 0); }
+          const g = growth();
+          // Referrals are for new traders: a wallet with fills or any trader account keeps no referrer.
+          if (g.volume.has(wallet) || traders.some((t) => t.authority === wallet && (t.volume > 0 || t.lots !== 0))) {
+            return send(200, { stored: false, reason: "already_trading" }, 0);
+          }
+          const referrer = resolveCode(body.ref, new Set(g.owners.values()));
+          const reason = referrals.record(wallet, referrer, g.bots);
+          if (!reason) growthCache = undefined;
+          return send(200, { stored: !reason, reason }, 0);
         }
         case "/api/funnel": {
           if (req.method !== "GET") { res.setHeader("allow", "GET"); return send(405, { error: "method not allowed" }, 0); }

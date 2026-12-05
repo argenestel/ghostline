@@ -6,7 +6,7 @@
   "outputDirectory": "dist",
   "rewrites": [
     {
-      "source": "/api/:path(markets|stats|candles|trades|bots|health|funnel)",
+      "source": "/api/:path(markets|stats|candles|trades|bots|health|funnel|season|seasons|points|referrals|referrers)",
       "destination": "https://shroud-api.tail1be00b.ts.net/api/:path"
     }
   ],

@@ -107,7 +107,7 @@
 
 .size-field { display: grid; gap: 5px; }
 .size-value { min-width: 0; text-align: right; overflow-wrap: anywhere; }
-.ticket .decimal-field {
+:is(.ticket, .alerts-popover) .decimal-field {
   --text-field-height: 36px;
   --text-field-border-width: 0px;
   min-width: 0;
@@ -116,21 +116,21 @@
   border-radius: var(--radius, 4px);
   box-shadow: none;
 }
-.ticket .decimal-field:focus-within { border-color: var(--muted); outline: 1px solid var(--muted); outline-offset: 0; }
-.ticket .decimal-field:has([aria-invalid='true']) { border-color: var(--text); }
-.ticket .decimal-field input {
+:is(.ticket, .alerts-popover) .decimal-field:focus-within { border-color: var(--muted); outline: 1px solid var(--muted); outline-offset: 0; }
+:is(.ticket, .alerts-popover) .decimal-field:has([aria-invalid='true']) { border-color: var(--text); }
+:is(.ticket, .alerts-popover) .decimal-field input {
   min-width: 0;
   text-align: right;
   font-size: 16px;
   font-weight: 550;
   font-variant-numeric: tabular-nums;
 }
-.ticket .decimal-field input:focus-visible { outline: 0; }
-.ticket .field-unit, .ticket .rt-TextFieldSlot.label { white-space: nowrap; }
-.ticket .field-unit { gap: 0; padding-inline: 8px 10px; color: var(--muted); font-size: 12px; font-weight: 600; }
+:is(.ticket, .alerts-popover) .decimal-field input:focus-visible { outline: 0; }
+:is(.ticket, .alerts-popover) .field-unit, :is(.ticket, .alerts-popover) .rt-TextFieldSlot.label { white-space: nowrap; }
+:is(.ticket, .alerts-popover) .field-unit { gap: 0; padding-inline: 8px 10px; color: var(--muted); font-size: 12px; font-weight: 600; }
 .ticket .size-field .decimal-field { --text-field-height: 40px; }
 .ticket .size-field input { font-size: 19px; }
-.ticket .rt-TextFieldSlot[data-side='left'] { padding-left: 10px; }
+:is(.ticket, .alerts-popover) .rt-TextFieldSlot[data-side='left'] { padding-left: 10px; }
 
 .leverage { display: grid; }
 .leverage output, .ticket-number { text-align: right; font-size: 14px; font-weight: 550; }

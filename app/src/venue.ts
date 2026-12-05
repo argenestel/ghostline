@@ -128,6 +128,12 @@ export class Venue {
     return all.map(({ publicKey, account }) => toTrader(publicKey, account))
   }
 
+  /** Every market's trader account owned by `wallet` (authority is the first field after the discriminator). */
+  async fetchTradersOf(wallet: PublicKey): Promise<TraderState[]> {
+    const all = await this.program.account.trader.all([{ memcmp: { offset: 8, bytes: wallet.toBase58() } }])
+    return all.map(({ publicKey, account }) => toTrader(publicKey, account))
+  }
+
   /** Lifetime deposits if history reaches registration; otherwise a verified lower bound. */
   async recentDeposits({ address: trader, createdSlot }: TraderState) {
     const { connection } = this.provider

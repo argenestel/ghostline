@@ -73,6 +73,8 @@
 .table :global(.rt-Skeleton) { display: inline-block; vertical-align: middle; }
 
 .who { display: inline-flex; align-items: baseline; gap: 6px; font-weight: 540; }
+.traderLink { color: inherit; text-decoration: none; }
+.traderLink:hover { color: var(--text); text-decoration: underline; text-underline-offset: 3px; }
 .tag { font-size: 12px; font-weight: 400; color: var(--muted); }
 .proofRow { position: relative; cursor: pointer; }
 .proofLink, .rowAction { color: var(--private); font-weight: 550; }
@@ -222,3 +224,49 @@
   .timeline li { padding-left: 20px; }
   .verify { padding: 14px; }
 }
+
+/* Leaderboard scopes and seasons */
+.titleRow { display: flex; align-items: center; justify-content: space-between; flex-wrap: wrap; gap: 12px 24px; margin-bottom: 10px; }
+.countdown { color: var(--text); font-weight: 600; }
+.medal0 { color: #e8c35a; }
+.medal1 { color: #c4cbd4; }
+.medal2 { color: #c98a55; }
+.winners { display: flex; gap: 8px; margin: 0 0 14px; padding: 0; list-style: none; overflow-x: auto; scrollbar-width: thin; }
+.winners li {
+  flex: none;
+  display: grid;
+  gap: 2px;
+  min-width: 190px;
+  padding: 8px 12px;
+  border: 1px solid var(--rule);
+  border-radius: var(--radius, 4px);
+  background: var(--panel);
+  font-size: 12px;
+}
+.winners strong { font-size: 13px; }
+.season + .empty { border-top: 0; }
+@media (width < 600px) {
+  .season :is(th, td):nth-child(6) { display: none; }
+  .titleRow :global(.rt-SegmentedControlRoot) { width: 100%; }
+}
+
+/* Trader profile */
+.profileTitle { display: flex; align-items: center; gap: 12px; min-width: 0; }
+.avatar { display: grid; place-items: center; width: 40px; height: 40px; border: 1px solid var(--rule); border-radius: 50%; background: var(--panel); color: var(--muted); }
+.profileStats { display: grid; grid-template-columns: repeat(auto-fit, minmax(140px, 1fr)); gap: 1px; margin: 16px 0 24px; border: 1px solid var(--rule); background: var(--rule); }
+.profileStats > div { display: grid; gap: 2px; padding: 12px 14px; background: var(--panel); }
+.profileStats dt { color: var(--muted); font-size: 12px; }
+.profileStats dd { margin: 0; font-size: 18px; font-weight: 620; letter-spacing: -.02em; display: inline-flex; align-items: center; gap: 4px; }
+.profileStats [data-tone='long'] { color: var(--long); }
+.profileStats [data-tone='short'] { color: var(--short); }
+.sectionTitle { margin: 20px 0 8px; font-size: 15px; font-weight: 620; letter-spacing: -.015em; }
+.emptyLine { margin: 0; padding: 14px 0; color: var(--muted); font-size: 13px; border-top: 1px solid var(--rule); }
+.scrollX { overflow-x: auto; scrollbar-width: thin; }
+.scrollX:focus-visible { outline: 1px solid var(--muted); }
+.profileTable :global(.rt-TableRootTable) { min-width: 520px; }
+@media (width < 600px) {
+  .profileStats { grid-template-columns: 1fr 1fr; }
+  .profileTable :global(.rt-TableCell), .profileTable :global(.rt-TableRowHeaderCell) { padding-inline: 6px; }
+}
+
+.seasonRank { margin-bottom: 10px; }

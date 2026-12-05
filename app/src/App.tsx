@@ -1,7 +1,12 @@
 import { useEffect, useState, useSyncExternalStore } from 'react'
 import { Callout, Link } from '@radix-ui/themes'
 import { useShroud } from './hooks/useShroud'
-import { LeaderboardView, ProofsView } from './pages/Board'
+import { ProofsView } from './pages/Board'
+import { LeaderboardView } from './pages/Season'
+import { TraderProfile } from './pages/Profile'
+import { traderRoute } from './growth'
+import { useAlerts } from './hooks/useAlerts'
+import { ShareHost } from './components/ShareDialog'
 import { FunnelView } from './pages/Funnel'
 import { Header, MarketBar, Notices } from './components/Header'
 import { ChartPane } from './components/ChartPane'
@@ -29,8 +34,9 @@ const views = ['Trade', 'Leaderboard', 'Proofs'] as const
 function getRoute() {
   const hash = window.location.hash
   const proof = proofRoute(hash)
-  const view = hash === '#funnel' ? 'Funnel' : proof ? 'Proofs' : hash === '#leaderboard' ? 'Leaderboard' : 'Trade'
-  return { view, proof, hash } as const
+  const trader = traderRoute(hash)
+  const view = hash === '#funnel' ? 'Funnel' : proof ? 'Proofs' : hash === '#leaderboard' ? 'Leaderboard' : trader ? 'Trader' : 'Trade'
+  return { view, proof, hash, trader } as const
 }
 
 const marketColumnQuery = '(width < 1200px)'
@@ -49,6 +55,7 @@ export default function App() {
 
 function Terminal() {
   const app = useShroud()
+  useAlerts(app)
   const compact = useSyncExternalStore(subscribeToMarketColumn, isCompact)
   const { data, error } = useMarketStats()
   const { data: health } = useHealth(deploymentConfigured)
@@ -60,7 +67,7 @@ function Terminal() {
   // Stats come from the API whenever it answers; a slow backfill only marks the indexer status as catching up.
   const indexerOnline = error ? false : data ? true : null
   const indexerHealthy = affected('indexer') ? false : indexerOnline
-  const [{ view, proof, hash }, setRoute] = useState(getRoute)
+  const [{ view, proof, hash, trader }, setRoute] = useState(getRoute)
   const mobile = useMobileLayout()
   const [sheet, setSheet] = useState(false)
   // Phone styles also reach dialogs and popovers, which render outside the app root.
@@ -96,6 +103,7 @@ function Terminal() {
         <Notices app={app} />
         <main id="main" tabIndex={-1} className="m-view" data-tab={tab}>
           {view === 'Leaderboard' ? <><MoreBack title="Leaderboard" /><div className="m-page"><LeaderboardView app={app} /></div></>
+            : view === 'Trader' && trader ? <><MoreBack title="Trader" /><div className="m-page"><TraderProfile key={trader} app={app} wallet={trader} /></div></>
             : view === 'Proofs' ? <>{proof?.kind === 'list' && <MoreBack title="Proofs" />}<div className="m-page"><ProofsView app={app} route={proof} /></div></>
             : tab === 'chart' ? <><ChartPane app={app} feedDegraded={feedDegraded} /><MarketBar app={app} stats={stats} indexerOnline={indexerOnline} /></>
             : tab === 'trade' ? <Ticket app={app} />
@@ -111,6 +119,7 @@ function Terminal() {
         }} />}
         <MobileTabBar tab={tab} positions={app.positions.length} />
         {trading && <TicketSheet app={app} open={sheet} onOpenChange={setSheet} />}
+        <ShareHost />
       </div>
     )
   }
@@ -137,9 +146,10 @@ function Terminal() {
         </>
       ) : (
         <main id="main" tabIndex={-1} className="secondary-view">
-          {view === 'Leaderboard' ? <LeaderboardView app={app} /> : <ProofsView app={app} route={proof} />}
+          {view === 'Leaderboard' ? <LeaderboardView app={app} /> : view === 'Trader' && trader ? <TraderProfile key={trader} app={app} wallet={trader} /> : <ProofsView app={app} route={proof} />}
         </main>
       )}
+      <ShareHost />
       <StatusBar app={app} stats={stats} indexerOnline={indexerHealthy} feedDegraded={feedDegraded} keeperDegraded={affected('keeper')} />
     </div>
   )

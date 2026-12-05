@@ -193,3 +193,7 @@
   .tab-strip .rt-TabsList { padding-inline: 12px 28px; gap: 12px; }
   .tab-content > .trades { height: 240px; }
 }
+.share-dialog { background: var(--panel); border: 1px solid var(--rule-strong); }
+.share-preview { margin-top: 12px; border: 1px solid var(--rule); border-radius: var(--radius, 4px); overflow: hidden; aspect-ratio: 1200 / 630; background: var(--ground); }
+.share-preview canvas { display: block; width: 100%; height: auto; opacity: 0; transition: opacity 120ms; }
+.share-preview[data-ready] canvas { opacity: 1; }

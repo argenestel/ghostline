@@ -44,12 +44,12 @@ Later:
 - [ ] Limit orders: only on the Phoenix (mainnet) path, not paper_perps
 
 ## P3: Growth loops
-- [ ] Trader profiles from the leaderboard (open positions, recent trades)
-- [ ] Alerts: stop fired, near liquidation, price level (browser notifications)
-- [ ] Weekly trading seasons on the leaderboard (volume and PnL, people only), with countdown and past winners
-- [ ] Shareable PnL card (image + link) after closing a trade, with the zero-leak proof; links carry a referral code
-- [ ] Referrals: `?ref=` recorded by the indexer; referrer leaderboard
-- [ ] Points for volume and private-stop use, shown in the header and leaderboard
+- [x] Trader profiles from the leaderboard (open positions, recent trades)
+- [x] Alerts: stop fired, near liquidation, price level (browser notifications)
+- [x] Weekly trading seasons on the leaderboard (volume and PnL, people only), with countdown and past winners
+- [x] Shareable PnL card (image + link) after closing a trade, with the zero-leak proof; links carry a referral code
+- [x] Referrals: `?ref=` recorded by the indexer; referrer leaderboard
+- [x] Points for volume and private-stop use, shown in the header and leaderboard
 
 ## P4: Speed, quality, insight
 - [ ] SOL-PERP spread review (25 bps half-spread is wide); show spread cost per market

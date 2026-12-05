@@ -53,6 +53,8 @@ export function tradeRows(fills: FillRec[], query: FillQuery) {
       id: fill.sig, t: fill.t, sig: fill.sig.split(":")[0], market: symbol, trader: fill.trader, owner,
       bot: bots.get(fill.trader) ?? null, side: fill.side === 0 ? "buy" : "sell", size: sizeOf(fill),
       price: fill.price, notional: notional(fill), pnl: fill.pnl ?? null, via: fill.via, closes,
+      // On a flip, only the prior position's size closes (and carries the realized PnL).
+      closedSize: closes ? Math.min(fill.lots, Math.abs(previous)) / 1_000 : 0,
       // Non-liquidation fills have no separate fee. Older liquidations did not retain the collected penalty.
       fee: fill.fee ?? (fill.via === "liquidation" ? null : 0),
     });

@@ -1,3 +1,5 @@
+import { traderHref } from '../growth'
+import { short } from '../format'
 import { useState } from 'react'
 import { Flex, ScrollArea, Skeleton, Text, Tooltip } from '@radix-ui/themes'
 import { Eye, ListOrdered, LockKeyhole, TriangleAlert } from 'lucide-react'
@@ -33,7 +35,9 @@ export function Trades() {
           <ol className="trades-list" aria-label="Recent trades" aria-live="off">
             {trades.map((trade) => (
               <li key={trade.sig + trade.t} className="trade-row" data-side={trade.side} data-new={trade.t > since || undefined}>
-                <a href={explorerTx(trade.sig)} target="_blank" rel="noreferrer" title={`${trade.side === 'buy' ? 'Buy' : 'Sell'} ${size(trade.size)} ${market().ticker} at ${px(trade.price)}${isDevnet && trade.bot ? ` · ${trade.bot} (bot)` : ''}${trade.closes ? ' · closing' : ''}`}>
+                {/* People's trades open their profile; bot trades open the transaction. */}
+                <a {...(isDevnet && !trade.bot && trade.owner ? { href: traderHref(trade.owner) } : { href: explorerTx(trade.sig), target: '_blank', rel: 'noreferrer' })}
+                  title={`${trade.side === 'buy' ? 'Buy' : 'Sell'} ${size(trade.size)} ${market().ticker} at ${px(trade.price)}${isDevnet && trade.bot ? ` · ${trade.bot} (bot)` : ''}${trade.closes ? ' · closing' : ''}${isDevnet && !trade.bot && trade.owner ? ` · trader ${short(trade.owner)}` : ''}`}>
                   <span className="trade-price">{px(trade.price)}</span>
                   <span className="trade-size"><ViaIcon trade={trade} />{size(trade.size)}</span>
                   <span className="trade-time">{time(trade.t)}</span>

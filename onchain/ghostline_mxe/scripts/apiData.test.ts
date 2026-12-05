@@ -32,7 +32,7 @@ test("trade queries accept account and wallet keys, and use the full indexed his
   ]);
   assert.deepEqual(rows[0], {
     id: "btc-flip:1", t: 3, sig: "btc-flip", market: "BTC", trader: "btc-account", owner: owner.toBase58(),
-    bot: null, side: "sell", size: 8, price: 100_000_000, notional: 800, pnl: 12_000_000, via: "order", closes: true, fee: 0,
+    bot: null, side: "sell", size: 8, price: 100_000_000, notional: 800, pnl: 12_000_000, via: "order", closes: true, closedSize: 2, fee: 0,
   });
   assert.deepEqual(tradeRows(fills, { ...query, market: "BTC", limit: 1 }).map(({ sig }) => sig), ["btc-flip"]);
   assert.deepEqual(tradeRows(fills, { ...query, wallet: "btc-account", walletMarkets: new Map() }).map(({ sig }) => sig), ["btc-flip", "btc-open"]);

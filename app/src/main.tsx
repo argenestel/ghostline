@@ -4,6 +4,8 @@ import '@fontsource-variable/instrument-sans'
 import './brand.css'
 import Root from './Root'
 import { initAnalytics } from './analytics'
+import { captureReferral } from './growth'
 
 initAnalytics()
+captureReferral()
 createRoot(document.getElementById('root')!).render(<StrictMode><Root /></StrictMode>)

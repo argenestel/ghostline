@@ -14,6 +14,7 @@ import { market as currentMarket, offeredMarkets } from '../markets'
 import { partialCloseLots, projectOrder, projectReverse, quote, type PositionAction } from '../orderMath'
 import { trackFills, trackWalletStep } from '../analytics'
 import { addPendingFill } from '../pendingFills'
+import { submitReferral } from '../growth'
 import { useOneClick } from './useOneClick'
 
 const listed = offeredMarkets().map((instrument) => ({ instrument, address: marketPda(instrument.symbol) }))
@@ -121,6 +122,7 @@ export function useShroudEngine() {
   const utcDay = new Date(now).toISOString().slice(0, 10)
   useEffect(() => {
     if (ownerKey && deploymentConfigured) trackWalletStep('connect', currentMarket().symbol, ownerKey, utcDay)
+    if (ownerKey && deploymentConfigured) submitReferral(ownerKey)
   }, [ownerKey, utcDay])
   useEffect(() => {
     if (!isDevnet || !snapshot || snapshot.wallet !== ownerKey) return

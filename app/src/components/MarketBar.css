@@ -1,6 +1,6 @@
 .market-bar {
   display: grid;
-  grid-template-columns: max-content max-content minmax(0, 1fr);
+  grid-template-columns: max-content max-content minmax(0, 1fr) max-content;
   align-items: center;
   column-gap: clamp(18px, 2vw, 32px);
   min-height: 62px;
@@ -276,3 +276,16 @@
   .market-picker-name > span { max-width: 100%; line-height: 13px; }
   .market-picker-row { min-height: 34px; }
 }
+
+/* Price alerts */
+.market-alerts { justify-self: end; }
+.alerts-trigger { position: relative; }
+.alerts-count { position: absolute; top: -2px; right: -4px; min-width: 15px; height: 15px; padding: 0 3px; border-radius: 8px; background: var(--private); color: var(--ground); font-size: 10px; font-weight: 700; line-height: 15px; text-align: center; }
+.alerts-popover { display: grid; gap: 12px; width: min(300px, calc(100vw - 20px)); background: var(--panel); border: 1px solid var(--rule-strong); }
+.alerts-form { display: grid; gap: 8px; }
+.alerts-form .decimal-field { --text-field-height: 36px; background: var(--ground); }
+.alerts-list { display: grid; gap: 2px; margin: 0; padding: 0; list-style: none; border-top: 1px solid var(--rule); padding-top: 8px; }
+.alerts-list li { display: flex; align-items: center; justify-content: space-between; font-size: 13px; font-variant-numeric: tabular-nums; }
+.alerts-switch { display: flex; align-items: center; justify-content: space-between; gap: 12px; padding-top: 10px; border-top: 1px solid var(--rule); cursor: pointer; }
+.toast-action-row { display: flex; align-items: center; justify-content: space-between; gap: 10px; }
+.m-view .market-bar .market-alerts { display: flex; justify-content: flex-end; margin-top: 4px; }

@@ -7,10 +7,11 @@ import { dollars, money } from '../format'
 import { loadReceipt, stopStatusLabel } from '../ghost'
 import { closeLabel, hasLiveStop, positionActionReason, type MarketAccount } from '../hooks/useShroudEngine'
 import type { Shroud } from '../hooks/useShroud'
-import { notifications } from '../notifications'
 import { INITIAL_MARGIN, notionalUsd, partialCloseLots, type PositionAction } from '../orderMath'
 import { liqPrice, unrealized } from '../venue'
-import { marketProofHref, newerProof } from '../proofRoute'
+import { shareLink } from '../growth'
+import type { ShareTrade } from '../shareCard'
+import { openShare } from './ShareDialog'
 import { PrivateStopEditor } from './PrivateStopEditor'
 
 export function Positions({ app }: { app: Shroud }) {
@@ -77,7 +78,11 @@ export function Positions({ app }: { app: Shroud }) {
               </PrivateStopEditor>}
             </Table.Cell>
             <Table.Cell onClick={(event) => event.stopPropagation()}>
-              <PositionActions key={`${trader.address}:${trader.sequence}:${active}`} app={app} row={row} />
+              <PositionActions key={`${trader.address}:${trader.sequence}:${active}`} app={app} row={row} share={isDevnet && mark ? {
+                market: instrument.label, side: positionLong ? 'Long' : 'Short', pnl, roe: entryMargin ? pnl / entryMargin * 100 : null,
+                entry: px(trader.entry, instrument), exit: px(mark, instrument), exitLabel: 'Mark', leverage: rowEquity > 0 ? notional / rowEquity : null,
+                privateStop: false, link: shareLink(owner?.toBase58()),
+              } : null} />
             </Table.Cell>
           </Table.Row>
         })}</Table.Body>
@@ -91,7 +96,7 @@ export function Positions({ app }: { app: Shroud }) {
   )
 }
 
-function PositionActions({ app, row }: { app: Shroud; row: MarketAccount }) {
+function PositionActions({ app, row, share }: { app: Shroud; row: MarketAccount; share: ShareTrade | null }) {
   const [confirm, setConfirm] = useState<{ action: PositionAction; until: number } | null>(null)
   useEffect(() => {
     if (!confirm) return
@@ -100,16 +105,6 @@ function PositionActions({ app, row }: { app: Shroud; row: MarketAccount }) {
   }, [confirm])
   const trader = row.trader!
   const active = hasLiveStop(row)
-  const copy = async () => {
-    const url = new URL(window.location.href)
-    url.searchParams.set('market', row.instrument.symbol)
-    url.hash = '#trade'
-    const proofs = row.instrument === currentMarket() && app.scanned.proofs ? app.proofs : await row.ghost.fetchAllProofs(true).catch(() => [])
-    const latest = proofs.reduce<(typeof proofs)[number] | undefined>((newest, proof) =>
-      proof.trader.equals(trader.address) && newerProof(proof, newest) ? proof : newest, undefined)
-    try { await navigator.clipboard.writeText(latest ? marketProofHref(row.instrument.symbol, latest.index) : url.href); notifications.show({ message: 'Link copied', color: 'long' }) }
-    catch { notifications.show({ message: 'Could not copy link.', color: 'short' }) }
-  }
   return <Flex gap="1" align="center" wrap="wrap" className="position-actions">
     {([25, 50, 100, 'reverse'] as const).map((action) => {
       const reverse = action === 'reverse'
@@ -131,7 +126,7 @@ function PositionActions({ app, row }: { app: Shroud; row: MarketAccount }) {
         </span>
       </Tooltip>
     })}
-    <Tooltip content="Copy link"><IconButton size="1" type="button" color="gray" variant="ghost" aria-label="Copy link" onClick={() => void copy()}><Share2 size={13} /></IconButton></Tooltip>
+    {share && <Tooltip content="Share a PnL card"><IconButton size="1" type="button" color="gray" variant="ghost" aria-label="Share a PnL card" onClick={() => openShare(share)}><Share2 size={13} /></IconButton></Tooltip>}
     {confirm && <Text size="1" className="position-confirm" role="status">{confirm.action === 'reverse' ? 'Reverse' : closeLabel(row, partialCloseLots(trader.baseLots, confirm.action))} cancels your private stop. Tap Confirm within 3 s.</Text>}
   </Flex>
 }

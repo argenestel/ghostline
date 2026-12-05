@@ -64,7 +64,7 @@ export function useTrades(limit = 80) {
   return { trades: poll.data?.trades ?? null, error: poll.error }
 }
 
-export type WalletFill = Omit<Trade, 'pnl'> & { id: string; market: string | null; fee: number | null; pnl: number | null }
+export type WalletFill = Omit<Trade, 'pnl'> & { id: string; market: string | null; fee: number | null; pnl: number | null; closedSize?: number }
 export function useWalletFills(wallet: string | undefined, symbol: string) {
   const poll = usePoll<{ trades: WalletFill[] }>(wallet ? `/trades?trader=${encodeURIComponent(wallet)}&market=${encodeURIComponent(symbol)}&limit=150` : null, 5_000)
   const fills = poll.data?.trades ?? null
