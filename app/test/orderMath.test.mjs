@@ -2,7 +2,7 @@ import assert from 'node:assert/strict'
 import { test } from 'node:test'
 import {
   breakevenTrigger, clampLeverageTarget, exitPnl, leverageChipReason, LEVERAGE_FLOOR_HINT,
-  lotsForLeverage, OPPOSITE_LEVERAGE_HINT, partialCloseLots,
+  fitsInitialMargin, fitToMargin, lotsForLeverage, OPPOSITE_LEVERAGE_HINT, partialCloseLots,
   projectOrder, projectReverse, quote, withdrawableCents,
 } from '../src/orderMath.ts'
 
@@ -98,4 +98,16 @@ test('withdrawable rounds required margin up in lot scale and keeps exact PnL at
   const fractional = { baseLots: 1, entry: mark - 10, collateral: 20_000 }
   assert.equal(withdrawableCents(fractional, mark + 1), 1)
   assert.equal(withdrawableCents({ ...fractional, entry: mark + 1 }, mark), 0)
+})
+
+test('leverage sizing never exceeds the exact on-chain initial margin (adding to a short)', () => {
+  const account = { baseLots: -5_000, entry: 100_000_001, collateral: 100_009_756 }
+  const mark = 100_000_001
+  const fill = quote(mark, 25, 1)
+  const equity = account.collateral / 1e6
+  const raw = lotsForLeverage(10, equity, account.baseLots, 1, mark, fill)
+  const fitted = fitToMargin(account, 1, raw, fill, mark)
+  assert.ok(fitted <= raw)
+  assert.ok(fitsInitialMargin(account, 1, fitted, fill, mark))
+  assert.ok(!fitsInitialMargin(account, 1, fitted + 1, fill, mark) || fitted === raw)
 })

@@ -2,12 +2,10 @@ import { useId, useState, type ReactElement } from 'react'
 import { Button, Checkbox, Flex, Heading, Popover, SegmentedControl, Text, Tooltip } from '@radix-ui/themes'
 import { MICRO, solFeeReason } from '../config'
 import { money } from '../format'
-import { loadReceipt } from '../ghost'
-import { STOP_PRESETS, useStopDraft } from '../hooks/useOrderTicket'
+import { STOP_PRESETS, usePositionStopDraft } from '../hooks/useOrderTicket'
 import { hasLiveStop, KEEPER_TOPUP, type MarketAccount } from '../hooks/useShroudEngine'
 import type { Shroud } from '../hooks/useShroud'
 import { breakevenTrigger } from '../orderMath'
-import { liqPrice } from '../venue'
 import { Choice, DecimalField } from './Controls'
 
 export function StopFields({ draft, referenceLabel, breakeven }: { draft: Shroud['orderStop']; referenceLabel: string; breakeven?: string }) {
@@ -64,18 +62,24 @@ export function PrivateStopEditor({ app, row, children }: { app: Shroud; row: Ma
   )
 }
 
-export function InlineStopEditor({ app, row, onDone }: { app: Shroud; row: MarketAccount; onDone?: () => void }) {
-  return <Editor key={`${row.venue.trader.toBase58()}:${row.trader?.positionEpoch}`} app={app} row={row} onDone={onDone} />
+type EditorProps = { app: Shroud; row: MarketAccount; onDone?: () => void }
+type PositionDraft = Shroud['positionStop']
+
+export function InlineStopEditor({ app, row, onDone, draft }: EditorProps & { draft?: PositionDraft }) {
+  const key = `${row.venue.trader.toBase58()}:${row.trader?.positionEpoch}`
+  return draft ? <Editor key={key} app={app} row={row} onDone={onDone} draft={draft} />
+    : <EditorWithLocalDraft key={key} app={app} row={row} onDone={onDone} />
 }
 
-function Editor({ app, row, onDone }: { app: Shroud; row: MarketAccount; onDone?: () => void }) {
-  const { trader, stop, market, instrument } = row
+function EditorWithLocalDraft({ app, row, onDone }: EditorProps) {
+  const draft = usePositionStopDraft(row, app)
+  return <Editor app={app} row={row} onDone={onDone} draft={draft} />
+}
+
+function Editor({ app, row, onDone, draft }: EditorProps & { draft: PositionDraft }) {
+  const { trader, market, instrument } = row
   const [topUp, setTopUp] = useState(false)
   const live = hasLiveStop(row)
-  const receipt = row.pending?.stop?.kind === 'arming' ? row.pending.stop : live && stop ? loadReceipt(stop) : null
-  const draft = useStopDraft({ lots: trader?.baseLots ?? 0, reference: market?.mark ?? 0, entry: trader?.entry ?? 0,
-    liquidation: trader && market ? liqPrice(trader, market.maintenanceBps) : null, preset: app.stopPreset, slip: app.stopSlippage,
-    instrument, initial: live ? receipt : undefined, halfSpreadBps: market?.halfSpreadBps })
   const breakeven = trader?.entry && market ? (breakevenTrigger(trader.entry, trader.baseLots > 0, market.halfSpreadBps, instrument.priceDecimals) / MICRO).toFixed(instrument.priceDecimals) : undefined
   const reason = app.busy ? 'Transaction pending.' : app.configured !== true ? 'Private stops are unavailable.'
     : row.stale ? 'Wait for a current mark.' : solFeeReason(app.balance) || draft.validation
@@ -86,8 +90,8 @@ function Editor({ app, row, onDone }: { app: Shroud; row: MarketAccount; onDone?
   return (
     <>
       {onDone && <Heading size="3">{live ? 'Edit private stop' : 'Add private stop'}</Heading>}
-      {live && !receipt && <Text size="1" className="muted">Trigger is encrypted; this device has no copy. Enter a new trigger.</Text>}
-      <StopFields draft={{ ...draft, applyPreset: (pct) => { app.setStopPreset(pct); draft.resetTrigger() }, setSlip: app.setStopSlippage }} referenceLabel="mark" breakeven={breakeven} />
+      {live && !draft.hasReceipt && <Text size="1" className="muted">Trigger is encrypted; this device has no copy. Enter a new trigger.</Text>}
+      <StopFields draft={draft} referenceLabel="mark" breakeven={breakeven} />
       {app.canTopUpKeeper && <Text as="label" size="1" className="reduce-only muted"><Checkbox size="1" color="gray" checked={topUp} onCheckedChange={(value) => setTopUp(value === true)} /> Add {KEEPER_TOPUP} SOL to in-tab keeper</Text>}
       <Button type="button" data-stop-submit color="cyan" size="1" disabled={!!reason} onClick={() => void submit()}>{app.busy ? 'Transaction pending…' : live ? 'Update private stop' : 'Arm private stop'}</Button>
       {reason && <Text size="1" className="muted" role="status">{reason}</Text>}

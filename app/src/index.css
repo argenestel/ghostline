@@ -73,7 +73,6 @@ svg { flex-shrink: 0; }
   background: color-mix(in srgb, var(--amber-9) 7%, var(--panel));
 }
 .notices .rt-CalloutText { font-size: 13px; line-height: 18px; }
-.notice-info { display: inline-flex; margin-inline-start: 6px; vertical-align: middle; }
 .secondary-view {
   flex: 1;
   min-width: 0;
@@ -89,12 +88,25 @@ svg { flex-shrink: 0; }
   min-width: 0;
   min-height: 0;
   grid-template-columns: minmax(0, 1fr) clamp(246px, 18.2vw, 304px) clamp(328px, 23vw, 384px);
-  grid-template-rows: minmax(0, 2.1fr) minmax(0, 1fr);
+  grid-template-rows: minmax(0, 1fr) clamp(150px, 23vh, 210px);
   grid-template-areas: 'chart book ticket' 'bottom bottom ticket';
 }
+.degraded-banner { flex: none; display: flex; align-items: center; gap: 9px; padding: 6px 16px; color: var(--amber-11); font-size: 12px; line-height: 1.45; background: color-mix(in srgb, var(--amber-9) 7%, var(--panel)); border-bottom: 1px solid var(--rule); }
+.degraded-banner[data-tone='neutral'] { color: var(--muted); background: var(--panel); }
+.degraded-banner > svg { flex: none; }
+.degraded-banner > button { flex: none; margin-inline-start: auto; }
 .terminal > * { min-width: 0; min-height: 0; }
 .chart-frame { flex: 1; position: relative; min-height: 0; }
-.chart-canvas { position: absolute; inset: 0; }
+.chart-canvas { position: absolute; inset: 0; z-index: 0; }
+.chart-ohlcv { position: absolute; top: 8px; left: 10px; right: 82px; display: flex; flex-wrap: wrap; gap: 2px 9px; pointer-events: none; width: fit-content; max-width: calc(100% - 90px); padding: 3px 5px; background: color-mix(in srgb, var(--ground) 88%, transparent); border-radius: 3px; color: var(--text); font-size: 11px; font-variant-numeric: tabular-nums; }
+.chart-ohlcv span { white-space: nowrap; }
+.chart-ohlcv b { color: var(--muted); font-weight: 500; margin-right: 3px; }
+.chart-stop-grip { position: absolute; inset: -5px 78px auto 0; height: 10px; display: flex; align-items: center; justify-content: flex-end; padding: 0 4px; border: 0; background: none; color: var(--private); cursor: ns-resize; touch-action: none; user-select: none; }
+.chart-stop-grip[hidden] { display: none; }
+.chart-stop-grip span { display: inline-flex; align-items: center; gap: 4px; padding: 4px 6px; background: var(--raised); border: 1px solid currentColor; border-radius: 3px; font-family: inherit; font-size: 11px; font-weight: 600; line-height: 1.2; white-space: nowrap; }
+.chart-stop-grip:active span { background: var(--ground); }
+.radix-themes .chart-stop-grip:focus-visible { outline: none; }
+.chart-stop-grip:focus-visible span { outline: 2px solid var(--text); outline-offset: 2px; }
 .chart-empty { position: absolute; inset: 0; pointer-events: none; }
 .chart-live { display: inline-flex; align-items: center; gap: 6px; color: var(--muted); white-space: nowrap; }
 .chart-live::before { content: ''; width: 5px; height: 5px; border-radius: 50%; background: currentColor; }
@@ -119,10 +131,12 @@ svg { flex-shrink: 0; }
 .status-venue strong { color: var(--text); font-weight: 550; }
 .status-venue > span { padding-left: 9px; border-left: 1px solid var(--rule-strong); }
 .status-services { gap: 16px; }
+.analytics-disclosure { text-decoration: underline dotted; text-underline-offset: 3px; }
 .service { gap: 5px; white-space: nowrap; }
 .service::before { content: ''; width: 7px; height: 7px; border-radius: 50%; background: var(--amber-9); }
 .service[data-state='live']::before { background: var(--long); }
 .service[data-state='down']::before { background: var(--short); }
+.service[data-state='closed']::before { background: var(--gray-8); }
 
 @media (width < 1200px) {
   .terminal { grid-template-columns: minmax(0, 1fr) 328px; grid-template-areas: 'chart ticket' 'bottom ticket'; }
@@ -145,6 +159,7 @@ svg { flex-shrink: 0; }
   .top-nav .rt-TabNavLink[data-active]::before { left: 6px; right: 6px; }
   .notices .rt-CalloutRoot { padding-inline: 12px; }
   .notices .rt-CalloutText { font-size: 12px; }
+  .degraded-banner { padding-inline: 12px; }
   .terminal { display: flex; flex-direction: column; }
   .chart-frame { flex: none; height: clamp(240px, 65vw, 330px); }
   .status-bar { flex-wrap: wrap; padding: 6px 12px max(6px, env(safe-area-inset-bottom)); gap: 4px 12px; }

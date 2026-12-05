@@ -1,12 +1,13 @@
 import { useEffect, useRef, useState, type ReactNode } from 'react'
 import { useWalletModal } from '@solana/wallet-adapter-react-ui'
 import { Badge, Button, Callout, DropdownMenu, Flex, Link, Skeleton, TabNav, Text, Tooltip } from '@radix-ui/themes'
-import { ChartNoAxesCombined, CircleAlert, Copy, Droplets, ExternalLink, Info, ListOrdered, LogOut, ShieldCheck, Wallet } from 'lucide-react'
+import { ChartNoAxesCombined, CircleAlert, Copy, Droplets, ExternalLink, ListOrdered, LogOut, ShieldCheck, Wallet } from 'lucide-react'
 import { explorerAddr, isDevnet, PRIVATE_STOPS_UNAVAILABLE } from '../config'
 import { compactUsd, short } from '../format'
 import type { Shroud } from '../hooks/useShroud'
 import type { MarketStats } from '../marketApi'
-import { feedSource, fmtPrice as px, fmtSizeUnit, LOTS_PER_UNIT, market, SESSION_NOTE } from '../markets'
+import { feedSource, fmtPrice as px, fmtSizeUnit, LOTS_PER_UNIT, market } from '../markets'
+import { marketSession } from '../marketHours'
 import { MarketPicker } from './MarketPicker'
 import { Logo } from './Logo'
 
@@ -128,29 +129,9 @@ export function MarketBar({ app, stats, indexerOnline }: { app: Shroud; stats: M
 }
 
 export function Notices({ app }: { app: Shroud }) {
-  if (!app.markStale && !app.rpcErr && app.market !== null && app.configured !== false) return null
-  const ageMinutes = app.marketObservedAt === null ? 0 : Math.max(0, Math.floor((app.now - app.marketObservedAt) / 60_000))
-  const sessionNote = SESSION_NOTE[market().kind]
+  if (app.market !== null && app.configured !== false) return null
   return (
     <Flex direction="column" className="notices" aria-live="polite">
-      {app.markStale && (
-        <Callout.Root size="1" color="amber">
-          <Callout.Icon><CircleAlert size={15} /></Callout.Icon>
-          <Callout.Text>
-            {sessionNote ? (
-              <>
-                {market().label} is paused (outside trading hours). Last mark {px(app.mark)}, {ageMinutes}m ago.
-                <Tooltip content={sessionNote}>
-                  <span className="notice-info" role="img" tabIndex={0} aria-label="Trading hours"><Info size={14} aria-hidden="true" /></span>
-                </Tooltip>
-              </>
-            ) : (
-              <>Price feed paused. Last mark {px(app.mark)}, {ageMinutes} min ago. Orders and private-stop checks resume when the next mark is published.</>
-            )}
-          </Callout.Text>
-        </Callout.Root>
-      )}
-      {app.rpcErr && <Callout.Root size="1" color="amber"><Callout.Icon><CircleAlert size={15} /></Callout.Icon><Callout.Text><Tooltip content={app.rpcErr}><Text tabIndex={0}>{isDevnet ? 'Devnet RPC' : 'RPC'} unavailable. Retrying…</Text></Tooltip></Callout.Text></Callout.Root>}
       {app.market === null && <Callout.Root size="1" color="amber"><Callout.Icon><CircleAlert size={15} /></Callout.Icon><Callout.Text>{isDevnet ? 'Devnet market' : 'Market'} unavailable.</Callout.Text></Callout.Root>}
       {app.configured === false && <Callout.Root size="1" color="amber"><Callout.Icon><CircleAlert size={15} /></Callout.Icon><Callout.Text>{PRIVATE_STOPS_UNAVAILABLE} Orders without private stops are still available when the market is open.</Callout.Text></Callout.Root>}
     </Flex>
@@ -172,9 +153,10 @@ export function Funding({ app }: { app: Shroud }) {
   )
 }
 
-export function ChartStatus({ app }: { app: Shroud }) {
+export function ChartStatus({ app, feedDegraded }: { app: Shroud; feedDegraded?: boolean }) {
   if (app.rpcErr) return <Badge color="gray" variant="soft">RPC offline</Badge>
-  if (app.markStale) return <Badge color="amber" variant="outline">Stale</Badge>
+  if (marketSession(market().kind, app.now).closed) return <Badge color="gray" variant="soft">Market closed</Badge>
+  if (app.markStale || feedDegraded) return <Badge color="amber" variant="outline">Stale</Badge>
   return (
     <Tooltip content={isDevnet ? feedSource() : 'The on-chain mark is current.'}>
       <Text size="1" className="chart-live" tabIndex={0}>Live</Text>

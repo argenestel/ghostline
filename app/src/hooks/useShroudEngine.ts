@@ -8,23 +8,30 @@ import { Ghost, loadReceipt, forgetReceipt, discardLegacyReceipts, fireExpired, 
 import { API_BASE, deploymentConfigured, isDevnet, LOTS_PER_UNIT, MICRO, ORDER_SOL_MIN, solFeeReason, units } from '../config'
 import { appendHistory, loadHistory, mergeHistory, saveHistory, seedHistory, seedReference } from '../history'
 import { errText, money, transactionError } from '../format'
-import type { LogItem, Tab } from '../types'
+import type { Tab } from '../types'
 import { fmtPrice as px, fmtSizeUnit } from '../markets'
 import { market as currentMarket, offeredMarkets } from '../markets'
 import { partialCloseLots, projectOrder, projectReverse, quote, type PositionAction } from '../orderMath'
+import { trackFills, trackWalletStep } from '../analytics'
+import { addPendingFill } from '../pendingFills'
+import { useOneClick } from './useOneClick'
 
 const listed = offeredMarkets().map((instrument) => ({ instrument, address: marketPda(instrument.symbol) }))
 type PublicMarket = { instrument: ReturnType<typeof currentMarket>; address: string; market: MarketState | null; stale: boolean }
 type StopChange = { kind: 'arming'; price: number; isTp: boolean; ctHash: string } | { kind: 'canceling' }
 type PendingPosition = { trader?: TraderState; stop?: StopChange; expires: number }
+type TransactionOptions = { quiet?: boolean; keeper?: boolean; fill?: {
+  market: string; confirm?: (signature: string) => Promise<boolean>; details?: (signature: string) => Promise<string | undefined>
+} }
 export type MarketAccount = Omit<PublicMarket, 'address'> & { venue: Venue; ghost: Ghost; trader: TraderState | null; stop: GhostStopState | null; walletTokens: number; pending?: PendingPosition }
 const isLive = (stop: GhostStopState | null) => !!stop && LIVE.includes(stop.status)
 export const hasLiveStop = (row: MarketAccount) => row.pending?.stop ? row.pending.stop.kind === 'arming' : isLive(row.stop)
 const pendingStopAt = (pending: PendingPosition, stop: GhostStopState | null, now: number) => {
   const change = pending.stop
+  if (!change || now >= pending.expires) return
   // A confirmed arm supersedes any intermediate stop account, including a canceled one.
-  if (change?.kind === 'arming') return !stop || hex(stop.ctHash) !== change.ctHash ? change : undefined
-  return change?.kind === 'canceling' && now < pending.expires && isLive(stop) ? change : undefined
+  if (change.kind === 'arming') return !stop || hex(stop.ctHash) !== change.ctHash ? change : undefined
+  return isLive(stop) ? change : undefined
 }
 
 export const positionActionReason = (row: MarketAccount, action: PositionAction, slip: number, balance: number | null, busy: string | null) => {
@@ -108,10 +115,21 @@ export function useShroudEngine() {
   const [slot, setSlot] = useState(0)
   const [busy, setBusy] = useState<string | null>(null)
   const [keeperWorking, setKeeperWorking] = useState(false)
-  const [log, setLog] = useState<LogItem[]>([])
   const [keeperOn, setKeeperOn] = useState(true)
   const [pendingAt, setPendingAt] = useState<number | null>(null)
   const [now, setNow] = useState(Date.now)
+  const utcDay = new Date(now).toISOString().slice(0, 10)
+  useEffect(() => {
+    if (ownerKey && deploymentConfigured) trackWalletStep('connect', currentMarket().symbol, ownerKey, utcDay)
+  }, [ownerKey, utcDay])
+  useEffect(() => {
+    if (!isDevnet || !snapshot || snapshot.wallet !== ownerKey) return
+    const funded = snapshot.accounts.find((row) => (row.trader?.collateral ?? 0) > 0)
+    if (funded) trackWalletStep('funded', funded.instrument.symbol, snapshot.wallet, utcDay)
+    // The venue's trade counter includes order, stop and liquidation fills.
+    trackFills(snapshot.wallet, new Map(snapshot.accounts.map(({ instrument, trader }) =>
+      [instrument.symbol, trader?.trades ?? 0])))
+  }, [snapshot, ownerKey, utcDay])
   const marketAccounts = polledAccounts.map((row) => {
     const stored = optimistic[row.venue.trader.toBase58()]
     if (!stored) return row
@@ -139,8 +157,6 @@ export function useShroudEngine() {
   const keeperRetries = useRef(new Map<string, KeeperRetry>())
   const lastMarkSlot = useRef<number | null>(null)
   const collateralMints = useRef(new Map<string, MarketState['mint']>())
-
-  const push = useCallback((text: string, sig?: string, err = false) => setLog((items) => [{ t: Date.now(), text, sig, err }, ...items].slice(0, 80)), [])
 
   useEffect(() => {
     if (!deploymentConfigured) return
@@ -337,9 +353,9 @@ export function useShroudEngine() {
     let disposed = false
     if (deploymentConfigured && import.meta.env.VITE_RPC_URL) void seedHistory(venue).then((seed) => {
       if (!disposed && seed.length) setHistory((points) => saveHistory(mergeHistory(seed, points)))
-    }).catch((error: unknown) => { if (!disposed) push(`Could not load older mark events. ${errText(error)}`, undefined, true) })
+    }).catch(() => { /* The chart can still use indexed history and new marks. */ })
     return () => { disposed = true }
-  }, [venue, push])
+  }, [venue])
 
   useEffect(() => {
     const previous = previousStop.current
@@ -357,61 +373,55 @@ export function useShroudEngine() {
     } else if (stop.status === 1 && (previous.status === 2 || stop.lastCheckSlot > previous.lastCheckSlot)) {
       recordKeeperFailure(keeperRetries.current, checkKey)
     }
-    if (previous.status !== stop.status) {
-      setPendingAt(null)
-      if (previous.status === 2 && stop.status === 1) {
-        push(stop.checks > previous.checks
-          ? `Checked privately at ${px(stop.lastCheckMark)}. The stop did not fire.`
-          : 'The private check did not complete. The stop is armed.')
-      } else if (stop.status === 3) {
-        push(`Private stop fired at ${px(stop.firedMark)}.`)
-      } else if (stop.status === 4) {
-        push(`Private stop closed the position at ${px(stop.execPrice)}.`)
-      } else if (stop.status === 6) {
-        push(fireExpired(stop, slot) ? 'Private stop retired after the fire expired without a fill.' : 'Private stop retired.')
-      }
-    }
-  }, [observedStop, slot, push])
+    if (previous.status !== stop.status) setPendingAt(null)
+  }, [observedStop])
 
   /** Automatic keeper transactions use their own lane and do not toast. */
-  const run = useCallback(async (label: string, action: () => Promise<string>, quiet = false, details?: (signature: string) => Promise<string | undefined>, keeperLane = quiet) => {
+  const run = useCallback(async (label: string, action: () => Promise<string>, { quiet = false, keeper = false, fill }: TransactionOptions = {}) => {
     if (!owner) return
-    const lane = keeperLane ? keeperBusy : busyRef
+    const lane = keeper ? keeperBusy : busyRef
     if (lane.current) return
     lane.current = true
-    if (keeperLane) setKeeperWorking(true)
+    if (keeper) setKeeperWorking(true)
     else setBusy(label)
     const id = quiet ? undefined : notifications.show({ title: 'Transaction pending', message: `${label} · Approve in your wallet if prompted, then wait for confirmation.`, autoClose: false, allowClose: false })
     try {
       const signature = await action()
+      if (fill && signature) {
+        const record = () => addPendingFill(owner.toBase58(), fill.market, signature, label)
+        if (fill.confirm) {
+          void fill.confirm(signature).then((confirmed) => { if (confirmed) record() }).catch(() => undefined)
+        } else record()
+      }
       refresh.current?.()
-      const confirmed = (description: string) => {
-        if (id !== undefined) notifications.update({
+      if (id !== undefined) {
+        const confirmed = (description: string) => notifications.update({
           id, title: 'Confirmed',
           message: createElement('span', null, description, signature ? ' · ' : '', signature ? transactionLink(signature) : null),
           autoClose: 6000, allowClose: true, color: 'long',
         })
+        confirmed(label)
+        // Log decoding can lag confirmation. Release the trading lane before reading the fill.
+        if (fill?.details && signature) void fill.details(signature).then((details) => {
+          if (details && notifications.isActive(id)) confirmed(`${label} · ${details}`)
+        }).catch(() => undefined)
       }
-      confirmed(label)
-      // Log decoding can lag confirmation; it must not hold the wallet lane or the next trade.
-      if (details && signature) void details(signature).catch(() => undefined).then((fill) => {
-        const description = fill ? `${label} · ${fill}` : label
-        if (fill && id !== undefined && notifications.isActive(id)) confirmed(description)
-        push(description, signature)
-      })
-      else push(label, signature || undefined)
       return { signature }
     } catch (error) {
       const message = transactionError(error)
-      push(`${label} failed. ${errText(error)}`, undefined, true)
-      if (id) notifications.update({ id, title: 'Transaction failed', message, autoClose: false, allowClose: true, color: 'short' })
+      if (id !== undefined) notifications.update({ id, title: 'Transaction failed', message, autoClose: false, allowClose: true, color: 'short' })
       return { error: message }
     } finally {
       lane.current = false
-      if (keeperLane) setKeeperWorking(false)
+      if (keeper) setKeeperWorking(false)
       else setBusy(null)
     }
-  }, [owner, push])
+  }, [owner])
+  const stopExecutionFill = useCallback(() => ({
+    market: currentMarket().symbol,
+    // Only a confirmed venue fill warrants a pending history row for an execution.
+    confirm: async (signature: string) => !!await venue.confirmedFill(signature),
+  }), [venue])
   const runKeeper = useCallback((stop: GhostStopState, action: KeeperAction, label: string, submit: () => Promise<string>, automatic = false) => {
     if (keeperBusy.current) return
     const key = `${keeperStopKey(stop)}:${action}`
@@ -432,8 +442,8 @@ export function useShroudEngine() {
         recordKeeperFailure(keeperRetries.current, key)
         throw error
       }
-    }, automatic, undefined, true)
-  }, [run])
+    }, { quiet: automatic, keeper: true, fill: action === 'execute' ? stopExecutionFill() : undefined })
+  }, [run, stopExecutionFill])
   const send = useCallback((instructions: TransactionInstruction[]) => provider.sendAndConfirm(new Transaction().add(...instructions)), [provider])
   const privateCheck = useCallback(() => { setPendingAt(Date.now()); return ghost.check() }, [ghost])
   /** Orders and private checks need a mark newer than the market's staleness window. */
@@ -442,6 +452,7 @@ export function useShroudEngine() {
   const pos = me?.baseLots ?? 0
   const delegated = !!me && me.positionAuthority.equals(ghost.delegate)
   const live = !!here && hasLiveStop(here)
+  const oneClick = useOneClick({ owner, venue, provider, symbol: currentMarket().symbol, slot, me, live, run, send })
   const stopMatchesPosition = !!pos && (pendingStop?.kind === 'arming' || !!(stop && live && me && delegated && (pos > 0) === stop.armedIsLong && me.positionEpoch === stop.armedEpoch))
   const pendingTimedOut = !!config && !!stop && stop.status === 2 && slot > stop.pendingSince + config.pendingTimeoutSlots
   const canCheckStop = !pendingStop && !!config && !!configured && !!stop && (stop.status === 1 || pendingTimedOut) && stopMatchesPosition &&
@@ -525,14 +536,15 @@ export function useShroudEngine() {
     const cancel = (reverse || lots === size) && hasLiveStop(row)
     const projected = projectOrder(trader, side, lots, quote(market.mark, market.halfSpreadBps, side), market.mark)
     return run(reverse ? `Reverse ${instrument.label} ${side === 1 ? 'long' : 'short'}` : closeLabel(row, lots), async () => {
-      const instructions: TransactionInstruction[] = []
-      if (cancel) instructions.push(await ghost.cancelIx())
-      instructions.push(await venue.orderIx(side, lots, market.mark, !reverse, slip))
-      const signature = await send(instructions)
+      const order = { side, lots, mark: market.mark, reduceOnly: !reverse, slip } as const
+      // One-click covers the selected market only; other markets' rows and stop cancels use the wallet.
+      const signature = venue.market.equals(oneClick.marketAddress)
+        ? await oneClick.sendOrder(order, cancel ? [await ghost.cancelIx()] : [])
+        : await send([...(cancel ? [await ghost.cancelIx()] : []), await venue.orderIx(side, lots, market.mark, !reverse, slip)])
       if (cancel && stop) forgetReceipt(stop)
       showConfirmedPosition(trader, projected, cancel ? { kind: 'canceling' } : undefined)
       return signature
-    }, false, (signature) => fillDetails(signature, row, projected.closedLots))
+    }, { fill: { market: instrument.symbol, details: (signature) => fillDetails(signature, row, projected.closedLots) } })
   }
   const keeperTopUp = () => isDevnet && owner && keeperKey ? SystemProgram.transfer({
     fromPubkey: owner, toPubkey: keeperKey.publicKey, lamports: KEEPER_TOPUP * LAMPORTS_PER_SOL,
@@ -577,7 +589,7 @@ export function useShroudEngine() {
     if (!stop || !canExecuteStop) return
     const label = 'Submitted the reduce-only close'
     const execute = () => ghost.execute(stop)
-    return isDevnet ? runKeeper(stop, 'execute', label, execute) : run(label, execute)
+    return isDevnet ? runKeeper(stop, 'execute', label, execute) : run(label, execute, { fill: stopExecutionFill() })
   }
   const retireNow = () => {
     if (!stop || !canRetireStop) return
@@ -597,10 +609,10 @@ export function useShroudEngine() {
   return {
     wallet, disconnect, connecting, mode, owner, venue, ghost, provider,
     tab, setTab, balance, keeperBal, market, marketObservedAt, configured, me, stop, natives, proofs, proofRefreshing, bots, botsReady, markStale,
-    allTraders, allPrivateStops, scanned, scanErrors, history, rpcErr, slot, busy, keeperWorking, log, keeperOn, setKeeperOn, pendingAt, now,
+    allTraders, allPrivateStops, scanned, scanErrors, history, rpcErr, slot, busy, keeperWorking, keeperOn, setKeeperOn, pendingAt, now,
     mark, live, receipt, stopFired, stopTrigger, stopReached, pos, liq, upnl, delegated, oi, livePrivateStops, liveNatives,
     canCheckStop, canExecuteStop, canRetireStop, stopMatchesPosition,
-    run, send, changePosition, replaceStop, withdraw, deposit, claim, fundKeeper, canTopUpKeeper, fillDetails,
+    run, send, oneClick, changePosition, replaceStop, withdraw, deposit, claim, fundKeeper, canTopUpKeeper, fillDetails,
     marketAccounts, publicMarkets, here, positions, pendingStop, showConfirmedPosition,
     checkNow, executeNow, retireNow, cancelStop, revoke, clearStop, copyAddress,
   }

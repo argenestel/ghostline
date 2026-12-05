@@ -1,11 +1,10 @@
 import { useEffect, useState } from 'react'
-import type { TransactionInstruction } from '@solana/web3.js'
 import { isDevnet, LOTS_PER_UNIT, MICRO, PRIVATE_STOPS_UNAVAILABLE, solFeeReason, units } from '../config'
-import { forgetReceipt } from '../ghost'
+import { forgetReceipt, loadReceipt } from '../ghost'
 import { liqPrice } from '../venue'
-import type { ShroudEngine } from './useShroudEngine'
+import { hasLiveStop, type MarketAccount, type ShroudEngine } from './useShroudEngine'
 import { fmtPrice as px, market as currentMarket, type Market } from '../markets'
-import { clampLeverageTarget, exitPnl, isOppositeSide, leverageChipReason, LEVERAGE_FLOOR_HINT, lotsForLeverage, notionalUsd, OPPOSITE_LEVERAGE_HINT, projectOrder, quote } from '../orderMath'
+import { clampLeverageTarget, exitPnl, isOppositeSide, leverageChipReason, LEVERAGE_FLOOR_HINT, fitToMargin, lotsForLeverage, notionalUsd, OPPOSITE_LEVERAGE_HINT, projectOrder, quote } from '../orderMath'
 
 export const SIZE_PRESETS = [25, 50, 75, 100] as const
 export const LEVERAGE_CHIPS = [1, 2, 5, 10] as const
@@ -27,21 +26,34 @@ function usePreference<T extends string | number>(key: string, choices: readonly
   return [value, update] as const
 }
 
-export function useStopDraft({ lots, reference, entry, liquidation, preset, slip, instrument, initial, halfSpreadBps = 0 }: {
+/** USD text that converts back to exactly `lots` at `fill`: cents when they round-trip, more decimals otherwise. */
+function usdForLots(lots: number, fill: number) {
+  const usd = notionalUsd(lots, fill)
+  for (let decimals = 2; decimals <= 8; decimals++) {
+    const text = usd.toFixed(decimals)
+    if (Math.round(Number(text) * LOTS_PER_UNIT * MICRO / fill) === lots) return text
+  }
+  return String(usd)
+}
+
+function useStopDraft({ lots, reference, entry, liquidation, preset, slip, instrument, initial, scope, halfSpreadBps = 0 }: {
   lots: number; reference: number; entry: number; liquidation: number | null; preset: number; slip: number; instrument: Market
   initial?: { price: number; isTp: boolean } | null
+  scope?: string
   halfSpreadBps?: number
 }) {
-  type TriggerDraft = { kind: 'sl' | 'tp'; manual: string | null; manualLong: boolean }
+  type TriggerDraft = { kind: 'sl' | 'tp'; manual: string | null; manualLong: boolean; scope?: string }
   const [edited, setEdited] = useState<TriggerDraft | null>(null)
   const [focused, setFocused] = useState<TriggerDraft | null>(null)
   const long = lots > 0
   const initialPrice = initial ? initial.price / MICRO : 0
   const display = initialPrice.toFixed(instrument.priceDecimals)
-  const baseline: TriggerDraft = { kind: initial?.isTp ? 'tp' : 'sl', manualLong: long,
+  const baseline: TriggerDraft = { kind: initial?.isTp ? 'tp' : 'sl', manualLong: long, scope,
     manual: initial ? (Number(display) === initialPrice ? display : String(initialPrice)) : initial === null ? '' : null }
   // Follow a new receipt only when it won't overwrite a focused input or a local edit.
-  const { kind, manual, manualLong } = edited ?? focused ?? baseline
+  const local = edited?.scope === scope ? edited : null
+  const focus = focused?.scope === scope ? focused : null
+  const { kind, manual, manualLong } = local ?? focus ?? baseline
   const below = kind === 'sl' ? long : !long
   const presetPct = manual !== null && long === manualLong ? null : preset
   const trigger = presetPct === null ? manual ?? '' : reference
@@ -54,16 +66,38 @@ export function useStopDraft({ lots, reference, entry, liquidation, preset, slip
     ? `Liquidation (${px(liquidation, instrument)}) may occur before this stop executes.` : ''
   const validation = !price ? 'Enter a trigger price.' : !validPrice ? 'Enter a valid trigger price.'
     : !valid ? `Trigger must be ${below ? 'below' : 'above'} ${px(reference, instrument)}.` : ''
-  const setTrigger = (value: string) => setEdited({ kind, manual: value, manualLong: long })
-  const resetTrigger = () => setEdited({ kind, manual: null, manualLong: long })
-  const restoreTrigger = () => {
-    if (focused) setFocused(baseline)
-    setEdited(kind === baseline.kind ? null : { kind, manual: null, manualLong: long })
+  const setTrigger = (value: string, type = kind) => setEdited({ kind: type, manual: value, manualLong: long, scope })
+  const resetTrigger = () => setEdited({ kind, manual: null, manualLong: long, scope })
+  /** Undo an in-progress edit: back to `snapshot` (taken when the edit began) or to the saved trigger. */
+  const restoreTrigger = (snapshot: TriggerDraft | null = null) => {
+    if (focus) setFocused(baseline)
+    setEdited(snapshot)
   }
-  return { kind, setKind: (value: 'sl' | 'tp') => setEdited({ kind: value, manual: null, manualLong: long }), trigger, setTrigger,
-    focusTrigger: () => setFocused(focused ?? baseline), blurTrigger: () => setFocused(null), restoreTrigger,
-    markSaved: () => setEdited((current) => current === edited ? null : current),
+  return { kind, setKind: (value: 'sl' | 'tp') => setEdited({ kind: value, manual: null, manualLong: long, scope }), trigger, setTrigger,
+    focusTrigger: () => setFocused(focus ?? baseline), blurTrigger: () => setFocused(null), restoreTrigger, snapshot: () => edited,
+    // A focused input keeps showing the saved value, not the pre-edit snapshot, until the receipt catches up.
+    markSaved: () => { if (focus && local) setFocused(local); setEdited((current) => current === local ? null : current) },
     price, valid, reference, presetPct, resetTrigger, below, slip, impact, liquidationWarning, validation }
+}
+
+type StopPreferences = {
+  stopPreset: typeof STOP_PRESETS[number]
+  setStopPreset: (value: typeof STOP_PRESETS[number]) => void
+  stopSlippage: number
+  setStopSlippage: (value: number) => void
+}
+
+export function usePositionStopDraft(row: MarketAccount | undefined, preferences: StopPreferences) {
+  const { trader, stop, market, instrument = currentMarket() } = row ?? {}
+  const { stopPreset, setStopPreset, stopSlippage, setStopSlippage } = preferences
+  const live = !!row && hasLiveStop(row)
+  const receipt = row?.pending?.stop?.kind === 'arming' ? row.pending.stop : live && stop ? loadReceipt(stop) : null
+  const draft = useStopDraft({ lots: trader?.baseLots ?? 0, reference: market?.mark ?? 0, entry: trader?.entry ?? 0,
+    liquidation: trader && market ? liqPrice(trader, market.maintenanceBps) : null, preset: stopPreset, slip: stopSlippage,
+    instrument, initial: live ? receipt : undefined, halfSpreadBps: market?.halfSpreadBps,
+    scope: trader ? `${trader.address}:${trader.positionEpoch}` : undefined })
+  return { ...draft, hasReceipt: !!receipt,
+    applyPreset: (value: typeof STOP_PRESETS[number]) => { setStopPreset(value); draft.resetTrigger() }, setSlip: setStopSlippage }
 }
 
 export function useOrderTicket(engine: ShroudEngine, setupComplete: boolean) {
@@ -92,7 +126,9 @@ export function useOrderTicket(engine: ShroudEngine, setupComplete: boolean) {
   const bid = market ? quote(mark, market.halfSpreadBps, 1) : 0
   const fill = side === 0 ? ask : bid
   const opposite = isOppositeSide(pos, side)
-  const buyingPowerLots = opposite ? (fill ? Math.abs(pos) : 0) : reduceOnly ? 0 : lotsForLeverage(10, equity, pos, side, mark, fill)
+  const marginTrader = { baseLots: pos, entry: me?.entry ?? 0, collateral: mathCollateral }
+  const sizeFor = (target: number) => fitToMargin(marginTrader, side, lotsForLeverage(target, equity, pos, side, mark, fill), fill, mark)
+  const buyingPowerLots = opposite ? (fill ? Math.abs(pos) : 0) : reduceOnly ? 0 : sizeFor(10)
   const defaultLots = Math.round(Number(instrument.defaultSize) * LOTS_PER_UNIT)
   const manualLots = manual !== null ? Number(manual) * (unit === 'base' ? LOTS_PER_UNIT : fill > 0 ? LOTS_PER_UNIT * MICRO / fill : 0) : 0
   const currentLeverage = equity > 0 ? notionalUsd(pos, mark) / equity : 0
@@ -102,7 +138,7 @@ export function useOrderTicket(engine: ShroudEngine, setupComplete: boolean) {
   const rawTarget = selection && 'leverage' in selection ? selection.leverage : null
   const leverageTarget = rawTarget === null || opposite ? null : clampLeverageTarget(rawTarget, currentLeverage)
   const leverageHint = opposite ? OPPOSITE_LEVERAGE_HINT : rawTarget !== null && rawTarget < currentLeverage ? LEVERAGE_FLOOR_HINT : ''
-  const selectedLots = selection ? ('leverage' in selection ? (leverageTarget === null ? 0 : lotsForLeverage(leverageTarget, equity, pos, side, mark, fill))
+  const selectedLots = selection ? ('leverage' in selection ? (leverageTarget === null ? 0 : sizeFor(leverageTarget))
     : buyingPowerLots ? Math.max(1, Math.round(buyingPowerLots * selection.percent / 100)) : 0) : null
   const proposedLots = selectedLots ?? fixedLots ?? defaultLots
   const roundedLots = Math.round(manual !== null ? manualLots : opposite ? Math.min(Math.abs(pos), proposedLots) : proposedLots) || 0
@@ -120,8 +156,21 @@ export function useOrderTicket(engine: ShroudEngine, setupComplete: boolean) {
   const liqAfter = immediateLiquidation ? null : liquidation
   const cancelPrivateStop = live && (!pos || Math.sign(afterLots) !== Math.sign(pos))
   const attachStop = attach && (!live || !pos) && afterLots !== 0 && !reduceOnly && (!pos || stopMode === 'order')
+  const protectPosition = !!pos && (live || stopMode === 'position')
   const orderDraft = useStopDraft({ lots: afterLots, reference: fill, entry: projection.entry, liquidation: liqAfter, preset: stopPreset, slip: stopSlippage, instrument, halfSpreadBps: market?.halfSpreadBps })
   const orderStop = { ...orderDraft, applyPreset: (value: typeof STOP_PRESETS[number]) => { setStopPreset(value); orderDraft.resetTrigger() }, setSlip: setStopSlippage }
+  // A close or flip (from the ticket, Positions, a stop or liquidation) ends the position these settings were for.
+  const positionSign = Math.sign(pos)
+  const [lastSign, setLastSign] = useState(positionSign)
+  if (positionSign !== lastSign) {
+    setLastSign(positionSign)
+    if (lastSign !== 0) {
+      setReduce(false)
+      if (sizing && 'percent' in sizing) { setSizing(null); setFixedLots(0) }
+      orderDraft.resetTrigger()
+    }
+  }
+  const positionStop = usePositionStopDraft(engine.here, { stopPreset, setStopPreset, stopSlippage, setStopSlippage })
   const [suggestedFor, setSuggestedFor] = useState('')
   const [edited, setEdited] = useState(false)
   const owner = engine.owner?.toBase58() ?? ''
@@ -146,7 +195,7 @@ export function useOrderTicket(engine: ShroudEngine, setupComplete: boolean) {
     setEdited(true)
     if (manual !== null && manual.trim() && !oversized && fill) {
       // Preserve an explicitly typed flip, even when its displayed unit changes.
-      if (opposite && lots > Math.abs(pos)) setManual(unit === 'base' ? notionalUsd(lots, fill).toFixed(2) : String(lots / LOTS_PER_UNIT))
+      if (opposite && lots > Math.abs(pos)) setManual(unit === 'base' ? usdForLots(lots, fill) : String(lots / LOTS_PER_UNIT))
       else { setFixedLots(lots); setManual(null) }
     }
     saveUnit(unit === 'base' ? 'USD' : 'base')
@@ -197,16 +246,17 @@ export function useOrderTicket(engine: ShroudEngine, setupComplete: boolean) {
   const submitOrder = () => {
     if (submitReason) return
     return run(submitLabel, async () => {
-      const instructions: TransactionInstruction[] = []
-      if (cancelPrivateStop) instructions.push(await ghost.cancelIx())
-      instructions.push(await venue.orderIx(side, lots, mark, reduceOnly || (opposite && lots <= Math.abs(pos)), slippage))
+      const order = { side, lots, mark, reduceOnly: reduceOnly || (opposite && lots <= Math.abs(pos)), slip: slippage } as const
       let armed: Awaited<ReturnType<typeof ghost.armIxs>> | undefined
+      let signature: string
       if (attachStop) {
         const expectedEpoch = me && pos && Math.sign(afterLots) === Math.sign(pos) ? me.positionEpoch : null
         armed = await ghost.armIxs(orderStop.price, orderStop.kind === 'tp', afterLots > 0, orderStop.slip, expectedEpoch)
-        instructions.push(...armed.ixs)
+        signature = await send([...(cancelPrivateStop ? [await ghost.cancelIx()] : []), await venue.orderIx(side, lots, mark, order.reduceOnly, slippage), ...armed.ixs])
+      } else {
+        // Plain orders may use one-click; a stop cancel forces the wallet.
+        signature = await engine.oneClick.sendOrder(order, cancelPrivateStop ? [await ghost.cancelIx()] : [])
       }
-      const signature = await send(instructions)
       if (cancelPrivateStop && stop) forgetReceipt(stop)
       armed?.save()
       if (me) engine.showConfirmedPosition(me, projection, armed
@@ -214,11 +264,11 @@ export function useOrderTicket(engine: ShroudEngine, setupComplete: boolean) {
         : cancelPrivateStop ? { kind: 'canceling' } : undefined)
       setEdited(true)
       return signature
-    }, false, (signature) => fillDetails(signature, engine.here, projection.closedLots))
+    }, { fill: { market: instrument.symbol, details: (signature) => fillDetails(signature, engine.here, projection.closedLots) } })
   }
 
   return { side, setSide, size, setSize, unit, setUnit, attach, setAttach: (value: boolean) => { setEdited(true); setAttach(value) }, attachStop,
-    stopMode, setStopMode, orderStop, stopPreset, setStopPreset, stopSlippage, setStopSlippage,
+    stopMode, setStopMode, protectPosition, orderStop, positionStop, stopPreset, setStopPreset, stopSlippage, setStopSlippage,
     lots, collateral, equity, fill, ask, bid, notional, leverage, leverageReason, leverageHint, leverageTarget, currentLeverage, opposite, setLeverage, clearPressedLeverage, setPercent, sizing: selection, buyingPowerLots, oversized, afterLots, marginUsed, freeMargin, liqAfter,
     immediateLiquidation, slippage, setSlippage, reduceOnly, setReduceOnly, submitReason, submitLabel, cancelPrivateStop,
     needsWallet, needsCollateral, suggested, submitOrder, clearTicket,

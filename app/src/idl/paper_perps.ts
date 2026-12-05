@@ -58,6 +58,66 @@ export type PaperPerps = {
       "args": []
     },
     {
+      "name": "closeSession",
+      "docs": [
+        "The trader authority can close anytime. Anyone can close once the session expires."
+      ],
+      "discriminator": [
+        68,
+        114,
+        178,
+        140,
+        222,
+        38,
+        248,
+        211
+      ],
+      "accounts": [
+        {
+          "name": "trader",
+          "relations": [
+            "session"
+          ]
+        },
+        {
+          "name": "session",
+          "writable": true,
+          "pda": {
+            "seeds": [
+              {
+                "kind": "const",
+                "value": [
+                  115,
+                  101,
+                  115,
+                  115,
+                  105,
+                  111,
+                  110
+                ]
+              },
+              {
+                "kind": "account",
+                "path": "trader"
+              }
+            ]
+          }
+        },
+        {
+          "name": "authority",
+          "writable": true,
+          "relations": [
+            "trader"
+          ]
+        },
+        {
+          "name": "caller",
+          "signer": true
+        }
+      ],
+      "args": []
+    },
+    {
       "name": "crankNativeStop",
       "discriminator": [
         133,
@@ -611,6 +671,91 @@ export type PaperPerps = {
       "args": []
     },
     {
+      "name": "openSession",
+      "docs": [
+        "Open or replace the trader's market-order session. A zero top-up skips the transfer.",
+        "A zero lots budget allows unlimited lots over the lifetime of the session."
+      ],
+      "discriminator": [
+        130,
+        54,
+        124,
+        7,
+        236,
+        20,
+        104,
+        104
+      ],
+      "accounts": [
+        {
+          "name": "trader"
+        },
+        {
+          "name": "authority",
+          "writable": true,
+          "signer": true,
+          "relations": [
+            "trader"
+          ]
+        },
+        {
+          "name": "session",
+          "writable": true,
+          "pda": {
+            "seeds": [
+              {
+                "kind": "const",
+                "value": [
+                  115,
+                  101,
+                  115,
+                  115,
+                  105,
+                  111,
+                  110
+                ]
+              },
+              {
+                "kind": "account",
+                "path": "trader"
+              }
+            ]
+          }
+        },
+        {
+          "name": "sessionKey",
+          "writable": true,
+          "signer": true
+        },
+        {
+          "name": "systemProgram",
+          "address": "11111111111111111111111111111111"
+        }
+      ],
+      "args": [
+        {
+          "name": "key",
+          "type": "pubkey"
+        },
+        {
+          "name": "ttlSlots",
+          "type": "u64"
+        },
+        {
+          "name": "maxLotsPerOrder",
+          "type": "u64"
+        },
+        {
+          "name": "topUpLamports",
+          "type": "u64"
+        },
+        {
+          "name": "lotsBudget",
+          "type": "u64"
+        }
+      ]
+    },
+    {
       "name": "placeMarketOrder",
       "docs": [
         "Immediate-or-cancel market order. `flags & REDUCE_ONLY` makes it reduce-only."
@@ -648,6 +793,83 @@ export type PaperPerps = {
         },
         {
           "name": "baseLots",
+          "type": "u64"
+        },
+        {
+          "name": "priceLimit",
+          "type": "u64"
+        },
+        {
+          "name": "flags",
+          "type": "u8"
+        }
+      ]
+    },
+    {
+      "name": "placeMarketOrderSession",
+      "docs": [
+        "Immediate-or-cancel market order authorized by an active trading session."
+      ],
+      "discriminator": [
+        142,
+        151,
+        46,
+        158,
+        108,
+        148,
+        199,
+        210
+      ],
+      "accounts": [
+        {
+          "name": "market",
+          "relations": [
+            "trader"
+          ]
+        },
+        {
+          "name": "trader",
+          "writable": true,
+          "relations": [
+            "session"
+          ]
+        },
+        {
+          "name": "session",
+          "writable": true,
+          "pda": {
+            "seeds": [
+              {
+                "kind": "const",
+                "value": [
+                  115,
+                  101,
+                  115,
+                  115,
+                  105,
+                  111,
+                  110
+                ]
+              },
+              {
+                "kind": "account",
+                "path": "trader"
+              }
+            ]
+          }
+        },
+        {
+          "name": "signer",
+          "signer": true
+        }
+      ],
+      "args": [
+        {
+          "name": "side",
+          "type": "u8"
+        },
+        {
+          "name": "lots",
           "type": "u64"
         },
         {
@@ -1080,6 +1302,19 @@ export type PaperPerps = {
       ]
     },
     {
+      "name": "session",
+      "discriminator": [
+        243,
+        81,
+        72,
+        115,
+        214,
+        188,
+        72,
+        144
+      ]
+    },
+    {
       "name": "trader",
       "discriminator": [
         74,
@@ -1229,6 +1464,56 @@ export type PaperPerps = {
       "code": 6018,
       "name": "mathOverflow",
       "msg": "The arithmetic result is out of range"
+    },
+    {
+      "code": 6019,
+      "name": "sessionTtlTooLong",
+      "msg": "The session TTL exceeds seven days of slots"
+    },
+    {
+      "code": 6020,
+      "name": "sessionTopUpTooLarge",
+      "msg": "The session fee top-up cannot exceed 0.02 SOL"
+    },
+    {
+      "code": 6021,
+      "name": "sessionExpired",
+      "msg": "The trading session has expired"
+    },
+    {
+      "code": 6022,
+      "name": "sessionOrderTooLarge",
+      "msg": "The order size exceeds the session's per-order cap"
+    },
+    {
+      "code": 6023,
+      "name": "sessionTtlTooShort",
+      "msg": "The session TTL must be at least 150 slots"
+    },
+    {
+      "code": 6024,
+      "name": "invalidSessionKey",
+      "msg": "The session key must be a system-owned account with no data"
+    },
+    {
+      "code": 6025,
+      "name": "sessionTopUpBelowRentMinimum",
+      "msg": "The session fee top-up must leave the key rent-exempt with room for fees"
+    },
+    {
+      "code": 6026,
+      "name": "sessionRateLimited",
+      "msg": "Only one order per slot is allowed for this session"
+    },
+    {
+      "code": 6027,
+      "name": "sessionBudgetExhausted",
+      "msg": "The order size exceeds the session's remaining lots budget"
+    },
+    {
+      "code": 6028,
+      "name": "sessionStopActive",
+      "msg": "The session cannot trade while a private stop is active"
     }
   ],
   "types": [
@@ -1428,6 +1713,56 @@ export type PaperPerps = {
           },
           {
             "name": "active",
+            "type": "bool"
+          },
+          {
+            "name": "bump",
+            "type": "u8"
+          }
+        ]
+      }
+    },
+    {
+      "name": "session",
+      "type": {
+        "kind": "struct",
+        "fields": [
+          {
+            "name": "trader",
+            "type": "pubkey"
+          },
+          {
+            "name": "key",
+            "type": "pubkey"
+          },
+          {
+            "name": "expiresSlot",
+            "type": "u64"
+          },
+          {
+            "name": "maxLotsPerOrder",
+            "type": "u64"
+          },
+          {
+            "name": "createdSlot",
+            "type": "u64"
+          },
+          {
+            "name": "nextOrderSlot",
+            "docs": [
+              "First slot the next order may land in: one order per slot, and 0 for a session that has not traded."
+            ],
+            "type": "u64"
+          },
+          {
+            "name": "lotsBudget",
+            "type": "u64"
+          },
+          {
+            "name": "hasLotsBudget",
+            "docs": [
+              "A capped session keeps this flag set when its remaining budget reaches zero."
+            ],
             "type": "bool"
           },
           {

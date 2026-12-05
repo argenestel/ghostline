@@ -1,17 +1,22 @@
 import { isIP } from 'node:net'
 
+export function vercelProxyHeaders(req) {
+  // Only Vercel's deployed edge may assert this header. Never mount the function behind a generic proxy.
+  const vercelEdge = process.env.VERCEL === '1' && ['production', 'preview'].includes(process.env.VERCEL_ENV)
+  const token = process.env.STARTER_PROXY_TOKEN?.trim()
+  const forwarded = req.headers['x-vercel-forwarded-for']
+  const ip = typeof forwarded === 'string' ? forwarded.split(',')[0].trim() : undefined
+  if (!vercelEdge || !token || !ip || !isIP(ip) || ip.includes('%')) return
+  // Funnel may rewrite X-Forwarded-For with its peer (Vercel's) address, so carry the client IP in our own header too.
+  return { 'x-shroud-starter-proxy': token, 'x-forwarded-for': ip, 'x-shroud-client-ip': ip }
+}
+
 export function proxyStarter(method, path) {
   return async (req, res) => {
     const deadline = Date.now() + 20_000
     res.setHeader('cache-control', 'no-store')
-    // Only Vercel's deployed edge may assert this header. Never mount the function behind a generic proxy.
-    const vercelEdge = process.env.VERCEL === '1' && ['production', 'preview'].includes(process.env.VERCEL_ENV)
-    const token = process.env.STARTER_PROXY_TOKEN?.trim()
-    const forwarded = req.headers['x-vercel-forwarded-for']
-    const ip = typeof forwarded === 'string' ? forwarded.split(',')[0].trim() : undefined
-    if (!vercelEdge || !token || !ip || !isIP(ip) || ip.includes('%')) {
-      return res.status(403).json({ eligible: false, reason: 'forbidden' })
-    }
+    const proxyHeaders = vercelProxyHeaders(req)
+    if (!proxyHeaders) return res.status(403).json({ eligible: false, reason: 'forbidden' })
     if (req.method !== method) {
       res.setHeader('allow', method)
       return res.status(405).json({ eligible: false, reason: 'method_not_allowed' })
@@ -36,7 +41,7 @@ export function proxyStarter(method, path) {
     }
     try {
       const headers = {
-        'content-type': 'application/json', 'x-shroud-starter-proxy': token, 'x-forwarded-for': ip,
+        'content-type': 'application/json', ...proxyHeaders,
         'x-shroud-starter-deadline': String(deadline),
       }
       const url = new URL(path, process.env.SHROUD_API || 'https://shroud-api.tail1be00b.ts.net')

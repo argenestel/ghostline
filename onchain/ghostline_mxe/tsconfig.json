@@ -6,5 +6,8 @@
     "module": "commonjs",
     "target": "es2020",
     "esModuleInterop": true
+  },
+  "ts-node": {
+    "moduleTypes": { "../../app/src/browserErrors.ts": "cjs", "../../app/src/marketHours.ts": "cjs" }
   }
 }

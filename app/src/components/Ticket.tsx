@@ -1,7 +1,7 @@
 import { useEffect, useState } from 'react'
 import { Badge, Button, Checkbox, Dialog, Flex, Heading, SegmentedControl, Slider, Switch, Text, Tooltip } from '@radix-ui/themes'
 import { useWalletModal } from '@solana/wallet-adapter-react-ui'
-import { ArrowDownRight, ArrowUpRight, Keyboard, LockKeyhole, Wallet } from 'lucide-react'
+import { ArrowDownRight, ArrowUpRight, Keyboard, LockKeyhole, Wallet, Zap } from 'lucide-react'
 import { isDevnet } from '../config'
 import { notionalUsd } from '../orderMath'
 import { dollars } from '../format'
@@ -31,7 +31,7 @@ export function Ticket({ app }: { app: Shroud }) {
     size="1" color="gray" min={0} max={10} step={0.1} disabled={!canSize} onPointerDown={app.clearPressedLeverage}
     value={[sliderValue]} onValueChange={([next]) => setLeverage(next)} />
   const checking = !app.pendingStop && live && stop?.status === 2
-  const protectPosition = !!pos && (live || app.stopMode === 'position')
+  const { protectPosition } = app
   const spread = app.market?.halfSpreadBps
 
   useEffect(() => {
@@ -125,6 +125,7 @@ export function Ticket({ app }: { app: Shroud }) {
           <Flex justify="between" align="center" gap="2">
             <Text as="label" htmlFor="order-slippage" className="label">Market slippage</Text><Choice id="order-slippage" value={String(app.slippage)} onChange={(next) => app.setSlippage(Number(next))} options={SLIPPAGE_OPTIONS} />
           </Flex>
+          <OneClickRow app={app} />
           {!!pos && <Text as="label" size="1" className="reduce-only"><Checkbox size="1" color="gray" checked={app.reduceOnly} onCheckedChange={(next) => app.setReduceOnly(next === true)} /> Reduce-only</Text>}
           <section className="private-ticket" data-active={attach || live || undefined} aria-labelledby="private-ticket-title">
             <Flex justify="between" align="center" gap="2">
@@ -142,7 +143,7 @@ export function Ticket({ app }: { app: Shroud }) {
             {protectPosition && app.here ? <>
               {checking && stop && <Text className="private" size="1">Checking privately · ~{Math.max(0, Math.floor((app.slot - stop.pendingSince) * 0.4))}s</Text>}
               {live && !app.stopMatchesPosition && <Text size="1" className="muted">The position changed; this stop can no longer execute.</Text>}
-              <InlineStopEditor key={app.owner?.toBase58()} app={app} row={app.here} />
+              <InlineStopEditor app={app} row={app.here} draft={app.positionStop} />
             </> : attachStop ? <StopFields draft={orderStop} referenceLabel="estimated fill" />
                 : attach && <Text size="1" className="muted">No stop is added to a reduce-only or closing order.</Text>}
           </section>
@@ -164,3 +165,34 @@ export function Ticket({ app }: { app: Shroud }) {
     </aside>
   )
 }
+
+const timeLeft = (hours: number) => hours >= 1 ? `${Math.floor(hours)}h left` : `${Math.max(1, Math.ceil(hours * 60))}m left`
+
+/** Devnet one-click trading: market orders signed by a session key kept in this browser. */
+function OneClickRow({ app }: { app: Shroud }) {
+  const one = app.oneClick
+  if (!one.available || !app.me) return null
+  const busy = !!app.busy
+  const note = !one.active ? null
+    : app.live || one.delegated ? 'Orders use your wallet while a private stop holds the position.'
+    : app.attachStop ? 'Orders that arm a private stop still use your wallet.'
+    : null
+  return <div className="one-click" data-active={one.active || undefined}>
+    {one.active ? <Flex justify="between" align="center" gap="2">
+      <Text size="1" className="one-click-status"><Zap size={13} aria-hidden="true" /> One-click on · {timeLeft(one.hoursLeft)}</Text>
+      <Flex gap="3" align="center">
+        {one.low && <Button size="1" variant="ghost" disabled={busy} onClick={() => void one.topUp()}>Top up fees</Button>}
+        <Button size="1" variant="ghost" color="gray" disabled={busy} onClick={() => void one.disable()}>Turn off</Button>
+      </Flex>
+    </Flex> : <Flex justify="between" align="center" gap="2">
+      <Flex align="center" gap="1">
+        <Text as="label" size="1" htmlFor="one-click-toggle" className="label">One-click trading</Text>
+        <Help label="About one-click trading" text={`One wallet approval lets a key kept in this browser place market orders on ${market().label} for 24 hours, without a wallet prompt. It sends 0.01 devnet SOL for fees. It cannot deposit, withdraw or change private stops.`} />
+      </Flex>
+      <Switch id="one-click-toggle" size="1" checked={false} disabled={busy || app.live}
+        title={app.live ? 'Unavailable while a private stop is armed' : undefined} onCheckedChange={(on) => { if (on) void one.enable() }} />
+    </Flex>}
+    {note && <Text as="p" size="1" className="muted">{note}</Text>}
+  </div>
+}
+

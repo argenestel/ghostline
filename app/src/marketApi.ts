@@ -3,7 +3,7 @@ import { useEffect, useState } from 'react'
 import { API_BASE, deploymentConfigured } from './deployment'
 import { market } from './markets'
 
-export type Timeframe = 60 | 300 | 900 | 3600
+export type Timeframe = 60 | 300 | 900 | 3600 | 14400
 export type Candle = { t: number; o: number; h: number; l: number; c: number; v: number; vb: number; vs: number; n: number; first?: number; ref?: true }
 export type Via = 'order' | 'private-stop' | 'public-stop' | 'liquidation'
 export type Trade = {
@@ -64,9 +64,30 @@ export function useTrades(limit = 80) {
   return { trades: poll.data?.trades ?? null, error: poll.error }
 }
 
+export type WalletFill = Omit<Trade, 'pnl'> & { id: string; market: string | null; fee: number | null; pnl: number | null }
+export function useWalletFills(wallet: string | undefined, symbol: string) {
+  const poll = usePoll<{ trades: WalletFill[] }>(wallet ? `/trades?trader=${encodeURIComponent(wallet)}&market=${encodeURIComponent(symbol)}&limit=150` : null, 5_000)
+  const fills = poll.data?.trades ?? null
+  // Indexers that predate the wallet endpoint can return the entire market's public tape.
+  const wrongWallet = fills?.some((fill) => !fill.id || (fill.owner !== wallet && fill.trader !== wallet))
+  return { fills: wrongWallet ? null : fills, error: poll.error || !!wrongWallet }
+}
+
+export type Degraded = { component: 'feed' | 'keeper' | 'indexer' | 'rpc'; market?: string; reason: string }
+export function useHealth(enabled: boolean) {
+  return usePoll<{ degraded?: Degraded[]; markAgeMs?: Record<string, number | null> }>(enabled ? '/health' : null, 10_000)
+}
+
+export type FunnelDay = { date: string; visit: number; connect: number; funded: number; first_trade: number; day2: number; day2Eligible: number }
+export type FunnelError = { message: string; source: string; count: number; firstSeen: string; lastSeen: string }
+export function useFunnel(enabled: boolean) {
+  return usePoll<{ funnel: FunnelDay[]; errors: FunnelError[] }>(enabled ? '/funnel?days=14' : null, 30_000)
+}
+
 export function useCandles(tf: Timeframe) {
   const poll = usePoll<{ tf: number; candles: Candle[] }>(`/candles?${q()}&tf=${tf}&limit=400`, tf === 60 ? 10_000 : 20_000)
-  return { candles: poll.data?.candles ?? null, error: poll.error, at: poll.at }
+  const candles = poll.data?.tf === tf ? poll.data?.candles ?? null : null
+  return { candles, error: poll.error || (!!poll.data && !candles), at: poll.at }
 }
 
 /** A service counts as live if it reported within `withinMs` of the API's own clock. */

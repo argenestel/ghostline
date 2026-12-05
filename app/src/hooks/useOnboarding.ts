@@ -4,6 +4,8 @@ import { API_BASE, isDevnet, solFeeReason } from '../config'
 import { notifications, transactionLink } from '../notifications'
 import { withdrawableCents } from '../orderMath'
 import { FAUCET_AMOUNT } from '../venue'
+import { trackWalletStep } from '../analytics'
+import { market as currentMarket } from '../markets'
 import type { MarketAccount, ShroudEngine } from './useShroudEngine'
 
 export const DEVNET_FAUCET = 'https://faucet.solana.com'
@@ -26,7 +28,7 @@ type Setup = { wallet: string; phase: 'preparing' | 'both' | 'register' | 'depos
 const inflight = new Map<string, Promise<Reply>>()
 const confirmedStarter = ({ signature, reason }: Reply) => !!signature && (!reason || reason === 'already_claimed')
 
-function requestStarter(wallet: string) {
+function requestStarter(wallet: string, symbol: string) {
   const ongoing = inflight.get(wallet)
   if (ongoing) return ongoing
   const request = async (path: string, init?: RequestInit): Promise<Reply> => {
@@ -42,6 +44,7 @@ function requestStarter(wallet: string) {
       .catch(() => ({ reason: 'unavailable' }) as Reply)
       .then((reply) => {
         if (reply.signature && confirmedStarter(reply)) {
+          trackWalletStep('starter', symbol, wallet)
           notifications.update({ id, title: 'Starter SOL confirmed', message: transactionLink(reply.signature), color: 'long', autoClose: 6000, allowClose: true })
         } else if (reply.reason === 'already_funded') {
           notifications.update({ id, title: 'Starter SOL ready', message: 'Your wallet already has SOL.', color: 'long', autoClose: 6000, allowClose: true })
@@ -134,7 +137,7 @@ export function useOnboarding(engine: ShroudEngine) {
   const getStarter = useCallback(() => {
     if (!wallet) return
     setStarter({ wallet, phase: 'loading' })
-    void requestStarter(wallet).then((reply) => {
+    void requestStarter(wallet, currentMarket().symbol).then((reply) => {
       if (currentWallet.current !== wallet) return
       const funded = confirmedStarter(reply) || reply.reason === 'already_funded'
       setStarter({ wallet, phase: funded ? 'ready' : 'error', reason: reply.reason, amount: reply.amountSol })

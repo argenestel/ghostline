@@ -2,23 +2,25 @@ import { useEffect, useState, useSyncExternalStore } from 'react'
 import { Callout, Link } from '@radix-ui/themes'
 import { useShroud } from './hooks/useShroud'
 import { LeaderboardView, ProofsView } from './pages/Board'
+import { FunnelView } from './pages/Funnel'
 import { Header, MarketBar, Notices } from './components/Header'
 import { ChartPane } from './components/ChartPane'
 import { MarketColumn } from './components/MarketColumn'
 import { StatusBar } from './components/StatusBar'
 import { Ticket } from './components/Ticket'
 import { BottomTabs } from './components/BottomTabs'
-import { useMarketStats } from './marketApi'
+import { DegradedBanner } from './components/DegradedBanner'
+import { useHealth, useMarketStats, type Degraded } from './marketApi'
 import { proofRoute } from './proofRoute'
 import { deploymentConfigured } from './config'
-import { useMarket } from './markets'
+import { market, useMarket } from './markets'
 
 const views = ['Trade', 'Leaderboard', 'Proofs'] as const
 
 function getRoute() {
   const hash = window.location.hash
   const proof = proofRoute(hash)
-  const view = proof ? 'Proofs' : hash === '#leaderboard' ? 'Leaderboard' : 'Trade'
+  const view = hash === '#funnel' ? 'Funnel' : proof ? 'Proofs' : hash === '#leaderboard' ? 'Leaderboard' : 'Trade'
   return { view, proof } as const
 }
 
@@ -40,8 +42,13 @@ function Terminal() {
   const app = useShroud()
   const compact = useSyncExternalStore(subscribeToMarketColumn, isCompact)
   const { data, error } = useMarketStats()
+  const { data: health } = useHealth(deploymentConfigured)
+  const degraded = health?.degraded ?? []
+  const symbol = market().symbol
+  const affected = (component: Degraded['component']) => degraded.some((item) => item.component === component && (!item.market || item.market === symbol))
+  const feedDegraded = affected('feed')
   const stats = error ? null : data
-  const indexerOnline = error ? false : data ? true : null
+  const indexerOnline = error || affected('indexer') ? false : data ? true : null
   const [{ view, proof }, setRoute] = useState(getRoute)
   useEffect(() => {
     const onHash = () => {
@@ -57,7 +64,8 @@ function Terminal() {
     <div className="app">
       <Link className="skip-link" color="gray" href="#main" onClick={(event) => { event.preventDefault(); document.getElementById('main')?.focus() }}>Skip to content</Link>
       <Header app={app} view={view} views={views} />
-      {!deploymentConfigured ? (
+      {deploymentConfigured && view === 'Trade' && <DegradedBanner app={app} problems={degraded} indexerOffline={error} />}
+      {view === 'Funnel' ? <main id="main" tabIndex={-1} className="secondary-view"><FunnelView /></main> : !deploymentConfigured ? (
         <main id="main" tabIndex={-1} className="secondary-view">
           <Callout.Root color="amber"><Callout.Text>This deployment is not configured. Trading and market data are unavailable.</Callout.Text></Callout.Root>
         </main>
@@ -65,8 +73,8 @@ function Terminal() {
         <>
           <MarketBar app={app} stats={stats} indexerOnline={indexerOnline} />
           <Notices app={app} />
-          <main id="main" tabIndex={-1} className="terminal">
-            <ChartPane app={app} />
+          <main id="main" tabIndex={-1} className="terminal" data-active-position={!!app.positions.length || app.live || undefined}>
+            <ChartPane app={app} feedDegraded={feedDegraded} />
             {!compact && <div className="desktop-book"><MarketColumn app={app} /></div>}
             <Ticket app={app} />
             <BottomTabs app={app} compact={compact} />
@@ -77,7 +85,7 @@ function Terminal() {
           {view === 'Leaderboard' ? <LeaderboardView app={app} /> : <ProofsView app={app} route={proof} />}
         </main>
       )}
-      <StatusBar app={app} stats={stats} indexerOnline={indexerOnline} />
+      <StatusBar app={app} stats={stats} indexerOnline={indexerOnline} feedDegraded={feedDegraded} keeperDegraded={affected('keeper')} />
     </div>
   )
 }

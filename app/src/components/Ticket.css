@@ -45,7 +45,7 @@
   align-content: start;
   gap: 12px;
   min-height: 0;
-  padding: 14px var(--ticket-pad) 8px;
+  padding: 14px var(--ticket-pad) 16px;
   overflow-y: auto;
   scrollbar-width: thin;
 }
@@ -201,11 +201,11 @@
   .ticket { container: order-ticket / size; }
 }
 @container order-ticket (max-height: 765px) {
-  .ticket-content { gap: 7px; padding-block: 10px 6px; }
+  .ticket-content { gap: 7px; padding-block: 10px 14px; }
   .private-ticket { gap: 5px; padding-top: 8px; }
 }
 @container order-ticket (max-height: 630px) {
-  .ticket-content { gap: 6px; padding-block: 8px 6px; }
+  .ticket-content { gap: 6px; padding-block: 8px 14px; }
   .ticket .size-field .decimal-field { --text-field-height: 36px; }
   .ticket-metrics { padding-top: 5px; }
   .ticket-metrics > div { min-height: 22px; }
@@ -223,3 +223,6 @@
   .ticket-form { height: auto; }
   .ticket-content { flex: auto; overflow: visible; }
 }
+.one-click { display: grid; gap: 4px; }
+.one-click-status { display: inline-flex; align-items: center; gap: 5px; color: var(--text); }
+.one-click-status svg { color: var(--amber-10); }

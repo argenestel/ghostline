@@ -160,6 +160,11 @@
 .sl-footer-inner { display: flex; align-items: center; justify-content: space-between; flex-wrap: wrap; gap: 8px 24px; padding-block: 18px; }
 .sl-footer .sl-brand { font-size: 21px; }
 .sl-footer nav { display: flex; flex-wrap: wrap; gap: 0 17px; }
+.sl-analytics { color: var(--sl-copy); font-size: .75rem; max-width: 34ch; }
+.sl-analytics summary { cursor: pointer; text-decoration: underline dotted; text-underline-offset: 3px; list-style: none; }
+.sl-analytics summary::-webkit-details-marker { display: none; }
+.sl-analytics summary:focus-visible { outline: 2px solid currentColor; outline-offset: 2px; border-radius: 2px; }
+.sl-analytics p { margin: 6px 0 0; line-height: 1.5; }
 
 @media (prefers-reduced-motion: no-preference) {
   .sl-chart-replaying .sl-chart-window { transform-origin: left; animation: sl-draw 1.7s linear both; }

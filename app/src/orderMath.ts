@@ -41,6 +41,25 @@ export function lotsForLeverage(target: number, equity: number, pos: number, sid
   return Math.max(0, Math.floor((target * equity - exposure) / (markPerLot + target * spreadPerLot)))
 }
 
+/** Exact on-chain initial-margin check after an order (weighted_entry floors; has_margin rounds margin up). */
+export function fitsInitialMargin(trader: Parameters<typeof projectOrder>[0], side: 0 | 1, lots: number, fill: number, mark: number) {
+  if (!lots) return true
+  const after = projectOrder(trader, side, lots, fill, mark)
+  if (!after.baseLots) return after.collateral >= 0
+  if (after.collateral < 0) return false
+  const bps = BigInt(BPS_DENOMINATOR)
+  const required = (BigInt(Math.abs(after.baseLots)) * BigInt(mark) * BigInt(INITIAL_MARGIN_BPS) + bps - 1n) / bps
+  const equity = BigInt(after.collateral) * BigInt(LOTS_PER_UNIT) + BigInt(after.baseLots) * (BigInt(mark) - BigInt(after.entry))
+  return equity >= required
+}
+
+/** The largest size ≤ `lots` that passes the exact margin check (float sizing can overshoot by a lot or two). */
+export function fitToMargin(trader: Parameters<typeof projectOrder>[0], side: 0 | 1, lots: number, fill: number, mark: number) {
+  let size = Math.max(0, Math.floor(lots))
+  for (let step = 0; size > 0 && step < 8 && !fitsInitialMargin(trader, side, size, fill, mark); step++) size--
+  return size
+}
+
 export type PositionAction = 25 | 50 | 100 | 'reverse'
 export const partialCloseLots = (baseLots: number, percent: 25 | 50 | 100) =>
   baseLots ? Math.max(1, Math.round(Math.abs(baseLots) * percent / 100)) : 0

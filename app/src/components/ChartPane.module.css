@@ -46,6 +46,7 @@
 .tools [data-state='on'] { color: var(--text); background: var(--raised); }
 .tools :global(.rt-SegmentedControlItem:focus-visible) { outline-offset: -1px; }
 .divider { height: 15px; width: 1px; background: var(--rule); flex: none; }
+.stopToggle { flex: none; min-width: 26px; }
 .status { margin-inline-start: auto; }
 
 .legend {
@@ -79,4 +80,8 @@
 @media (width < 820px) {
   .chartBar { gap: 8px; padding-inline: 10px; }
   .status { display: none; }
+}
+@media (width < 370px) {
+  .chartBar { gap: 5px; }
+  .typeLabel { display: none; }
 }

@@ -1,6 +1,8 @@
 import { useLayoutEffect } from 'react'
 import { ArrowRight, ArrowUpRight } from 'lucide-react'
 import { Logo } from '../components/Logo'
+import { ANALYTICS_DETAIL, ANALYTICS_NOTICE } from '../analytics'
+import { isDevnet } from '../deployment'
 import { useMarketList } from '../marketApi'
 import { Hero, TerminalLink } from './Hero'
 import { StopComparison } from './Diagrams'
@@ -137,6 +139,7 @@ export default function Landing() {
             <a href="#trade">Trade</a><a href="#leaderboard">Leaderboard</a><a href="#proofs">Proofs</a>
             <a href="https://github.com/argenestel/ghostline">GitHub <ArrowUpRight size={12} aria-hidden="true" /></a>
           </nav>
+          {isDevnet && <details className="sl-analytics"><summary>{ANALYTICS_NOTICE}</summary><p>{ANALYTICS_DETAIL}</p></details>}
         </div>
       </footer>
     </div>

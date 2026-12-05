@@ -215,7 +215,6 @@ async function keeper(keeperKp: Keypair) {
 
   for (;;) {
     tick++;
-    health.keeper = Date.now();
     try {
       const [marketAccounts, stops, slotNum] = await Promise.all([
         venue.account.market.fetchMultiple(marketAddresses),
@@ -368,6 +367,7 @@ async function keeper(keeperKp: Keypair) {
           }
         }
       }
+      health.keeper = Date.now();
     } catch (e) {
       log("keeper", "poll error", errText(e));
     }

@@ -4,9 +4,12 @@
 // gaps from transaction history, keeps them on disk, and serves what a trading UI needs:
 //   GET /api/markets  every listed market: mark, 24h change and volume, open interest
 //   GET /api/stats    ?market=SYM  24h change/high/low/volume, open interest by side, trader counts, service health
-//   GET /api/candles  ?market=SYM&tf=60|300|900|3600&limit=N  OHLC from on-chain marks, volume from on-chain fills
-//   GET /api/trades   ?market=SYM&limit=N  recent fills, labelled order / private stop / public stop / liquidation
+//   GET /api/candles  ?market=SYM&tf=60|300|900|3600|14400&limit=N  OHLC from on-chain marks, volume from on-chain fills
+//   GET /api/trades   ?trader=WALLET&market=SYM|all&limit=N  fills (without trader: selected market's public tape)
 //   GET /api/bots     the labelled bot accounts
+//   GET /api/health   mark ages and degraded services
+//   POST /api/event   browser usage and error events
+//   GET /api/funnel   ?days=14  anonymous daily counts and top browser errors
 // `market` is the venue symbol from app/src/markets.json (default SOL-PERP). Candles older than the first indexed mark
 // are the Phoenix mark candles the relayer follows, flagged `ref: true` with zero devnet volume.
 import * as anchor from "@anchor-lang/core";
@@ -15,17 +18,15 @@ import { appendFileSync, existsSync, mkdirSync, readFileSync, writeFileSync } fr
 import { createServer } from "node:http";
 import { join } from "node:path";
 import { setTimeout as delay } from "node:timers/promises";
-import { DEFAULT_SYMBOL, getMarketAddress, getPaperPerpsProgram, MARKETS, phoenixCandles } from "./client";
+import { DEFAULT_SYMBOL, getMarketAddress, getPaperPerpsProgram, getTraderAddress, MARKETS, phoenixCandles } from "./client";
 import { starterWallet, type Funding } from "./funding";
+import { createAnalytics, EventBodyError, eventIp, eventLimiter, parseEvent, readEvent } from "./analytics";
+import { aggregateHourly, fillStart, FOUR_HOURS, marketHealth, notional, tradeRows, traderKey, type Candle, type FillRec } from "./apiData";
 import { clientIp, readStarterWallet, StarterBodyTimeout } from "./starter";
 
-export type Via = "order" | "private-stop" | "public-stop" | "liquidation";
-/** `m` is the market symbol when known at indexing time (fill events do not carry the market). */
-export type FillRec = { t: number; sig: string; trader: string; side: 0 | 1; lots: number; price: number; remaining: number; pnl: number; via: Via; m?: string };
 /** `m` is the market symbol; records written before multi-market support have none and belong to SOL-PERP. */
 export type MarkRec = { t: number; price: number; m?: string };
 type LiqRec = { t: number; sig: string; trader: string; badDebt: number; m?: string };
-type Candle = { t: number; o: number; h: number; l: number; c: number; v: number; vb: number; vs: number; n: number; first?: number; ref?: true };
 
 /** Written by the other operator roles so /api/stats can report whether the devnet services are alive. */
 export const health = { relayer: 0, keeper: 0, bots: 0, botCount: 0, keeperChecks: 0 };
@@ -53,9 +54,13 @@ export async function startApi(connection: Connection, opts: { port: number; dat
   const horizon = Date.now() - 7 * DAY;
   // Files are in arrival order (live events interleave with backfilled history), so sort on load.
   const byTime = (a: { t: number }, b: { t: number }) => a.t - b.t;
-  const fills = load<FillRec>(files.fills).filter((f) => f.t > horizon).sort(byTime);
+  const fills = load<FillRec>(files.fills).sort(byTime);
   const marksBy = new Map<string, MarkRec[]>(MARKETS.map((m) => [m.symbol, []]));
-  for (const rec of load<MarkRec>(files.marks)) if (rec.t > horizon) marksBy.get(rec.m ?? DEFAULT_SYMBOL)?.push(rec);
+  let multiMarketSince = Infinity;
+  for (const rec of load<MarkRec>(files.marks)) {
+    if (rec.m && rec.m !== DEFAULT_SYMBOL) multiMarketSince = Math.min(multiMarketSince, rec.t);
+    if (rec.t > horizon) marksBy.get(rec.m ?? DEFAULT_SYMBOL)?.push(rec);
+  }
   for (const [symbol, list] of marksBy) marksBy.set(symbol, [...new Map(list.map((m) => [m.t, m])).values()].sort(byTime));
   const liqs = load<LiqRec>(files.liqs).filter((l) => l.t > horizon).sort(byTime);
   const seen = new Set<string>([...fills.map((f) => f.sig), ...liqs.map((l) => l.sig)]);
@@ -65,6 +70,14 @@ export async function startApi(connection: Connection, opts: { port: number; dat
   const newest = new Map<string, string | undefined>(MARKETS.map((m) => [m.symbol,
     existsSync(cursorFile(m.symbol)) ? JSON.parse(readFileSync(cursorFile(m.symbol), "utf8")).sig : undefined]));
   const startedAt = Date.now();
+  // Indexer liveness for /api/health: last live log notification and whether the startup backfill finished.
+  let liveAt = 0;
+  let backfillDone = false;
+  let analytics: ReturnType<typeof createAnalytics> | undefined;
+  const getAnalytics = () => analytics ??= createAnalytics(dataDir);
+  const allowEvent = eventLimiter();
+  const backfilledAt = new Map<string, number>();
+  let rpcAt = 0, rpcFailures = 0;
   log(`loaded ${fills.length} fills, ${[...marksBy.values()].reduce((n, l) => n + l.length, 0)} marks from ${dataDir}`);
 
   const insertSorted = <T extends { t: number }>(list: T[], rec: T) => {
@@ -79,10 +92,11 @@ export async function startApi(connection: Connection, opts: { port: number; dat
     seenTx.add(sig);
     appendFileSync(files.done, sig + "\n");
     const text = logs.join("\n");
-    const via: Via = text.includes("Instruction: ExecuteFired") ? "private-stop"
+    const via: FillRec["via"] = text.includes("Instruction: ExecuteFired") ? "private-stop"
       : text.includes("Instruction: CrankNativeStop") ? "public-stop"
       : text.includes("Instruction: Liquidate") ? "liquidation" : "order";
     let index = 0;
+    const txFills: FillRec[] = [];
     for (const event of parser.parseLogs(logs)) {
       const d = event.data as Record<string, any>;
       const name = event.name.toLowerCase();
@@ -90,6 +104,7 @@ export async function startApi(connection: Connection, opts: { port: number; dat
         const symbol = symbolOf.get(d.market.toBase58());
         if (!symbol) continue;
         const rec: MarkRec = { t: Number(d.publishTs) * 1000, price: Number(d.newMark), m: symbol };
+        if (symbol !== DEFAULT_SYMBOL) multiMarketSince = Math.min(multiMarketSince, rec.t);
         if (markTimes.has(`${symbol}:${rec.t}`)) continue;
         markTimes.add(`${symbol}:${rec.t}`);
         insertSorted(marksBy.get(symbol)!, rec);
@@ -103,17 +118,28 @@ export async function startApi(connection: Connection, opts: { port: number; dat
           remaining: Number(d.remainingBaseLots), pnl: Number(d.realizedPnl), via,
           m: traderMarket.get(d.trader.toBase58()) ?? hint,
         };
-        insertSorted(fills, rec);
-        appendFileSync(files.fills, JSON.stringify(rec) + "\n");
-        if (!traderMarket.has(rec.trader)) refreshSoon();
+        txFills.push(rec);
       } else if (name === "liquidation") {
         const symbol = symbolOf.get(d.market.toBase58());
+        const trader = d.trader.toBase58();
+        // The program emits the collected penalty just after the corresponding Fill event.
+        const fill = txFills.at(-1);
+        if (fill?.trader === trader) {
+          fill.via = "liquidation";
+          fill.m = symbol ?? fill.m;
+          if (d.penalty != null) fill.fee = Number(d.penalty);
+        }
         if (!symbol || seen.has(sig)) continue;
         seen.add(sig);
-        const rec: LiqRec = { t, sig, trader: d.trader.toBase58(), badDebt: Number(d.badDebt), m: symbol };
+        const rec: LiqRec = { t, sig, trader, badDebt: Number(d.badDebt), m: symbol };
         insertSorted(liqs, rec);
         appendFileSync(files.liqs, JSON.stringify(rec) + "\n");
       }
+    }
+    for (const rec of txFills) {
+      insertSorted(fills, rec);
+      appendFileSync(files.fills, JSON.stringify(rec) + "\n");
+      if (!traderMarket.has(rec.trader)) refreshSoon();
     }
   }
 
@@ -136,7 +162,8 @@ export async function startApi(connection: Connection, opts: { port: number; dat
       for (let attempt = 0; attempt < 4; attempt++) {
         try {
           const tx = await connection.getTransaction(s.signature, { commitment: "confirmed", maxSupportedTransactionVersion: 0 });
-          if (tx?.meta?.logMessages) ingest(s.signature, tx.meta.logMessages, (tx.blockTime ?? s.blockTime ?? Date.now() / 1000) * 1000, symbol);
+          if (!tx) throw new Error("Transaction is not available yet");
+          if (tx.meta?.logMessages && !tx.meta.err) ingest(s.signature, tx.meta.logMessages, (tx.blockTime ?? s.blockTime ?? Date.now() / 1000) * 1000, symbol);
           done.add(s.signature);
           break;
         } catch {
@@ -154,13 +181,14 @@ export async function startApi(connection: Connection, opts: { port: number; dat
       newest.set(symbol, sigs[0].signature);
       writeFileSync(cursorFile(symbol), JSON.stringify({ sig: sigs[0].signature }));
     }
+    backfilledAt.set(symbol, Date.now());
   }
 
   // Trader accounts of every market: open interest by side, owner lookup and each fill's market, refreshed every 30s.
   type TraderRow = { address: string; authority: string; lots: number; volume: number; m: string };
   let traders: TraderRow[] = [];
   const traderMarket = new Map<string, string>();
-  const marketState = new Map<string, { mark: number; markSlot: number; insurance: number; badDebt: number; halfSpreadBps: number }>();
+  const marketState = new Map<string, { mark: number; markAt: number; insurance: number; badDebt: number; halfSpreadBps: number }>();
   let refreshTimer: NodeJS.Timeout | undefined;
   /** A fill from a trader not seen yet: re-read trader accounts shortly so its market is known. */
   const refreshSoon = () => { refreshTimer ??= setTimeout(() => { refreshTimer = undefined; void refreshAccounts(); }, 3_000); };
@@ -172,7 +200,7 @@ export async function startApi(connection: Connection, opts: { port: number; dat
         venue.account.trader.all([{ dataSize: venue.account.trader.size }]), // skips old-layout trader accounts
       ]);
       ms.forEach((m, i) => {
-        if (m) marketState.set(symbols[i], { mark: m.markPrice.toNumber(), markSlot: m.markUpdatedSlot.toNumber(), insurance: m.insurance.toNumber(), badDebt: m.badDebt.toNumber(), halfSpreadBps: m.halfSpreadBps });
+        if (m) marketState.set(symbols[i], { mark: m.markPrice.toNumber(), markAt: m.markPublishTs.toNumber() * 1000, insurance: m.insurance.toNumber(), badDebt: m.badDebt.toNumber(), halfSpreadBps: m.halfSpreadBps });
       });
       traders = all.flatMap(({ publicKey, account: a }) => {
         const m = symbolOf.get(a.market.toBase58());
@@ -180,7 +208,10 @@ export async function startApi(connection: Connection, opts: { port: number; dat
         traderMarket.set(publicKey.toBase58(), m);
         return [{ address: publicKey.toBase58(), authority: a.authority.toBase58(), lots: a.baseLots.toNumber(), volume: a.volumeQuote.toNumber(), m }];
       });
+      rpcAt = Date.now();
+      rpcFailures = 0;
     } catch (e) {
+      rpcFailures++;
       log("account refresh failed", String((e as Error).message ?? e).slice(0, 100));
     }
   }
@@ -203,15 +234,19 @@ export async function startApi(connection: Connection, opts: { port: number; dat
     }
   }
 
-  const notional = (f: FillRec) => (f.lots / LOTS_PER_SOL) * (f.price / 1e6);
-
-  // A fill's market: recorded at indexing time, else its trader account's market. Fills from before multi-market
+  // The trader account resolves a fill's market when available, then fall back to the indexer's market hint. Fills before multi-market
   // support whose (old-layout) trader is no longer readable were all SOL-PERP.
-  const multiMarketSince = Math.min(...[...marksBy].filter(([symbol]) => symbol !== DEFAULT_SYMBOL).flatMap(([, list]) => list.slice(0, 1).map((m) => m.t)));
-  const fillMarket = (f: FillRec) => f.m ?? traderMarket.get(f.trader) ?? (f.t < multiMarketSince ? DEFAULT_SYMBOL : undefined);
-  const fillsOf = (symbol: string) => fills.filter((f) => fillMarket(f) === symbol);
+  const fillMarket = (f: FillRec) => traderMarket.get(f.trader) ?? f.m ?? (f.t < multiMarketSince ? DEFAULT_SYMBOL : undefined);
 
   async function candles(symbol: string, tf: number, limit: number): Promise<Candle[]> {
+    // The Phoenix reference supplies at most 500 hourly bars (~125 4h bars); asking for more only adds empty hours.
+    if (tf === FOUR_HOURS) {
+      const cap = Math.min(limit * 4 + 3, 500);
+      let hours = await candles(symbol, 3600, cap);
+      // A capped window can start mid-bucket; skip to the first 4h boundary so the oldest candle is complete.
+      if (hours.length === cap) hours = hours.slice(Math.max(0, hours.findIndex((hour) => hour.t % FOUR_HOURS === 0)));
+      return aggregateHourly(hours, limit);
+    }
     const marks = marksBy.get(symbol) ?? [];
     const ms = tf * 1000;
     // A market whose mark stopped (stock markets outside trading hours) ends at its last mark rather than padding
@@ -244,7 +279,8 @@ export async function startApi(connection: Connection, opts: { port: number; dat
     }
     // Where no on-chain mark landed for over five minutes (relayer down, or history not yet backfilled), show the
     // reference candle rather than a flat line that pretends the price stood still.
-    const refByT = new Map((await reference(symbol, tf)).map((c) => [c.t, c]));
+    const referenceBars = await reference(symbol, tf);
+    const refByT = new Map(referenceBars.map((c) => [c.t, c]));
     let lastMarkAt = -Infinity;
     for (let i = 0; i < out.length; i++) {
       if (byBucket.has(out[i].t * 1000)) { lastMarkAt = out[i].t * 1000; continue; }
@@ -252,8 +288,9 @@ export async function startApi(connection: Connection, opts: { port: number; dat
       if (ref && out[i].t * 1000 - lastMarkAt > 5 * 60_000) out[i] = { ...ref };
     }
     const index = new Map(out.map((c) => [c.t, c]));
-    for (const f of fillsOf(symbol)) {
-      if (f.t < from) continue;
+    for (let i = fillStart(fills, from); i < fills.length; i++) {
+      const f = fills[i];
+      if (fillMarket(f) !== symbol) continue;
       const c = index.get(Math.floor(f.t / ms) * ms / 1000);
       if (!c) continue;
       const v = notional(f);
@@ -261,7 +298,7 @@ export async function startApi(connection: Connection, opts: { port: number; dat
       if (f.side === 0) c.vb += v; else c.vs += v;
     }
     const firstT = out[0]?.t ?? Infinity;
-    const refs = (await reference(symbol, tf)).filter((c) => c.t < firstT && c.t * 1000 >= from);
+    const refs = referenceBars.filter((c) => c.t < firstT && c.t * 1000 >= from);
     return [...refs, ...out].slice(-limit);
   }
 
@@ -276,7 +313,7 @@ export async function startApi(connection: Connection, opts: { port: number; dat
     const state = marketState.get(symbol);
     const mine = traders.filter((t) => t.m === symbol);
     const day = marks.filter((m) => m.t >= now - DAY);
-    const dayFills = fillsOf(symbol).filter((f) => f.t >= now - DAY);
+    const dayFills = fills.slice(fillStart(fills, now - DAY)).filter((f) => fillMarket(f) === symbol);
     const bots = new Set(botRegistry().map((b) => b.trader));
     // Reference candles cover the part of the last 24 hours before the first indexed mark (new markets).
     const firstIndexed = day[0]?.t ?? Infinity;
@@ -323,14 +360,23 @@ export async function startApi(connection: Connection, opts: { port: number; dat
     });
   }
 
-  function trades(symbol: string, limit: number) {
+  function trades(symbol: string, limit: number, wallet?: PublicKey) {
     const owners = new Map(traders.map((t) => [t.address, t.authority]));
-    const names = new Map(botRegistry().map((b) => [b.trader, b.name]));
-    return fillsOf(symbol).slice(-limit).reverse().map((f) => ({
-      t: f.t, sig: f.sig.split(":")[0], trader: f.trader, owner: owners.get(f.trader) ?? null, bot: names.get(f.trader) ?? null,
-      side: f.side === 0 ? "buy" : "sell", size: f.lots / LOTS_PER_SOL, price: f.price, notional: notional(f), pnl: f.pnl,
-      via: f.via, closes: Math.abs(f.remaining) < Math.abs(f.remaining + (f.side === 0 ? -f.lots : f.lots)),
-    }));
+    const bots = new Map(botRegistry().map((b) => [b.trader, b.name]));
+    // Derive index-zero accounts even when an older layout is excluded from the live account scan.
+    const walletMarkets = new Map(wallet ? [...addressOf].map(([market, address]) =>
+      [getTraderAddress(venue.programId, address, wallet).toBase58(), market] as const) : []);
+    return tradeRows(fills, { market: symbol, limit, wallet: wallet?.toBase58(), walletMarkets, owners, bots, marketOf: fillMarket });
+  }
+
+  function healthReport() {
+    const now = Date.now();
+    const { markAgeMs, degraded } = marketHealth(now, MARKETS.map(({ symbol, kind }) => {
+      const state = marketState.get(symbol);
+      const indexed = marksBy.get(symbol)?.at(-1)?.t;
+      return { symbol, kind, listed: !!state || !!indexed, markAt: Math.max(state?.markAt ?? 0, indexed ?? 0) };
+    }), health.keeper, rpcFailures < 2 && now - (rpcAt || startedAt) < 90_000, { startedAt, liveAt, backfillDone });
+    return { ok: true, ...health, ...funding.health(), now, markAgeMs, degraded };
   }
 
   // HTTP
@@ -346,7 +392,7 @@ export async function startApi(connection: Connection, opts: { port: number; dat
       });
       res.end(JSON.stringify(body));
     };
-    const int = (name: string, def: number, max: number) => Math.max(1, Math.min(max, Number(url.searchParams.get(name) ?? def) || def));
+    const int = (name: string, def: number, max: number) => Math.max(1, Math.min(max, Math.trunc(Number(url.searchParams.get(name) ?? def)) || def));
     const symbol = url.searchParams.get("market") ?? DEFAULT_SYMBOL;
     if (starterRoute) {
       const ip = clientIp(req, proxyToken);
@@ -389,17 +435,50 @@ export async function startApi(connection: Connection, opts: { port: number; dat
       } finally { res.off("close", disconnected); }
     }
     try {
-      if (["/api/stats", "/api/candles", "/api/trades"].includes(path) && !addressOf.has(symbol)) return send(404, { error: "unknown market" });
+      if (["/api/stats", "/api/candles"].includes(path) && !addressOf.has(symbol)) return send(404, { error: "unknown market" });
       switch (path) {
         case "/api/markets": return send(200, { markets: markets() });
         case "/api/stats": return send(200, stats(symbol));
         case "/api/candles": {
-          const tf = [60, 300, 900, 3600].includes(Number(url.searchParams.get("tf"))) ? Number(url.searchParams.get("tf")) : 60;
+          const requested = Number(url.searchParams.get("tf"));
+          const tf = [60, 300, 900, 3600, FOUR_HOURS].includes(requested) ? requested : 60;
           return send(200, { symbol, tf, candles: await candles(symbol, tf, int("limit", 300, 1000)) });
         }
-        case "/api/trades": return send(200, { symbol, trades: trades(symbol, int("limit", 60, 300)) });
+        case "/api/trades": {
+          const trader = url.searchParams.get("trader");
+          const selected = url.searchParams.get("market") ?? (trader === null ? DEFAULT_SYMBOL : "all");
+          const wallet = trader === null ? undefined : traderKey(trader) ?? undefined;
+          if (trader !== null && !wallet) return send(400, { error: "invalid trader" }, 0);
+          if (!addressOf.has(selected) && !(selected === "all" && wallet)) return send(404, { error: "unknown market" });
+          return send(200, { symbol: selected, trades: trades(selected, int("limit", 60, 300), wallet) });
+        }
+        case "/api/event": {
+          if (req.method !== "POST") { res.setHeader("allow", "POST"); return send(405, { error: "method not allowed" }, 0); }
+          const source = eventIp(req, proxyToken);
+          if (!allowEvent(source.key, source.trusted ? 30 : 5)) { res.setHeader("retry-after", "2"); return send(429, { error: "rate limited" }, 0); }
+          try {
+            const event = parseEvent(await readEvent(req));
+            if (!event) return send(400, { error: "invalid event" }, 0);
+            getAnalytics().record(event);
+            res.writeHead(204, { "cache-control": "no-store", "access-control-allow-origin": "*" }).end();
+            return;
+          } catch (error) {
+            if (res.destroyed) return;
+            if (error instanceof EventBodyError) {
+              if (error.status === 413 || error.status === 408) res.setHeader("connection", "close");
+              return send(error.status, { error: "invalid event body" }, 0);
+            }
+            log("analytics storage unavailable");
+            return send(503, { error: "analytics unavailable" }, 0);
+          }
+        }
+        case "/api/funnel": {
+          if (req.method !== "GET") { res.setHeader("allow", "GET"); return send(405, { error: "method not allowed" }, 0); }
+          try { return send(200, getAnalytics().funnel(int("days", 14, 90)), 30); }
+          catch { return send(503, { error: "analytics unavailable" }, 0); }
+        }
         case "/api/bots": return send(200, { note: "Shroud devnet trading bots. Activity is automated and labelled in the app.", bots: botRegistry() }, 30);
-        case "/api/health": return send(200, { ok: true, ...health, ...funding.health(), now: Date.now() }, 0);
+        case "/api/health": return send(200, healthReport(), 0);
         default: return send(404, { error: "not found" });
       }
     } catch (e) {
@@ -410,6 +489,7 @@ export async function startApi(connection: Connection, opts: { port: number; dat
 
   // Live events, then catch up, then keep filling websocket gaps.
   connection.onLogs(venue.programId, ({ signature, logs, err }) => {
+    liveAt = Date.now();
     if (!err) ingest(signature, logs, Date.now());
   }, "confirmed");
   await refreshAccounts();
@@ -417,6 +497,7 @@ export async function startApi(connection: Connection, opts: { port: number; dat
     for (const m of MARKETS) {
       try { await backfill(m.symbol, newest.get(m.symbol) ? 5_000 : 2_500); } catch (e) { log(`backfill ${m.symbol} failed`, String(e).slice(0, 120)); }
     }
+    backfillDone = true;
     for (;;) {
       await delay(45_000);
       for (const m of MARKETS) {

@@ -20,6 +20,7 @@ export type TraderState = {
   positionEpoch: bigint
   entry: number; realizedPnl: number; sequence: number; volume: number; trades: number; liquidations: number; createdSlot: number
 }
+export type SessionState = { address: PublicKey; key: PublicKey; expiresSlot: number; nextOrderSlot: number; maxLotsPerOrder: number }
 export type NativeStopState = { address: PublicKey; trader: PublicKey; trigger: number; kind: number; slippageBps: number; active: boolean }
 
 /** Phoenix `OrderFlags::ReduceOnly`. */
@@ -34,6 +35,7 @@ export const symbolBytes = (s: string) => { const b = new Uint8Array(8); b.set(e
 export const marketPda = (symbol = currentMarket().symbol) => PublicKey.findProgramAddressSync([enc.encode('market'), enc.encode('v2'), symbolBytes(symbol)], PAPER_PERPS_ID)[0]
 export const traderPda = (authority: PublicKey, index = 0, market = marketPda()) =>
   PublicKey.findProgramAddressSync([enc.encode('trader'), market.toBytes(), authority.toBytes(), Uint8Array.of(index)], PAPER_PERPS_ID)[0]
+export const sessionPda = (trader: PublicKey) => PublicKey.findProgramAddressSync([enc.encode('session'), trader.toBytes()], PAPER_PERPS_ID)[0]
 export const nativeStopPda = (trader: PublicKey) => PublicKey.findProgramAddressSync([enc.encode('stop'), trader.toBytes()], PAPER_PERPS_ID)[0]
 export const mintPda = (market = marketPda()) => PublicKey.findProgramAddressSync([enc.encode('mint'), market.toBytes()], PAPER_PERPS_ID)[0]
 export const vaultPda = (market = marketPda()) => PublicKey.findProgramAddressSync([enc.encode('vault'), market.toBytes()], PAPER_PERPS_ID)[0]
@@ -193,6 +195,25 @@ export class Venue {
   }
   async crankNativeStop(trader: PublicKey) {
     return this.program.methods.crankNativeStop().accountsPartial({ market: this.market, trader, nativeStop: nativeStopPda(trader) }).rpc()
+  }
+  /** One-click trading: the owner opens a session that lets `key` place market orders for this trader. */
+  async openSessionIx(key: PublicKey, ttlSlots: number, topUpLamports: number) {
+    return this.program.methods.openSession(key, new BN(ttlSlots), new BN(0), new BN(topUpLamports), new BN(0))
+      .accountsPartial({ trader: this.trader, authority: this.me, session: sessionPda(this.trader), sessionKey: key, systemProgram: SystemProgram.programId }).instruction()
+  }
+  async closeSessionIx() {
+    return this.program.methods.closeSession()
+      .accountsPartial({ trader: this.trader, session: sessionPda(this.trader), authority: this.me, caller: this.me }).instruction()
+  }
+  /** The same IOC order as `orderIx`, signed by the session key instead of the wallet. */
+  async sessionOrderIx(key: PublicKey, side: 0 | 1, lots: number, mark: number, reduceOnly = false, limitBps = 200) {
+    return this.program.methods.placeMarketOrderSession(side, new BN(lots), new BN(quote(mark, limitBps, side)), reduceOnly ? REDUCE_ONLY : 0)
+      .accountsPartial({ market: this.market, trader: this.trader, session: sessionPda(this.trader), signer: key }).instruction()
+  }
+  async fetchSession(): Promise<SessionState | null> {
+    const address = sessionPda(this.trader)
+    const s = await this.program.account.session.fetchNullable(address)
+    return s ? { address, key: s.key, expiresSlot: n(s.expiresSlot), nextOrderSlot: n(s.nextOrderSlot), maxLotsPerOrder: n(s.maxLotsPerOrder) } : null
   }
   async delegateIx(to: PublicKey) {
     return this.program.methods.delegateTrader().accountsPartial({ authority: this.me, trader: this.trader, newPositionAuthority: to }).instruction()
