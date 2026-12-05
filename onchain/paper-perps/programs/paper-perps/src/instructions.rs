@@ -1,4 +1,4 @@
-use anchor_lang::prelude::*;
+use anchor_lang::{prelude::*, system_program};
 use anchor_spl::{
     associated_token::AssociatedToken,
     token::{Mint, Token, TokenAccount},
@@ -8,6 +8,7 @@ use crate::{error::ErrorCode, state::*};
 
 pub const MARKET_SEED: &[u8] = b"market";
 pub const MARKET_VERSION: &[u8] = b"v2";
+pub const SESSION_SEED: &[u8] = b"session";
 
 #[derive(Accounts)]
 #[instruction(symbol: [u8; 8])]
@@ -111,6 +112,36 @@ pub struct DelegateTrader<'info> {
     pub new_position_authority: UncheckedAccount<'info>,
 }
 
+#[derive(Accounts)]
+#[instruction(key: Pubkey)]
+pub struct OpenSession<'info> {
+    #[account(has_one = authority @ ErrorCode::Unauthorized)]
+    pub trader: Account<'info, Trader>,
+    #[account(mut)]
+    pub authority: Signer<'info>,
+    #[account(init_if_needed, payer = authority, space = 8 + Session::INIT_SPACE,
+        seeds = [SESSION_SEED, trader.key().as_ref()], bump)]
+    pub session: Account<'info, Session>,
+    #[account(mut, address = key @ ErrorCode::Unauthorized,
+        owner = system_program::ID @ ErrorCode::InvalidSessionKey,
+        constraint = session_key.data_is_empty() @ ErrorCode::InvalidSessionKey)]
+    pub session_key: Signer<'info>,
+    pub system_program: Program<'info, System>,
+}
+
+#[derive(Accounts)]
+pub struct CloseSession<'info> {
+    #[account(has_one = authority @ ErrorCode::Unauthorized)]
+    pub trader: Account<'info, Trader>,
+    #[account(mut, close = authority, seeds = [SESSION_SEED, trader.key().as_ref()],
+        bump = session.bump, has_one = trader @ ErrorCode::Unauthorized)]
+    pub session: Account<'info, Session>,
+    /// CHECK: The trader's authority receives the session rent.
+    #[account(mut)]
+    pub authority: UncheckedAccount<'info>,
+    pub caller: Signer<'info>,
+}
+
 /// Phoenix `PlaceMarketOrder`: signed by the trader authority or its position authority.
 #[derive(Accounts)]
 pub struct PlaceMarketOrder<'info> {
@@ -118,6 +149,18 @@ pub struct PlaceMarketOrder<'info> {
     #[account(mut, has_one = market @ ErrorCode::WrongMarket,
         constraint = trader.can_trade(signer.key()) @ ErrorCode::Unauthorized)]
     pub trader: Account<'info, Trader>,
+    pub signer: Signer<'info>,
+}
+
+#[derive(Accounts)]
+pub struct PlaceMarketOrderSession<'info> {
+    pub market: Account<'info, Market>,
+    #[account(mut, has_one = market @ ErrorCode::WrongMarket)]
+    pub trader: Account<'info, Trader>,
+    #[account(mut, seeds = [SESSION_SEED, trader.key().as_ref()], bump = session.bump,
+        has_one = trader @ ErrorCode::Unauthorized,
+        constraint = session.key == signer.key() @ ErrorCode::Unauthorized)]
+    pub session: Account<'info, Session>,
     pub signer: Signer<'info>,
 }
 

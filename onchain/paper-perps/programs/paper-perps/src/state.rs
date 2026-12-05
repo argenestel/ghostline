@@ -58,6 +58,22 @@ impl Trader {
 
 #[account]
 #[derive(InitSpace)]
+pub struct Session {
+    pub trader: Pubkey,
+    pub key: Pubkey,
+    pub expires_slot: u64,
+    pub max_lots_per_order: u64,
+    pub created_slot: u64,
+    /// First slot the next order may land in: one order per slot, and 0 for a session that has not traded.
+    pub next_order_slot: u64,
+    pub lots_budget: u64,
+    /// A capped session keeps this flag set when its remaining budget reaches zero.
+    pub has_lots_budget: bool,
+    pub bump: u8,
+}
+
+#[account]
+#[derive(InitSpace)]
 pub struct FaucetClaim {
     pub next_claim_ts: i64,
 }

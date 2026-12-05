@@ -5,7 +5,10 @@ use anchor_lang::{
 };
 use anchor_spl::{associated_token, token};
 use litesvm::{types::TransactionResult, LiteSVM};
-use paper_perps::{accounts, instruction, Market, Trader, ID, REDUCE_ONLY};
+use paper_perps::{
+    accounts, instruction, Market, Session, Trader, ID, MAX_SESSION_TOP_UP_LAMPORTS,
+    MAX_SESSION_TTL_SLOTS, MIN_SESSION_TTL_SLOTS, REDUCE_ONLY, SESSION_FEE_RESERVE_LAMPORTS,
+};
 use solana_keypair::Keypair;
 use solana_message::{Message, VersionedMessage};
 use solana_signer::Signer;
@@ -33,6 +36,10 @@ struct Venue {
 
 fn ata(wallet: &Pubkey, mint: &Pubkey) -> Pubkey {
     associated_token::get_associated_token_address(wallet, mint)
+}
+
+fn session_address(trader: Pubkey) -> Pubkey {
+    Pubkey::find_program_address(&[b"session", trader.as_ref()], &ID).0
 }
 
 impl Venue {
@@ -124,6 +131,57 @@ impl Venue {
         self.send_owner(instruction)
     }
 
+    fn open_session_ix(&self, key: Pubkey, ttl_slots: u64, max_lots_per_order: u64, top_up_lamports: u64, lots_budget: u64) -> Instruction {
+        ix(
+            accounts::OpenSession {
+                trader: self.trader,
+                authority: self.owner.pubkey(),
+                session: session_address(self.trader),
+                session_key: key,
+                system_program: system_program::ID,
+            },
+            instruction::OpenSession { key, ttl_slots, max_lots_per_order, top_up_lamports, lots_budget },
+        )
+    }
+    /// Opens a session signed by the owner and the session key.
+    fn open_session(&mut self, key: &Keypair, ttl_slots: u64, max_lots_per_order: u64, top_up_lamports: u64, lots_budget: u64) -> TransactionResult {
+        let instruction = self.open_session_ix(key.pubkey(), ttl_slots, max_lots_per_order, top_up_lamports, lots_budget);
+        let owner = self.owner.insecure_clone();
+        send_signed(&mut self.svm, &owner, &[&owner, key], instruction)
+    }
+
+    fn session_order(
+        &mut self,
+        signer: &Keypair,
+        side: u8,
+        lots: u64,
+        price_limit: u64,
+        flags: u8,
+    ) -> TransactionResult {
+        let order = ix(
+            accounts::PlaceMarketOrderSession {
+                market: self.market,
+                trader: self.trader,
+                session: session_address(self.trader),
+                signer: signer.pubkey(),
+            },
+            instruction::PlaceMarketOrderSession { side, lots, price_limit, flags },
+        );
+        send(&mut self.svm, signer, order)
+    }
+
+    fn close_session_ix(&self, caller: Pubkey) -> Instruction {
+        ix(
+            accounts::CloseSession {
+                trader: self.trader,
+                session: session_address(self.trader),
+                authority: self.owner.pubkey(),
+                caller,
+            },
+            instruction::CloseSession {},
+        )
+    }
+
     fn warp(&mut self, slots: u64) {
         let mut clock: Clock = self.svm.get_sysvar();
         clock.slot += slots;
@@ -146,8 +204,12 @@ fn ix(accounts: impl ToAccountMetas, data: impl InstructionData) -> Instruction 
 }
 
 fn send(svm: &mut LiteSVM, signer: &Keypair, instruction: Instruction) -> TransactionResult {
-    let message = Message::new_with_blockhash(&[instruction], Some(&signer.pubkey()), &svm.latest_blockhash());
-    let tx = VersionedTransaction::try_new(VersionedMessage::Legacy(message), &[signer]).unwrap();
+    send_signed(svm, signer, &[signer], instruction)
+}
+
+fn send_signed(svm: &mut LiteSVM, payer: &Keypair, signers: &[&Keypair], instruction: Instruction) -> TransactionResult {
+    let message = Message::new_with_blockhash(&[instruction], Some(&payer.pubkey()), &svm.latest_blockhash());
+    let tx = VersionedTransaction::try_new(VersionedMessage::Legacy(message), signers).unwrap();
     let result = svm.send_transaction(tx);
     svm.expire_blockhash();
     result
@@ -156,7 +218,7 @@ fn send(svm: &mut LiteSVM, signer: &Keypair, instruction: Instruction) -> Transa
 fn assert_error(result: TransactionResult, code: &str) {
     let failure = result.expect_err("transaction should fail");
     let logs = failure.meta.logs.join("\n");
-    assert!(logs.contains(code), "expected {code}, got:\n{logs}");
+    assert!(logs.contains(code), "expected {code}, got {:?}:\n{logs}", failure.err);
 }
 
 #[test]
@@ -251,6 +313,293 @@ fn price_limit_bounds_the_fill() {
     // Ask is $101 (1% half spread); a $100.50 limit cannot fill.
     assert_error(venue.send_owner(venue.order(owner, BUY, 1_000, 100_500_000, 0)), "LimitPriceExceeded");
     venue.send_owner(venue.order(owner, BUY, 1_000, 101_000_000, 0)).unwrap();
+}
+
+const TTL: u64 = MIN_SESSION_TTL_SLOTS;
+
+fn delegate_to(venue: &mut Venue, delegate: Pubkey) {
+    let instruction = ix(
+        accounts::DelegateTrader { authority: venue.owner.pubkey(), trader: venue.trader, new_position_authority: delegate },
+        instruction::DelegateTrader {},
+    );
+    venue.send_owner(instruction).unwrap();
+}
+
+#[test]
+fn session_orders_share_market_order_checks_and_fills() {
+    let mut venue = Venue::new(1_000 * USDC);
+    let key = Keypair::new();
+    venue.open_session(&key, TTL.max(STALENESS + 10), 0, 10_000_000, 0).unwrap();
+    assert_eq!(venue.svm.get_balance(&key.pubkey()), Some(10_000_000));
+    assert_error(venue.session_order(&key, BUY, 1_000, 100_500_000, 0), "LimitPriceExceeded");
+    let fill = venue.session_order(&key, BUY, 1_000, 101_000_000, 0).unwrap();
+    assert!(fill.logs.iter().any(|line| line.starts_with("Program data: ")));
+    let trader = venue.trader();
+    assert_eq!(trader.base_lots, 1_000);
+    assert_eq!(trader.last_fill_price, 101_000_000);
+
+    // The session key is not a trader authority for the regular instruction.
+    let legacy_order = venue.order(key.pubkey(), SELL, 400, 1, REDUCE_ONLY);
+    assert_error(send(&mut venue.svm, &key, legacy_order), "Unauthorized");
+    venue.warp(1);
+    assert_error(venue.session_order(&key, SELL, 1_001, 1, REDUCE_ONLY), "InvalidReduceOnly");
+    venue.session_order(&key, SELL, 400, 1, REDUCE_ONLY).unwrap();
+    assert_eq!(venue.trader().base_lots, 600);
+
+    venue.warp(STALENESS + 1);
+    assert_error(venue.session_order(&key, BUY, 1_000, u64::MAX, 0), "StaleMark");
+}
+
+#[test]
+fn session_orders_are_refused_while_a_private_stop_delegate_is_installed() {
+    let mut venue = Venue::new(1_000 * USDC);
+    let key = Keypair::new();
+    venue.open_session(&key, TTL, 0, 10_000_000, 0).unwrap();
+    venue.trade(BUY, 1_000, 0).unwrap();
+    let delegate = venue.oracle.insecure_clone();
+    delegate_to(&mut venue, delegate.pubkey());
+    assert_error(venue.session_order(&key, BUY, 100, u64::MAX, 0), "SessionStopActive");
+    // The delegate (the ghostline stop path) and the owner still trade.
+    let delegate_close = venue.order(delegate.pubkey(), SELL, 500, 1, REDUCE_ONLY);
+    send(&mut venue.svm, &delegate, delegate_close).unwrap();
+    venue.trade(SELL, 500, REDUCE_ONLY).unwrap();
+    assert_eq!(venue.trader().base_lots, 0);
+    // Handing position authority back to the owner re-enables the session.
+    let owner = venue.owner.pubkey();
+    delegate_to(&mut venue, owner);
+    venue.session_order(&key, BUY, 100, u64::MAX, 0).unwrap();
+}
+
+#[test]
+fn session_orders_require_the_session_key_and_expire_at_the_expiry_slot() {
+    let mut venue = Venue::new(1_000 * USDC);
+    let key = Keypair::new();
+    venue.open_session(&key, TTL, 0, 10_000_000, 0).unwrap();
+    let outsider = venue.outsider.insecure_clone();
+    assert_error(venue.session_order(&outsider, BUY, 1_000, u64::MAX, 0), "Unauthorized");
+    venue.warp(TTL - 1);
+    venue.set_mark(INITIAL_MARK);
+    venue.session_order(&key, BUY, 1_000, u64::MAX, 0).unwrap();
+    venue.warp(1);
+    assert_error(venue.session_order(&key, BUY, 1_000, u64::MAX, 0), "SessionExpired");
+    assert_eq!(venue.trader().base_lots, 1_000);
+}
+
+#[test]
+fn session_orders_are_limited_to_one_per_slot_and_to_the_lots_budget() {
+    let mut venue = Venue::new(1_000 * USDC);
+    let key = Keypair::new();
+    venue.open_session(&key, TTL, 0, 10_000_000, 1_000).unwrap();
+    venue.session_order(&key, BUY, 600, u64::MAX, 0).unwrap();
+    assert_error(venue.session_order(&key, BUY, 100, u64::MAX, 0), "SessionRateLimited");
+    venue.warp(1);
+    assert_error(venue.session_order(&key, BUY, 401, u64::MAX, 0), "SessionBudgetExhausted");
+    venue.session_order(&key, BUY, 400, u64::MAX, 0).unwrap();
+    let session: Session = venue.read(session_address(venue.trader));
+    assert_eq!(session.lots_budget, 0);
+    assert!(session.has_lots_budget);
+    venue.warp(1);
+    assert_error(venue.session_order(&key, BUY, 1, u64::MAX, 0), "SessionBudgetExhausted");
+    // Reduce-only exits ignore the exhausted budget and leave it unchanged.
+    venue.session_order(&key, SELL, 1_000, 1, REDUCE_ONLY).unwrap();
+    assert_eq!(venue.trader().base_lots, 0);
+    let session: Session = venue.read(session_address(venue.trader));
+    assert_eq!(session.lots_budget, 0);
+}
+
+#[test]
+fn the_session_rate_limit_holds_at_slot_zero() {
+    let mut venue = Venue::new(1_000 * USDC);
+    let key = Keypair::new();
+    venue.open_session(&key, TTL, 0, 10_000_000, 0).unwrap();
+    assert_eq!(venue.svm.get_sysvar::<Clock>().slot, 0);
+    venue.session_order(&key, BUY, 100, u64::MAX, 0).unwrap();
+    assert_error(venue.session_order(&key, BUY, 100, u64::MAX, 0), "SessionRateLimited");
+    let session: Session = venue.read(session_address(venue.trader));
+    assert_eq!(session.next_order_slot, 1);
+}
+
+#[test]
+fn reduce_only_session_exits_ignore_the_per_order_cap() {
+    let mut venue = Venue::new(1_000 * USDC);
+    let key = Keypair::new();
+    venue.open_session(&key, TTL, 500, 10_000_000, 0).unwrap();
+    venue.trade(BUY, 2_000, 0).unwrap();
+    assert_error(venue.session_order(&key, BUY, 501, u64::MAX, 0), "SessionOrderTooLarge");
+    venue.session_order(&key, SELL, 2_000, 1, REDUCE_ONLY).unwrap();
+    assert_eq!(venue.trader().base_lots, 0);
+}
+
+#[test]
+fn a_session_cannot_open_while_a_position_authority_is_installed() {
+    let mut venue = Venue::new(1_000 * USDC);
+    let key = Keypair::new();
+    let delegate = venue.oracle.pubkey();
+    delegate_to(&mut venue, delegate);
+    assert_error(venue.open_session(&key, TTL, 0, 10_000_000, 0), "SessionStopActive");
+    // Revoking the stale delegate in the same transaction lets it open.
+    let owner = venue.owner.pubkey();
+    let revoke = ix(
+        accounts::DelegateTrader { authority: owner, trader: venue.trader, new_position_authority: owner },
+        instruction::DelegateTrader {},
+    );
+    let open = venue.open_session_ix(key.pubkey(), TTL, 0, 10_000_000, 0);
+    let signer = venue.owner.insecure_clone();
+    let message = Message::new_with_blockhash(&[revoke, open], Some(&owner), &venue.svm.latest_blockhash());
+    let tx = VersionedTransaction::try_new(VersionedMessage::Legacy(message), &[&signer, &key]).unwrap();
+    venue.svm.send_transaction(tx).unwrap();
+    venue.svm.expire_blockhash();
+    venue.session_order(&key, BUY, 100, u64::MAX, 0).unwrap();
+}
+
+#[test]
+fn a_session_applies_only_to_its_trader_and_caps_each_order() {
+    let mut venue = Venue::new(1_000 * USDC);
+    let owner = venue.owner.pubkey();
+    let (other_trader, _) = Pubkey::find_program_address(
+        &[b"trader", venue.market.as_ref(), owner.as_ref(), &[1]],
+        &ID,
+    );
+    venue.send_owner(ix(
+        accounts::RegisterTrader { market: venue.market, trader: other_trader, authority: owner, system_program: system_program::ID },
+        instruction::RegisterTrader { index: 1 },
+    )).unwrap();
+
+    let key = Keypair::new();
+    venue.open_session(&key, TTL, 500, 10_000_000, 0).unwrap();
+    // The other trader also has a session, with a different key.
+    let other_key = Keypair::new();
+    let main_trader = venue.trader;
+    venue.trader = other_trader;
+    venue.open_session(&other_key, TTL, 0, 0, 0).unwrap();
+    venue.trader = main_trader;
+
+    let order_with = |trader: Pubkey, session: Pubkey, signer: Pubkey| ix(
+        accounts::PlaceMarketOrderSession { market: venue.market, trader, session, signer },
+        instruction::PlaceMarketOrderSession { side: BUY, lots: 500, price_limit: u64::MAX, flags: 0 },
+    );
+    // This session cannot trade the other trader, and its key cannot use the other trader's session.
+    let wrong_trader = order_with(other_trader, session_address(main_trader), key.pubkey());
+    assert_error(send(&mut venue.svm, &key, wrong_trader), "ConstraintSeeds");
+    let wrong_session = order_with(other_trader, session_address(other_trader), key.pubkey());
+    assert_error(send(&mut venue.svm, &key, wrong_session), "Unauthorized");
+    assert_error(venue.session_order(&key, BUY, 501, u64::MAX, 0), "SessionOrderTooLarge");
+    venue.session_order(&key, BUY, 500, u64::MAX, 0).unwrap();
+    assert_eq!(venue.trader().base_lots, 500);
+}
+
+#[test]
+fn a_session_key_cannot_move_collateral_delegate_or_open_sessions() {
+    let mut venue = Venue::new(1_000 * USDC);
+    let key = Keypair::new();
+    venue.open_session(&key, TTL, 0, 10_000_000, 0).unwrap();
+    let mut withdraw = venue.collateral_ix(false, USDC);
+    withdraw.accounts[2].pubkey = key.pubkey();
+    assert_error(send(&mut venue.svm, &key, withdraw), "Error");
+    let delegation = ix(
+        accounts::DelegateTrader { authority: key.pubkey(), trader: venue.trader, new_position_authority: key.pubkey() },
+        instruction::DelegateTrader {},
+    );
+    assert_error(send(&mut venue.svm, &key, delegation), "Error");
+    let mut reopen = venue.open_session_ix(key.pubkey(), TTL, 0, 0, 0);
+    reopen.accounts[1].pubkey = key.pubkey();
+    assert_error(send(&mut venue.svm, &key, reopen), "Unauthorized");
+    assert_eq!(venue.trader().position_authority, venue.owner.pubkey());
+}
+
+#[test]
+fn reopening_a_session_rotates_the_key_and_updates_its_limits() {
+    let mut venue = Venue::new(1_000 * USDC);
+    let old_key = Keypair::new();
+    let new_key = Keypair::new();
+    let session = session_address(venue.trader);
+    venue.open_session(&old_key, TTL, 0, 10_000_000, 0).unwrap();
+    venue.session_order(&old_key, BUY, 100, u64::MAX, 0).unwrap();
+    let rent = venue.svm.get_balance(&session);
+    let clock: Clock = venue.svm.get_sysvar();
+    venue.open_session(&new_key, TTL + 20, 500, 10_000_000, 2_000).unwrap();
+
+    let updated: Session = venue.read(session);
+    assert_eq!(updated.trader, venue.trader);
+    assert_eq!(updated.key, new_key.pubkey());
+    assert_eq!(updated.created_slot, clock.slot);
+    assert_eq!(updated.expires_slot, clock.slot + TTL + 20);
+    assert_eq!(updated.max_lots_per_order, 500);
+    assert_eq!(updated.lots_budget, 2_000);
+    // The rate limit carries across rotation.
+    assert_eq!(updated.next_order_slot, clock.slot + 1);
+    assert_eq!(venue.svm.get_balance(&session), rent);
+    assert_error(venue.session_order(&new_key, BUY, 100, u64::MAX, 0), "SessionRateLimited");
+    venue.warp(1);
+    assert_error(venue.session_order(&old_key, BUY, 500, u64::MAX, 0), "Unauthorized");
+    venue.session_order(&new_key, BUY, 500, u64::MAX, 0).unwrap();
+}
+
+#[test]
+fn session_closure_refunds_the_owner_and_becomes_permissionless_at_expiry() {
+    let mut venue = Venue::new(1_000 * USDC);
+    let owner = venue.owner.pubkey();
+    let outsider = venue.outsider.insecure_clone();
+    let key = Keypair::new();
+    let session = session_address(venue.trader);
+    venue.open_session(&key, TTL, 0, 10_000_000, 0).unwrap();
+    let outsider_close = venue.close_session_ix(outsider.pubkey());
+    assert_error(send(&mut venue.svm, &outsider, outsider_close.clone()), "Unauthorized");
+    // Rent cannot be redirected to another account.
+    let mut redirected = venue.close_session_ix(outsider.pubkey());
+    redirected.accounts[2].pubkey = outsider.pubkey();
+    assert_error(send(&mut venue.svm, &outsider, redirected), "Unauthorized");
+
+    let rent = venue.svm.get_balance(&session).unwrap();
+    let owner_balance = venue.svm.get_balance(&owner).unwrap();
+    let close = venue.send_owner(venue.close_session_ix(owner)).unwrap();
+    assert!(venue.svm.get_account(&session).is_none());
+    assert_eq!(venue.svm.get_balance(&owner), Some(owner_balance + rent - close.fee));
+    assert_error(venue.session_order(&key, BUY, 100, u64::MAX, 0), "AccountNotInitialized");
+
+    venue.open_session(&key, TTL, 0, 0, 0).unwrap();
+    let owner_balance = venue.svm.get_balance(&owner).unwrap();
+    venue.warp(TTL);
+    send(&mut venue.svm, &outsider, outsider_close).unwrap();
+    assert!(venue.svm.get_account(&session).is_none());
+    assert_eq!(venue.svm.get_balance(&owner), Some(owner_balance + rent));
+}
+
+#[test]
+fn opening_a_session_checks_the_owner_key_ttl_and_top_up() {
+    let mut venue = Venue::new(0);
+    let key = Keypair::new();
+    let session = session_address(venue.trader);
+    let outsider = venue.outsider.insecure_clone();
+    let mut unauthorized = venue.open_session_ix(key.pubkey(), TTL, 0, 0, 0);
+    unauthorized.accounts[1].pubkey = outsider.pubkey();
+    assert_error(send_signed(&mut venue.svm, &outsider, &[&outsider, &key], unauthorized), "Unauthorized");
+    // The session key must sign.
+    let mut unsigned = venue.open_session_ix(key.pubkey(), TTL, 0, 0, 0);
+    unsigned.accounts[3].is_signer = false;
+    assert!(venue.send_owner(unsigned).is_err());
+    // The account must be the key named in the arguments.
+    let other = Keypair::new();
+    let mut mismatched = venue.open_session_ix(key.pubkey(), TTL, 0, 0, 0);
+    mismatched.accounts[3].pubkey = other.pubkey();
+    let owner = venue.owner.insecure_clone();
+    assert_error(send_signed(&mut venue.svm, &owner, &[&owner, &other], mismatched), "Unauthorized");
+
+    assert_error(venue.open_session(&key, TTL - 1, 0, 0, 0), "SessionTtlTooShort");
+    assert_error(venue.open_session(&key, MAX_SESSION_TTL_SLOTS + 1, 0, 0, 0), "SessionTtlTooLong");
+    assert_error(venue.open_session(&key, TTL, 0, MAX_SESSION_TOP_UP_LAMPORTS + 1, 0), "SessionTopUpTooLarge");
+    assert_error(venue.open_session(&key, TTL, 0, 1, 0), "SessionTopUpBelowRentMinimum");
+    // The rent minimum alone leaves nothing for fees; the reserve on top is the exact floor.
+    let rent_minimum = venue.svm.minimum_balance_for_rent_exemption(0);
+    assert_error(venue.open_session(&key, TTL, 0, rent_minimum, 0), "SessionTopUpBelowRentMinimum");
+    assert_error(venue.open_session(&key, TTL, 0, rent_minimum + SESSION_FEE_RESERVE_LAMPORTS - 1, 0), "SessionTopUpBelowRentMinimum");
+    assert!(venue.svm.get_account(&session).is_none());
+    let floor = Keypair::new();
+    venue.open_session(&floor, TTL, 0, rent_minimum + SESSION_FEE_RESERVE_LAMPORTS, 0).unwrap();
+    let session_account: Session = venue.read(session);
+    assert_eq!(session_account.key, floor.pubkey());
+    venue.open_session(&key, MAX_SESSION_TTL_SLOTS, 0, MAX_SESSION_TOP_UP_LAMPORTS, 0).unwrap();
+    assert_eq!(venue.svm.get_balance(&key.pubkey()), Some(MAX_SESSION_TOP_UP_LAMPORTS));
 }
 
 #[test]

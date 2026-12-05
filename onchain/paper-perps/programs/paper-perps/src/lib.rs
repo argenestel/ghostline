@@ -13,24 +13,32 @@ pub mod math;
 pub mod state;
 mod trading;
 
-use anchor_lang::prelude::*;
+use anchor_lang::{prelude::*, solana_program::clock::DEFAULT_MS_PER_SLOT, system_program};
 use anchor_spl::token::{self, MintTo, Transfer};
 
 use error::ErrorCode;
 pub use instructions::*;
 pub use state::*;
-use trading::{execute_trade, liquidate_position, require_initial_margin, within_bps, Side};
+use trading::{
+    execute_market_order, execute_trade, liquidate_position, require_initial_margin, within_bps,
+    Side,
+};
 
 declare_id!("3YiPvueWE6VSDdyxvqhXmJneNQB8U7omAia4gb2J75Cj");
 
 /// Phoenix `OrderFlags::ReduceOnly`.
 pub const REDUCE_ONLY: u8 = 128;
+/// A topped-up session key keeps at least this much above its rent minimum, enough for its transaction fees.
+pub const SESSION_FEE_RESERVE_LAMPORTS: u64 = 100_000;
 pub const STOP_LOSS: u8 = 1;
 pub const TAKE_PROFIT: u8 = 2;
 /// A single relayer update may not move the mark more than this (sanity bound, not a price limit).
 pub const MAX_MARK_UPDATE_BPS: u16 = 1_000;
 pub const FAUCET_MAX: u64 = 10_000 * 1_000_000;
 pub const FAUCET_COOLDOWN_SECS: i64 = 12 * 60 * 60;
+pub const MIN_SESSION_TTL_SLOTS: u64 = 150;
+pub const MAX_SESSION_TTL_SLOTS: u64 = 7 * 24 * 60 * 60 * 1_000 / DEFAULT_MS_PER_SLOT;
+pub const MAX_SESSION_TOP_UP_LAMPORTS: u64 = 20_000_000;
 
 fn market_signer_seeds(market: &Market) -> [&[u8]; 4] {
     [MARKET_SEED, MARKET_VERSION, market.symbol.as_ref(), std::slice::from_ref(&market.bump)]
@@ -215,6 +223,72 @@ pub mod paper_perps {
         Ok(())
     }
 
+    /// Open or replace the trader's market-order session. A zero top-up skips the transfer.
+    /// A zero lots budget allows unlimited lots over the lifetime of the session.
+    pub fn open_session(
+        ctx: Context<OpenSession>,
+        key: Pubkey,
+        ttl_slots: u64,
+        max_lots_per_order: u64,
+        top_up_lamports: u64,
+        lots_budget: u64,
+    ) -> Result<()> {
+        require!(ttl_slots >= MIN_SESSION_TTL_SLOTS, ErrorCode::SessionTtlTooShort);
+        require!(ttl_slots <= MAX_SESSION_TTL_SLOTS, ErrorCode::SessionTtlTooLong);
+        require!(top_up_lamports <= MAX_SESSION_TOP_UP_LAMPORTS, ErrorCode::SessionTopUpTooLarge);
+        // A session cannot trade while a position authority (a private stop's delegate) is installed, so refuse to
+        // open one that would fail every order. Clients revoke a stale delegate in the same transaction.
+        require!(
+            ctx.accounts.trader.position_authority == ctx.accounts.trader.authority,
+            ErrorCode::SessionStopActive
+        );
+        let created_slot = Clock::get()?.slot;
+        let expires_slot = created_slot.checked_add(ttl_slots).ok_or(ErrorCode::MathOverflow)?;
+
+        if top_up_lamports > 0 {
+            system_program::transfer(
+                CpiContext::new(
+                    ctx.accounts.system_program.key(),
+                    system_program::Transfer {
+                        from: ctx.accounts.authority.to_account_info(),
+                        to: ctx.accounts.session_key.to_account_info(),
+                    },
+                ),
+                top_up_lamports,
+            )?;
+            require!(
+                ctx.accounts.session_key.lamports()
+                    >= Rent::get()?.minimum_balance(0).saturating_add(SESSION_FEE_RESERVE_LAMPORTS),
+                ErrorCode::SessionTopUpBelowRentMinimum
+            );
+        }
+
+        // Keep the rate limit when the owner rotates an existing session.
+        let next_order_slot = ctx.accounts.session.next_order_slot;
+        ctx.accounts.session.set_inner(Session {
+            trader: ctx.accounts.trader.key(),
+            key,
+            expires_slot,
+            max_lots_per_order,
+            created_slot,
+            next_order_slot,
+            lots_budget,
+            has_lots_budget: lots_budget != 0,
+            bump: ctx.bumps.session,
+        });
+        Ok(())
+    }
+
+    /// The trader authority can close anytime. Anyone can close once the session expires.
+    pub fn close_session(ctx: Context<CloseSession>) -> Result<()> {
+        require!(
+            ctx.accounts.caller.key() == ctx.accounts.authority.key()
+                || Clock::get()?.slot >= ctx.accounts.session.expires_slot,
+            ErrorCode::Unauthorized
+        );
+        Ok(())
+    }
+
     /// Immediate-or-cancel market order. `flags & REDUCE_ONLY` makes it reduce-only.
     pub fn place_market_order(
         ctx: Context<PlaceMarketOrder>,
@@ -223,12 +297,60 @@ pub mod paper_perps {
         price_limit: u64,
         flags: u8,
     ) -> Result<()> {
-        let market = &ctx.accounts.market;
-        market.require_fresh(Clock::get()?.slot)?;
-        let side = Side::parse(side)?;
-        let fill_price = side.fill_price(market)?;
-        require!(side.adverse_move(fill_price, price_limit) == 0, ErrorCode::LimitPriceExceeded);
-        execute_trade(market, &mut ctx.accounts.trader, side, base_lots, fill_price, flags & REDUCE_ONLY != 0)
+        execute_market_order(
+            &ctx.accounts.market,
+            &mut ctx.accounts.trader,
+            side,
+            base_lots,
+            price_limit,
+            flags,
+            Clock::get()?.slot,
+        )
+    }
+
+    /// Immediate-or-cancel market order authorized by an active trading session.
+    pub fn place_market_order_session(
+        ctx: Context<PlaceMarketOrderSession>,
+        side: u8,
+        lots: u64,
+        price_limit: u64,
+        flags: u8,
+    ) -> Result<()> {
+        let slot = Clock::get()?.slot;
+        let session = &mut ctx.accounts.session;
+        require!(slot < session.expires_slot, ErrorCode::SessionExpired);
+        // A fired private stop could close a larger position at its recorded mark,
+        // and the session key cannot cancel the stop.
+        require!(
+            ctx.accounts.trader.position_authority == ctx.accounts.trader.authority,
+            ErrorCode::SessionStopActive
+        );
+        require!(slot >= session.next_order_slot, ErrorCode::SessionRateLimited);
+        // A reduce-only order cannot exceed the open position, so the caps never strand an exit.
+        let reduce_only = flags & REDUCE_ONLY != 0;
+        require!(
+            reduce_only || session.max_lots_per_order == 0 || lots <= session.max_lots_per_order,
+            ErrorCode::SessionOrderTooLarge
+        );
+        let remaining_lots = if reduce_only {
+            session.lots_budget
+        } else if session.has_lots_budget {
+            session.lots_budget.checked_sub(lots).ok_or(ErrorCode::SessionBudgetExhausted)?
+        } else {
+            0
+        };
+        execute_market_order(
+            &ctx.accounts.market,
+            &mut ctx.accounts.trader,
+            side,
+            lots,
+            price_limit,
+            flags,
+            slot,
+        )?;
+        session.next_order_slot = slot.checked_add(1).ok_or(ErrorCode::MathOverflow)?;
+        session.lots_budget = remaining_lots;
+        Ok(())
     }
 
     /// Permissionless: closes a position whose equity is below maintenance margin.

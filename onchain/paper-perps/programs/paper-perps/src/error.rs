@@ -40,4 +40,24 @@ pub enum ErrorCode {
     NotLiquidatable,
     #[msg("The arithmetic result is out of range")]
     MathOverflow,
+    #[msg("The session TTL exceeds seven days of slots")]
+    SessionTtlTooLong,
+    #[msg("The session fee top-up cannot exceed 0.02 SOL")]
+    SessionTopUpTooLarge,
+    #[msg("The trading session has expired")]
+    SessionExpired,
+    #[msg("The order size exceeds the session's per-order cap")]
+    SessionOrderTooLarge,
+    #[msg("The session TTL must be at least 150 slots")]
+    SessionTtlTooShort,
+    #[msg("The session key must be a system-owned account with no data")]
+    InvalidSessionKey,
+    #[msg("The session fee top-up must leave the key rent-exempt with room for fees")]
+    SessionTopUpBelowRentMinimum,
+    #[msg("Only one order per slot is allowed for this session")]
+    SessionRateLimited,
+    #[msg("The order size exceeds the session's remaining lots budget")]
+    SessionBudgetExhausted,
+    #[msg("The session cannot trade while a private stop is active")]
+    SessionStopActive,
 }

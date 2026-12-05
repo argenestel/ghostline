@@ -1,6 +1,6 @@
 use anchor_lang::prelude::*;
 
-use crate::{error::ErrorCode, math, state::*};
+use crate::{error::ErrorCode, math, state::*, REDUCE_ONLY};
 
 pub(crate) const LIQUIDATION_PENALTY_BPS: i128 = 50;
 
@@ -62,6 +62,22 @@ pub(crate) fn require_initial_margin(
     .ok_or(ErrorCode::MathOverflow)?;
     require!(sufficient, ErrorCode::InsufficientMargin);
     Ok(())
+}
+
+pub(crate) fn execute_market_order(
+    market: &Market,
+    trader: &mut Account<Trader>,
+    side: u8,
+    lots: u64,
+    price_limit: u64,
+    flags: u8,
+    slot: u64,
+) -> Result<()> {
+    market.require_fresh(slot)?;
+    let side = Side::parse(side)?;
+    let fill_price = side.fill_price(market)?;
+    require!(side.adverse_move(fill_price, price_limit) == 0, ErrorCode::LimitPriceExceeded);
+    execute_trade(market, trader, side, lots, fill_price, flags & REDUCE_ONLY != 0)
 }
 
 pub(crate) fn execute_trade(
