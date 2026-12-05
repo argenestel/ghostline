@@ -124,7 +124,7 @@ export default function Landing() {
           <div className="sl-wrap sl-final-inner">
             <div>
               <h2 id="final-title">Try a stop on your next trade</h2>
-              <p>Get devnet SOL for fees from <a href="https://faucet.solana.com">faucet.solana.com</a>, then claim dUSDC in the terminal.</p>
+              <p>Connect a devnet wallet to receive starter SOL for fees, then claim test dUSDC in the terminal.</p>
             </div>
             <TerminalLink>Get test funds and trade</TerminalLink>
           </div>

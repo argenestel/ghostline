@@ -25,7 +25,7 @@ export function ChartPane({ app }: { app: Shroud }) {
   const { candles } = useCandles(tf)
   const { mode, pos, me, liq, natives, live, stopTrigger, attachStop, orderStop, mark, marketObservedAt } = app
   // Preview whichever stop form is open: protecting the current position, or the stop attached to the order.
-  const draft = pos !== 0 && !live && app.protectOpen ? app.protectStop : attachStop ? orderStop : null
+  const draft = app.onboarding.needed ? null : pos !== 0 && !live && app.protectOpen ? app.protectStop : attachStop ? orderStop : null
   const { valid, price, kind } = draft ?? orderStop
   const bars = useMemo(() => {
     const indexed = isDevnet ? candles : candles?.filter((candle) => !candle.ref) ?? null

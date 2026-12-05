@@ -1,13 +1,13 @@
 import { createElement, useCallback, useEffect, useMemo, useRef, useState } from 'react'
 import { LAMPORTS_PER_SOL, SystemProgram, Transaction, type TransactionInstruction } from '@solana/web3.js'
 import { useAnchorWallet, useWallet } from '@solana/wallet-adapter-react'
-import { notifications } from '@mantine/notifications'
+import { notifications, transactionLink } from '../notifications'
 import { connection, loadKeeperKey, makeKeeperProvider, makeWalletProvider, readonlyProvider } from '../wallet'
 import { Venue, liqPrice, type MarketState, type NativeStopState, type TraderState } from '../venue'
 import { Ghost, loadReceipt, forgetReceipt, discardLegacyReceipts, fireExpired, configPda, boundCompDef, hex, type GhostStopState, type ProofState } from '../ghost'
-import { API_BASE, deploymentConfigured, explorerTx, isDevnet, LOTS_PER_UNIT, MICRO, units } from '../config'
+import { API_BASE, deploymentConfigured, isDevnet, LOTS_PER_UNIT, MICRO, units } from '../config'
 import { appendHistory, loadHistory, mergeHistory, saveHistory, seedHistory, seedReference } from '../history'
-import { errText } from '../format'
+import { errText, transactionError } from '../format'
 import type { LogItem, Tab } from '../types'
 import { fmtPrice as px } from '../markets'
 import { market as currentMarket } from '../markets'
@@ -19,7 +19,6 @@ export const LIVE = [1, 2, 3]
 export const KEEPER_MIN = 0.005
 export const KEEPER_ACTION_MIN = 0.0002
 export const KEEPER_TOPUP = 0.02
-export const KEEPER_BUNDLE_SOL_MIN = 0.025
 const SCAN_SOURCES = ['traders', 'privateStops', 'natives', 'proofs'] as const
 const KEEPER_RETRY_MIN_MS = 15_000
 const KEEPER_RETRY_MAX_MS = 300_000
@@ -255,35 +254,38 @@ export function useShroudEngine() {
     }
   }, [stop, slot, push])
 
-  /** Keeper transactions use their own lane and activity log. They never lock the ticket or toast. */
-  const run = useCallback(async (label: string, action: () => Promise<string>, quiet = false) => {
+  /** Automatic keeper transactions use their own lane and do not toast. */
+  const run = useCallback(async (label: string, action: () => Promise<string>, quiet = false, details?: (signature: string) => Promise<string | undefined>, keeperLane = quiet) => {
     if (!owner) return
-    const lane = quiet ? keeperBusy : busyRef
+    const lane = keeperLane ? keeperBusy : busyRef
     if (lane.current) return
     lane.current = true
-    if (quiet) setKeeperWorking(true)
+    if (keeperLane) setKeeperWorking(true)
     else setBusy(label)
-    const id = quiet ? undefined : notifications.show({ message: `${label}…`, autoClose: false, allowClose: false })
+    const id = quiet ? undefined : notifications.show({ title: 'Transaction pending', message: `${label} · Approve in your wallet if prompted, then wait for confirmation.`, autoClose: false, allowClose: false })
     try {
       const signature = await action()
-      push(label, signature || undefined)
-      if (id) notifications.update({
-        id,
-        title: signature ? label : undefined,
-        message: signature
-          ? createElement('a', { href: explorerTx(signature), target: '_blank', rel: 'noreferrer', style: { color: 'inherit', textDecoration: 'underline' } }, 'View on Explorer')
-          : label,
-        autoClose: 6000,
-        allowClose: true,
-        color: 'long',
-      })
+      const confirmed = (description: string) => {
+        if (id !== undefined) notifications.update({
+          id, title: 'Confirmed',
+          message: createElement('span', null, description, signature ? ' · ' : '', signature ? transactionLink(signature) : null),
+          autoClose: 6000, allowClose: true, color: 'long',
+        })
+      }
+      confirmed(label)
+      const fill = details && signature ? await details(signature).catch(() => undefined) : undefined
+      const description = fill ? `${label} · ${fill}` : label
+      if (fill && id !== undefined && notifications.isActive(id)) confirmed(description)
+      push(description, signature || undefined)
+      return { signature }
     } catch (error) {
-      const message = `${label} failed. ${errText(error)}`
-      push(message, undefined, true)
-      if (id) notifications.update({ id, message, autoClose: false, allowClose: true, color: 'short' })
+      const message = transactionError(error)
+      push(`${label} failed. ${errText(error)}`, undefined, true)
+      if (id) notifications.update({ id, title: 'Transaction failed', message, autoClose: false, allowClose: true, color: 'short' })
+      return { error: message }
     } finally {
       lane.current = false
-      if (quiet) setKeeperWorking(false)
+      if (keeperLane) setKeeperWorking(false)
       else setBusy(null)
       // The next regular tick reads the result. No extra account polling after actions.
     }
@@ -308,7 +310,7 @@ export function useShroudEngine() {
         recordKeeperFailure(keeperRetries.current, key)
         throw error
       }
-    }, true)
+    }, automatic, undefined, true)
   }, [run])
   const send = useCallback((instructions: TransactionInstruction[]) => provider.sendAndConfirm(new Transaction().add(...instructions)), [provider])
   const privateCheck = useCallback(() => { setPendingAt(Date.now()); return ghost.check() }, [ghost])
@@ -369,8 +371,18 @@ export function useShroudEngine() {
   const livePrivateStops = allPrivateStops.filter((item) => LIVE.includes(item.status)).length
   const liveNatives = natives.filter((native) => native.active).length
 
-  const keeperTopUp = (): TransactionInstruction[] => isDevnet && owner && keeperKey && balance !== null && balance >= KEEPER_BUNDLE_SOL_MIN && keeperBal < KEEPER_MIN
-    ? [SystemProgram.transfer({ fromPubkey: owner, toPubkey: keeperKey.publicKey, lamports: KEEPER_TOPUP * LAMPORTS_PER_SOL })] : []
+  const fillDetails = async (signature: string) => {
+    const { ticker } = currentMarket()
+    const format = async () => {
+      const fill = await venue.confirmedFill(signature)
+      return fill ? `Filled ${units(fill.lots)} ${ticker} at ${px(fill.price)}` : undefined
+    }
+    // A slow or temporarily unavailable history RPC must not turn a confirmed order into a failure.
+    let timer: number | undefined
+    try {
+      return await Promise.race([format(), new Promise<undefined>((resolve) => { timer = window.setTimeout(resolve, 2_500) })])
+    } finally { clearTimeout(timer) }
+  }
   const closePosition = () => run(`Closed ${units(Math.abs(pos))} ${currentMarket().ticker} ${pos > 0 ? 'long' : 'short'}`, async () => {
     const instructions: TransactionInstruction[] = []
     if (live) instructions.push(await ghost.cancelIx())
@@ -378,12 +390,8 @@ export function useShroudEngine() {
     const signature = await send(instructions)
     if (stop) forgetReceipt(stop)
     return signature
-  })
-  /** Devnet faucet: 10,000 dUSDC straight into collateral (registers the account first if needed). */
-  const getFunds = () => isDevnet && run('Added 10,000 dUSDC', async () => send([...(me ? [] : [await venue.registerIx()]), ...await venue.faucetDepositIxs()]))
+  }, false, fillDetails)
   const withdraw = (usdc: number) => run(`Withdrew ${usdc.toLocaleString()} ${isDevnet ? 'dUSDC' : 'USDC'}`, async () => send([await venue.withdrawIx(usdc)]))
-  /** Devnet closed RPC airdrops (HTTP 410), so send people to the official faucet. */
-  const airdropOwner = () => { if (isDevnet) window.open('https://faucet.solana.com', '_blank', 'noopener'); return Promise.resolve() }
   const fundKeeper = () => {
     if (!isDevnet || !owner || !keeperKey) return
     return run(`Funded the in-tab keeper with ${KEEPER_TOPUP} SOL`, () => send([SystemProgram.transfer({ fromPubkey: owner, toPubkey: keeperKey.publicKey, lamports: KEEPER_TOPUP * LAMPORTS_PER_SOL })]))
@@ -420,7 +428,7 @@ export function useShroudEngine() {
     allTraders, allPrivateStops, scanned, scanErrors, history, rpcErr, slot, busy, keeperWorking, log, keeperOn, setKeeperOn, pendingAt, now,
     mark, live, receipt, stopFired, stopTrigger, stopReached, pos, liq, upnl, delegated, oi, livePrivateStops, liveNatives,
     canCheckStop, canExecuteStop, canRetireStop, stopMatchesPosition,
-    run, send, keeperTopUp, closePosition, getFunds, withdraw, airdropOwner, fundKeeper,
+    run, send, closePosition, withdraw, fundKeeper, fillDetails,
     checkNow, executeNow, retireNow, cancelStop, revoke, clearStop, copyAddress,
   }
 }

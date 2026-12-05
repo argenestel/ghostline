@@ -1,4 +1,4 @@
-import { Badge, Box, Button, Flex, Heading, SegmentedControl, Slider, Switch, Text } from '@radix-ui/themes'
+import { Badge, Button, Flex, Heading, SegmentedControl, Slider, Switch, Text } from '@radix-ui/themes'
 import { useWalletModal } from '@solana/wallet-adapter-react-ui'
 import { ArrowDownRight, ArrowUpRight, LockKeyhole, Wallet } from 'lucide-react'
 import { isDevnet, units } from '../config'
@@ -7,6 +7,7 @@ import { stopStatusLabel } from '../ghost'
 import type { Shroud } from '../hooks/useShroud'
 import { Choice, DecimalField, Help } from './Controls'
 import { Funding } from './Header'
+import { GetStarted } from './GetStarted'
 import { fmtPrice as px, market } from '../markets'
 import './Ticket.css'
 
@@ -20,7 +21,7 @@ export function Ticket({ app }: { app: Shroud }) {
   const {
     side, setSide, size, setSize, attach, setAttach, attachStop, orderStop, protectStop,
     fill, notional, equity, marginUsed, liqAfter, immediateLiquidation, leverage, setLeverage,
-    live, stopTrigger, stop, pos, submitReason, protectReason, busy, needsWallet, needsCollateral, canClaimCollateral,
+    live, stopTrigger, stop, pos, submitReason, protectReason, busy, needsWallet, needsCollateral, suggested,
   } = app
   const value = fill ? dollars(notional) : '—'
   const closing = pos !== 0 && app.afterLots === 0
@@ -29,20 +30,15 @@ export function Ticket({ app }: { app: Shroud }) {
   const liquidationValue = immediateLiquidation ? 'Immediate' : liqAfter !== null ? px(liqAfter) : app.market && app.afterLots && !needsCollateral ? 'None' : '—'
   const sliderValue = equity > 0 ? Math.min(10, Math.max(0.1, Math.round(leverage * 10) / 10)) : 0.1
 
+  if (app.onboarding.needed) return <GetStarted key={app.owner?.toBase58()} app={app} />
+
   return (
     <aside className="ticket" aria-labelledby="ticket-heading">
       <div className="ticket-form">
         <Heading as="h2" size="3" id="ticket-heading" className="ticket-heading">Market order</Heading>
         <div className="ticket-content">
-          {isDevnet && !needsWallet && needsCollateral && (
-            <Box className="ticket-funding">
-              <Flex justify="between" align="center" gap="2" wrap="wrap">
-                {equityRow}
-                <Button size="1" type="button" color="gray" variant="surface" disabled={!canClaimCollateral} onClick={() => void app.getFunds()}>Get 10,000 dUSDC</Button>
-              </Flex>
-              <Funding app={app} />
-            </Box>
-          )}
+          {suggested && <Text className="suggested-trade" size="1">Suggested first trade: long with a private stop 3% below entry. Review or edit before submitting.</Text>}
+          {app.onboarding.awaitingCollateral && needsCollateral && <Text className="muted" size="1" role="status">Setup confirmed. Waiting for your collateral balance to refresh…</Text>}
           <SegmentedControl.Root className="trade-side" data-side={tradeSide} aria-label="Order side" value={String(side)} onValueChange={(newSide) => setSide(newSide === '0' ? 0 : 1)} size="2" radius="small">
             <SegmentedControl.Item value="0"><ArrowUpRight size={15} aria-hidden="true" />Long</SegmentedControl.Item>
             <SegmentedControl.Item value="1"><ArrowDownRight size={15} aria-hidden="true" />Short</SegmentedControl.Item>
@@ -106,7 +102,7 @@ export function Ticket({ app }: { app: Shroud }) {
           {needsWallet ? (
             <Button size="2" color="gray" variant="solid" highContrast type="button" disabled={app.connecting} onClick={() => setVisible(true)}><Wallet size={15} aria-hidden="true" />{app.connecting ? 'Connecting…' : 'Connect wallet'}</Button>
           ) : (
-            <Button size="2" color={side === 0 ? 'jade' : 'tomato'} highContrast type="button" onClick={() => void app.submitOrder()} disabled={!!submitReason} aria-describedby={submitReason ? 'order-reason' : undefined}>
+            <Button className={suggested ? 'suggested-submit' : undefined} size="2" color={side === 0 ? 'jade' : 'tomato'} highContrast type="button" onClick={() => void app.submitOrder()} disabled={!!submitReason} aria-describedby={submitReason ? 'order-reason' : undefined}>
               {busy ? 'Transaction pending…' : app.lots > 0 ? `${closing ? 'Close' : tradeSide} ${units(app.lots)} ${market().ticker}` : `${tradeSide} ${market().ticker}`}
             </Button>
           )}

@@ -8,16 +8,16 @@
 //  - bots:    labelled trading bots (makers, scalpers, momentum/contrarian, swing, a whale) that trade
 //             against the venue so devnet shows what a live market looks like. They are listed at
 //             /api/bots and marked "Bot" in the app. Their volume and PnL are real on-chain fills.
-//  - api:     indexer + read-only HTTP API for candles, trades and stats (see api.ts).
+//  - api:     indexer + HTTP API for candles, trades, stats and starter SOL (see api.ts).
 //
 // Usage (from onchain/ghostline_mxe):
 //   RPC_URL=<dedicated devnet RPC> yarn ts-node scripts/operator.ts
-// Env: ADMIN_KEYPAIR (funds bots), ORACLE_KEYPAIR, KEEPER_KEYPAIR, BOTS (default 16), CLUSTER_OFFSET (456),
+// Env: ADMIN_KEYPAIR (funds starter grants, service wallets and bots), ORACLE_KEYPAIR, KEEPER_KEYPAIR, BOTS (default 16), CLUSTER_OFFSET (456),
 //      ROLES (comma list of relayer,keeper,bots,api; default all), PORT (8787), DATA_DIR (../data),
 //      KEYS_DIR (../../../.keys), BOT_CHECKS_PER_HOUR (90; MPC checks spent on bot stops, ~0.0018 SOL each).
 import * as anchor from "@anchor-lang/core";
 import { getMXEPublicKey } from "@arcium-hq/client";
-import { Connection, Keypair, LAMPORTS_PER_SOL, PublicKey, SystemProgram, Transaction } from "@solana/web3.js";
+import { Keypair, PublicKey, Transaction } from "@solana/web3.js";
 import { randomBytes } from "node:crypto";
 import { existsSync, mkdirSync, readFileSync, writeFileSync } from "node:fs";
 import { homedir } from "node:os";
@@ -46,6 +46,7 @@ import {
   USDC,
 } from "./client";
 import { connectionWithFallback } from "./rpc";
+import { Funding, fundingConfig, SPL_TOKEN_ACCOUNT_SIZE } from "./funding";
 
 const RPC_URL = process.env.RPC_URL || "https://api.devnet.solana.com";
 const CLUSTER_OFFSET = Number(process.env.CLUSTER_OFFSET ?? "456");
@@ -412,7 +413,7 @@ const sizeNoise = () => Math.min(3, Math.exp(0.5 * Math.sqrt(-2 * Math.log(1 - M
 /** Bots 0..SOL_OPENERS-1 keep opening on SOL-PERP; the rest only close what they still hold there. */
 const SOL_OPENERS = 6;
 
-async function bots(admin: Keypair, count: number) {
+async function bots(admin: Keypair, count: number, funding: Funding) {
   mkdirSync(join(KEYS, "bots"), { recursive: true });
   mkdirSync(DATA_DIR, { recursive: true });
   const adminVenue = getPaperPerpsProgram(provider(admin));
@@ -482,10 +483,8 @@ async function bots(admin: Keypair, count: number) {
         try {
           if (Date.now() - b.wallet.solCheckedAt > 10 * 60_000) {
             b.wallet.solCheckedAt = Date.now();
-            if ((await connection.getBalance(b.kp.publicKey)) < 0.03 * LAMPORTS_PER_SOL) {
-              await provider(admin).sendAndConfirm(new Transaction().add(SystemProgram.transfer({ fromPubkey: admin.publicKey, toPubkey: b.kp.publicKey, lamports: 0.1 * LAMPORTS_PER_SOL })), [], OPTS);
-              log("bots", b.name, "funded 0.1 SOL");
-            }
+            const topUp = await funding.topUpBot(b.kp.publicKey);
+            if (topUp?.reason) log("bots", b.name, "top-up", topUp.reason);
           }
           let t = await b.venue.account.trader.fetchNullable(b.trader);
           if (!t) {
@@ -603,10 +602,32 @@ process.on("uncaughtException", (e) => log("operator", "uncaught", errText(e)));
 
 async function main() {
   const tasks: Promise<void>[] = [];
-  if (ROLES.has("relayer")) tasks.push(relayer(loadKeypair(process.env.ORACLE_KEYPAIR || join(KEYS, "oracle.json"))));
-  if (ROLES.has("keeper")) tasks.push(keeper(loadKeypair(process.env.KEEPER_KEYPAIR || join(KEYS, "keeper.json"))));
-  if (ROLES.has("bots")) tasks.push(bots(loadKeypair(process.env.ADMIN_KEYPAIR || "~/.config/solana/id.json"), Number(process.env.BOTS ?? "16")));
-  if (ROLES.has("api")) tasks.push(startApi(connection, { port: Number(process.env.PORT ?? 8787), dataDir: DATA_DIR, pace: PACE }));
+  const oracle = ROLES.has("relayer") ? loadKeypair(process.env.ORACLE_KEYPAIR || join(KEYS, "oracle.json")) : undefined;
+  const keeperKey = ROLES.has("keeper") ? loadKeypair(process.env.KEEPER_KEYPAIR || join(KEYS, "keeper.json")) : undefined;
+  const api = ROLES.has("api");
+  const runBots = ROLES.has("bots");
+  if (api || runBots || keeperKey || oracle) {
+    const admin = loadKeypair(process.env.ADMIN_KEYPAIR || "~/.config/solana/id.json");
+    const funding = new Funding(connection, admin, DATA_DIR, fundingConfig(), (...args) => log("funding", ...args), {
+      oracle: oracle?.publicKey, keeper: keeperKey?.publicKey,
+    });
+    if (api) {
+      const venue = getPaperPerpsProgram(provider(admin));
+      const ghost = getGhostlineProgram(provider(admin));
+      await funding.init([venue.account.trader.size, venue.account.faucetClaim.size,
+        SPL_TOKEN_ACCOUNT_SIZE, SPL_TOKEN_ACCOUNT_SIZE, ghost.account.ghostStop.size, 0]); // includes the wallet minimum
+      tasks.push(startApi(connection, { port: Number(process.env.PORT ?? 8787), dataDir: DATA_DIR, pace: PACE, funding }));
+    }
+    tasks.push((async () => {
+      for (;;) {
+        try { await funding.checkRoles(); } catch (error) { log("funding", "balance maintenance failed", errText(error)); }
+        await delay(3 * 60_000);
+      }
+    })());
+    if (runBots) tasks.push(bots(admin, Number(process.env.BOTS ?? "16"), funding));
+  }
+  if (oracle) tasks.push(relayer(oracle));
+  if (keeperKey) tasks.push(keeper(keeperKey));
   log("operator", `rpc ${new URL(RPC_URL).host}${process.env.RPC_FALLBACK_URL ? ` (fallback ${new URL(process.env.RPC_FALLBACK_URL).host})` : ""}; roles ${[...ROLES].join(",")}`);
   await Promise.all(tasks);
 }

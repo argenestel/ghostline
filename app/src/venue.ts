@@ -1,4 +1,4 @@
-import { BN, Program, type AnchorProvider } from '@anchor-lang/core'
+import { BN, EventParser, Program, type AnchorProvider } from '@anchor-lang/core'
 import { PublicKey, SystemProgram } from '@solana/web3.js'
 import idl from './idl/paper_perps.json'
 import type { PaperPerps } from './idl/paper_perps'
@@ -64,6 +64,22 @@ export class Venue {
   async fetchTrader(addr = this.trader): Promise<TraderState | null> {
     const t = await this.program.account.trader.fetchNullable(addr)
     return t ? toTrader(addr, t) : null
+  }
+  /** Read the actual fill, not the pre-submit estimate. Confirmed history can lag briefly. */
+  async confirmedFill(signature: string) {
+    for (const wait of [0, 350, 650]) {
+      if (wait) await new Promise((resolve) => setTimeout(resolve, wait))
+      const tx = await this.provider.connection.getTransaction(signature, { commitment: 'confirmed', maxSupportedTransactionVersion: 0 })
+      const logs = tx?.meta?.logMessages
+      if (!logs) continue
+      const parser = new EventParser(this.program.programId, this.program.coder)
+      for (const event of parser.parseLogs(logs)) {
+        if (event.name.toLowerCase() !== 'fill') continue
+        const fill = event.data as { trader: PublicKey; lots: BN; price: BN }
+        if (fill.trader.equals(this.trader)) return { lots: n(fill.lots), price: n(fill.price) }
+      }
+      return undefined
+    }
   }
   /** Wallet dUSDC balance (0 if the token account does not exist yet). */
   async walletBalance(): Promise<number> {

@@ -4,7 +4,6 @@ import { Badge, Button, Callout, DropdownMenu, Flex, Link, Skeleton, TabNav, Tex
 import { ChartNoAxesCombined, CircleAlert, Copy, Droplets, ExternalLink, Info, ListOrdered, LogOut, ShieldCheck, Wallet } from 'lucide-react'
 import { explorerAddr, isDevnet, PRIVATE_STOPS_UNAVAILABLE } from '../config'
 import { compactUsd, short } from '../format'
-import { KEEPER_BUNDLE_SOL_MIN } from '../hooks/useShroudEngine'
 import type { Shroud } from '../hooks/useShroud'
 import type { MarketStats } from '../marketApi'
 import { feedSource, fmtPrice as px, fmtSizeUnit, LOTS_PER_UNIT, market, SESSION_NOTE } from '../markets'
@@ -159,7 +158,7 @@ export function Notices({ app }: { app: Shroud }) {
 }
 
 export function Funding({ app }: { app: Shroud }) {
-  if (!isDevnet || app.needsWallet || app.balance === null || app.balance >= KEEPER_BUNDLE_SOL_MIN) return null
+  if (!isDevnet || app.needsWallet || app.balance === null || app.balance >= 0.005) return null
   return (
     <Flex justify="between" align="center" gap="2" className="funding" role="group" aria-label="Fund devnet wallet">
       <Tooltip content="Wallet balance. SOL covers transaction fees.">

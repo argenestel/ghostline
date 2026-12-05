@@ -57,7 +57,7 @@ export function PrivateStopDetails({ app }: { app: Shroud }) {
         {canRetireStop && <Tooltip content="The stop can no longer execute. Retiring ends it so a new one can be armed."><Button size="1" variant="outline" color="gray" disabled={!actionReady} onClick={() => void app.retireNow()}>Retire stop</Button></Tooltip>}
         {!live && <Tooltip content="Remove this finished stop and get its account deposit back."><Button size="1" variant="outline" color="gray" disabled={!!busy} onClick={() => void app.clearStop()}>Clear stop</Button></Tooltip>}
       </Flex>
-      {isDevnet && live && keeperLow && <Text size="1" className="muted" id="keeper-funds-hint">The in-tab keeper needs at least {KEEPER_ACTION_MIN} SOL to act for this stop. Use Fund keeper under Automation.</Text>}
+      {isDevnet && live && keeperLow && <Text size="1" className="muted" id="keeper-funds-hint">Shroud’s operator checks private stops. To run checks from this tab as well, use Fund keeper under Automation.</Text>}
       <Automation>
         <dl className="automation-metrics">
           {isDevnet && <div><dt>Keeper balance</dt><dd>{keeperBal.toFixed(4)} SOL</dd></div>}

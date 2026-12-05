@@ -23,7 +23,6 @@
   --color-panel-translucent: var(--panel);
   --color-surface: var(--raised);
   --focus-8: #ced2d6;
-  background-color: var(--ground);
   color: var(--text);
   font-size: var(--font-size-2);
   font-variant-numeric: tabular-nums lining-nums;
@@ -72,8 +71,15 @@
   --normal-border: var(--rule);
   font-family: var(--default-font-family);
 }
+/* Put toasts above portaled dialogs, outside the terminal theme's stacking context. */
+.toast-portal { position: fixed; inset: 0; z-index: 100; pointer-events: none; }
+/* Radix disables pointer events outside the mobile modal; keep only the actual toasts clickable. */
+[data-sonner-toaster] [data-sonner-toast] { pointer-events: auto; }
 .transaction-toast { width: 100%; padding: 12px; background: var(--raised); color: var(--text); border: 1px solid var(--rule-strong); border-radius: var(--radius); font-size: 14px; overflow-wrap: anywhere; }
-.transaction-toast .short { color: var(--text); font-weight: 600; }
+.transaction-toast[data-tone='long'] { border-color: var(--long); border-inline-start-width: 3px; }
+.transaction-toast[data-tone='short'] { border-color: var(--short); border-inline-start-width: 3px; }
+.transaction-toast-link { color: inherit; text-decoration: underline; text-underline-offset: .16em; }
+.transaction-toast-link:hover { color: var(--private); }
 
 .wallet-adapter-modal { font-family: var(--shroud-font); }
 .wallet-adapter-modal-wrapper { background: var(--shroud-panel); border: 1px solid var(--shroud-rule-strong); border-radius: var(--shroud-radius); box-shadow: none; }

@@ -1,4 +1,4 @@
-// Shroud devnet indexer + read-only HTTP API.
+// Shroud devnet indexer + HTTP API (market data and starter SOL).
 //
 // Follows the venue program's events (Fill, Liquidation, MarkUpdated) over a websocket, backfills
 // gaps from transaction history, keeps them on disk, and serves what a trading UI needs:
@@ -16,6 +16,8 @@ import { createServer } from "node:http";
 import { join } from "node:path";
 import { setTimeout as delay } from "node:timers/promises";
 import { DEFAULT_SYMBOL, getMarketAddress, getPaperPerpsProgram, MARKETS, phoenixCandles } from "./client";
+import { starterWallet, type Funding } from "./funding";
+import { clientIp, readStarterWallet, StarterBodyTimeout } from "./starter";
 
 export type Via = "order" | "private-stop" | "public-stop" | "liquidation";
 /** `m` is the market symbol when known at indexing time (fill events do not carry the market). */
@@ -33,8 +35,8 @@ const PAUSED_AFTER_MS = 10 * 60_000;
 const LOTS_PER_SOL = 1_000;
 const log = (...args: unknown[]) => console.log(new Date().toISOString().slice(11, 19), "api    ", ...args);
 
-export async function startApi(connection: Connection, opts: { port: number; dataDir: string; pace: number }) {
-  const { port, dataDir, pace } = opts;
+export async function startApi(connection: Connection, opts: { port: number; dataDir: string; pace: number; funding: Funding }) {
+  const { port, dataDir, pace, funding } = opts;
   mkdirSync(dataDir, { recursive: true });
   const provider = new anchor.AnchorProvider(connection, new anchor.Wallet(anchor.web3.Keypair.generate()), { commitment: "confirmed" });
   const venue = getPaperPerpsProgram(provider);
@@ -332,19 +334,61 @@ export async function startApi(connection: Connection, opts: { port: number; dat
   }
 
   // HTTP
+  const proxyToken = process.env.STARTER_PROXY_TOKEN?.trim();
   const server = createServer(async (req, res) => {
     const url = new URL(req.url ?? "/", "http://x");
+    const path = url.pathname.replace(/\/+$/, "");
+    const starterRoute = path.startsWith("/api/starter");
     const send = (status: number, body: unknown, maxAge = 2) => {
       res.writeHead(status, {
-        "content-type": "application/json", "access-control-allow-origin": "*",
-        "cache-control": `public, max-age=${maxAge}`,
+        "content-type": "application/json", ...(!starterRoute && { "access-control-allow-origin": "*" }),
+        "cache-control": maxAge ? `public, max-age=${maxAge}` : "no-store",
       });
       res.end(JSON.stringify(body));
     };
     const int = (name: string, def: number, max: number) => Math.max(1, Math.min(max, Number(url.searchParams.get(name) ?? def) || def));
     const symbol = url.searchParams.get("market") ?? DEFAULT_SYMBOL;
+    if (starterRoute) {
+      const ip = clientIp(req, proxyToken);
+      if (ip === null) return send(403, { eligible: false, reason: "forbidden" }, 0);
+      if (path !== "/api/starter" && path !== "/api/starter/status") return send(404, { error: "not found" }, 0);
+      const expected = path.endsWith("/status") ? "GET" : "POST";
+      if (req.method !== expected) {
+        res.setHeader("allow", expected);
+        return send(405, { eligible: false, reason: "method_not_allowed" }, 0);
+      }
+      const deadlineHeader = req.headers["x-shroud-starter-deadline"];
+      const forwardedDeadline = proxyToken && typeof deadlineHeader === "string" ? Number(deadlineHeader) : NaN;
+      const deadline = Math.min(Date.now() + 20_000, Number.isSafeInteger(forwardedDeadline) ? forwardedDeadline : Infinity);
+      const client = new AbortController();
+      const disconnected = () => client.abort();
+      res.once("close", disconnected);
+      try {
+        const claim = expected === "POST";
+        if (claim && req.headers["content-type"]?.split(";")[0].trim() !== "application/json") {
+          return send(415, { eligible: false, reason: "invalid_body" }, 0);
+        }
+        const wallet = starterWallet(claim ? await readStarterWallet(req) : url.searchParams.get("wallet"));
+        if (res.destroyed) return;
+        if (!wallet) return send(400, { eligible: false, reason: "invalid_wallet" }, 0);
+        const result = await funding.starter(wallet, ip, claim, { deadline, signal: client.signal });
+        if (res.destroyed) return;
+        const code = claim && result.reason ? {
+          already_funded: 409, already_claimed: 409, grant_unverified: 409, rate_limited: 429, daily_cap: 429,
+          funder_low: 503, unavailable: 503, grant_pending: 202, starter_busy: 503,
+        }[result.reason] : 200;
+        return send(code, result, 0);
+      } catch (error) {
+        if (res.destroyed) return;
+        if (error instanceof StarterBodyTimeout) {
+          res.setHeader("connection", "close");
+          return send(408, { eligible: false, reason: "invalid_body" }, 0);
+        }
+        log("starter request failed", String(error));
+        return send(503, { eligible: false, reason: "unavailable" }, 0);
+      } finally { res.off("close", disconnected); }
+    }
     try {
-      const path = url.pathname.replace(/\/+$/, "");
       if (["/api/stats", "/api/candles", "/api/trades"].includes(path) && !addressOf.has(symbol)) return send(404, { error: "unknown market" });
       switch (path) {
         case "/api/markets": return send(200, { markets: markets() });
@@ -355,7 +399,7 @@ export async function startApi(connection: Connection, opts: { port: number; dat
         }
         case "/api/trades": return send(200, { symbol, trades: trades(symbol, int("limit", 60, 300)) });
         case "/api/bots": return send(200, { note: "Shroud devnet trading bots. Activity is automated and labelled in the app.", bots: botRegistry() }, 30);
-        case "/api/health": return send(200, { ok: true, ...health, now: Date.now() }, 0);
+        case "/api/health": return send(200, { ok: true, ...health, ...funding.health(), now: Date.now() }, 0);
         default: return send(404, { error: "not found" });
       }
     } catch (e) {

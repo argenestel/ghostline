@@ -32,8 +32,36 @@
   overflow-y: auto;
   scrollbar-width: thin;
 }
-.ticket-funding { display: grid; gap: 6px; }
-.ticket-funding .ticket-equity { flex: 1 0 100%; }
+.onboarding-content { display: grid; gap: 16px; padding: 16px var(--ticket-pad); }
+.onboarding-steps { display: grid; gap: 10px; }
+.onboarding-steps ol { list-style: none; margin: 0 0 4px; padding: 0; display: grid; gap: 8px; }
+.onboarding-steps li {
+  display: grid; grid-template-columns: 25px minmax(0, 1fr); align-items: start; gap: 10px;
+  padding: 10px; border: 1px solid var(--rule); border-radius: var(--radius);
+  font-size: 13px; line-height: 1.45;
+}
+.onboarding-steps li[aria-current='step'] { background: var(--raised); border-color: var(--cyan-a7); }
+.onboarding-steps li strong, .onboarding-steps li .muted { display: block; }
+.onboarding-step-icon { display: grid; place-items: center; height: 24px; color: var(--muted); border-radius: 50%; background: var(--ground); font-variant-numeric: tabular-nums; }
+.onboarding-steps li[data-done] .onboarding-step-icon { color: var(--long); }
+.onboarding-steps li[aria-current='step'] .onboarding-step-icon { color: var(--private); }
+.onboarding-spin { animation: onboarding-spin 1s linear infinite; }
+@keyframes onboarding-spin { to { transform: rotate(360deg); } }
+@media (prefers-reduced-motion: reduce) { .onboarding-spin { animation: none; } }
+.onboarding-retry { display: grid; gap: 8px; }
+.onboarding-actions { display: flex; gap: 6px; flex-wrap: wrap; }
+.onboarding-error { color: var(--short); }
+.rt-DialogContent.onboarding-sheet {
+  position: fixed; inset: auto 0 0; margin: 0; width: 100%; max-width: none;
+  max-height: calc(100dvh - 16px); overflow-y: auto;
+  border: 1px solid var(--rule-strong); border-radius: 14px 14px 0 0;
+  background: var(--panel); padding: 18px 16px max(18px, env(safe-area-inset-bottom));
+}
+.onboarding-sheet-header { display: flex; align-items: baseline; justify-content: space-between; gap: 8px; }
+.onboarding-sheet-header [tabindex='-1']:focus { outline: none; }
+.onboarding-sheet .onboarding-steps { margin-top: 14px; }
+.suggested-trade { color: var(--private); border-left: 2px solid currentColor; padding-inline: 8px 2px; }
+.submit-wrap > .suggested-submit:enabled { outline: 2px solid var(--long); outline-offset: 2px; }
 
 .ticket .rt-SegmentedControlRoot {
   --segmented-control-border-radius: var(--radius, 4px);

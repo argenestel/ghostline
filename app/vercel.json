@@ -6,8 +6,8 @@
   "outputDirectory": "dist",
   "rewrites": [
     {
-      "source": "/api/:path*",
-      "destination": "https://ubuntu.tail1be00b.ts.net:8443/api/:path*"
+      "source": "/api/:path(markets|stats|candles|trades|bots|health)",
+      "destination": "https://ubuntu.tail1be00b.ts.net:8443/api/:path"
     }
   ],
   "headers": [
