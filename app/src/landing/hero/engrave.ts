@@ -44,13 +44,39 @@ export function aperture(g: CanvasRenderingContext2D, w: number, h: number, lens
   g.globalAlpha = 1
 }
 
-// Width-dependent rule inks and the seal geometry are shared by all frames until fit().
-export function makeEngraving(g: CanvasRenderingContext2D, w: number, h: number, compact: boolean) {
+function makeLabel(g: CanvasRenderingContext2D, size: number, dpr: number, text: string, color: string) {
+  const font = `500 ${size}px ui-monospace, monospace`
+  g.font = font
+  const pad = 4, width = Math.ceil(g.measureText(text).width) + pad * 2, height = size + 6
+  const sprite = document.createElement('canvas')
+  const ink = sprite.getContext('2d')
+  if (!ink) return () => {}
+  sprite.width = Math.ceil(width * dpr)
+  sprite.height = Math.ceil(height * dpr)
+  ink.scale(sprite.width / width, sprite.height / height)
+  ink.fillStyle = GROUND
+  ink.beginPath()
+  ink.roundRect(0, 0, width, height, 3)
+  ink.fill()
+  ink.font = font
+  ink.textAlign = 'right'
+  ink.textBaseline = 'middle'
+  ink.fillStyle = color
+  ink.fillText(text, width - pad, height / 2)
+  return (x: number, y: number) => g.drawImage(sprite, x - width + pad, y - height / 2, width, height)
+}
+
+// Cache rule inks, label bitmaps and seal geometry until the next fit().
+export function makeEngraving(g: CanvasRenderingContext2D, w: number, h: number, compact: boolean, dpr: number) {
   const stopStart = .11 * w, stopEnd = .962 * w, wickX = WICK_X * w
   const stopInk = g.createLinearGradient(stopStart, 0, stopEnd, 0)
   stopInk.addColorStop(0, 'transparent')
   stopInk.addColorStop(.27, CORAL)
   stopInk.addColorStop(1, CORAL)
+  const stopGround = g.createLinearGradient(stopStart, 0, stopEnd, 0)
+  stopGround.addColorStop(0, 'transparent')
+  stopGround.addColorStop(.27, GROUND)
+  stopGround.addColorStop(1, GROUND)
   const priceInk = g.createLinearGradient(0, 0, w * .32, 0)
   priceInk.addColorStop(0, 'transparent')
   priceInk.addColorStop(.28, 'rgba(243,231,210,.26)')
@@ -62,19 +88,10 @@ export function makeEngraving(g: CanvasRenderingContext2D, w: number, h: number,
   seamInk.addColorStop(1, '#c2e7e8')
   const sealSize = Math.min(compact ? 27 : 36, h * .115)
   const stopYs = PUBLIC.map((v) => v * h)
-  const labelFont = `500 ${compact ? 9 : 11}px ui-monospace, monospace`
-
-  function label(text: string, color: string, x: number, y: number) {
-    g.font = labelFont
-    g.textAlign = 'right'
-    g.textBaseline = 'middle'
-    g.lineJoin = 'round'
-    g.lineWidth = 3.5
-    g.strokeStyle = GROUND
-    g.strokeText(text, x, y)
-    g.fillStyle = color
-    g.fillText(text, x, y)
-  }
+  const labelSize = compact ? 10 : 11
+  const visibleStops = makeLabel(g, labelSize, dpr, 'VISIBLE STOPS', CORAL)
+  const sweptStops = makeLabel(g, labelSize, dpr, 'STOPS SWEPT', CORAL)
+  const privateStop = makeLabel(g, labelSize, dpr, 'PRIVATE STOP', CYAN)
 
   return (beat: Beat, head: number) => {
     const { t, reset, seal } = beat
@@ -83,13 +100,17 @@ export function makeEngraving(g: CanvasRenderingContext2D, w: number, h: number,
     for (let i = 0; i < stopYs.length; i++) {
       const y = stopYs[i]
       const gap = ease(.06 + i * .05, .51 + i * .05, fall)
-      g.globalAlpha = alpha * mix(.83, .50, gap)
-      stroke(g, stopInk, 1.65, stopStart, y, wickX - w * (.038 + .018 * i) * gap, y)
-      stroke(g, CORAL, 1.65, wickX + w * (.042 + .014 * i) * gap, y, stopEnd, y)
+      const left = wickX - w * (.038 + .018 * i) * gap
+      const right = wickX + w * (.042 + .014 * i) * gap
+      g.globalAlpha = alpha * .92
+      stroke(g, stopGround, 4.2, stopStart, y, left, y)
+      stroke(g, GROUND, 4.2, right, y, stopEnd, y)
+      stroke(g, GROUND, 4.0, stopEnd, y - 2.6, stopEnd, y + 2.6)
+      g.globalAlpha = alpha * mix(.83, .62, gap)
+      stroke(g, stopInk, 1.65, stopStart, y, left, y)
+      stroke(g, CORAL, 1.65, right, y, stopEnd, y)
       stroke(g, CORAL, 1.35, stopEnd, y - 2.6, stopEnd, y + 2.6)
     }
-    g.globalAlpha = alpha * .85
-    label(fall > .16 ? 'STOPS SWEPT' : 'VISIBLE STOPS', CORAL, stopEnd, stopYs[0] - 11)
 
     const tip = traceY(head, g, w, h)
     g.globalAlpha = alpha * .9
@@ -115,6 +136,8 @@ export function makeEngraving(g: CanvasRenderingContext2D, w: number, h: number,
     }
     g.globalAlpha = alpha
     dot(g, '#f7ebd7', head * w, tip * h, 2.45)
+    const publicLabel = fall > .16 ? sweptStops : visibleStops
+    publicLabel(stopEnd, stopYs[0] - 11)
 
     if (seal > 0) {
       const y = PRIVATE * h
@@ -129,7 +152,7 @@ export function makeEngraving(g: CanvasRenderingContext2D, w: number, h: number,
       const center = y + sealSize * mix(.54, .99, showMark)
       g.globalAlpha *= showMark
       stroke(g, CYAN, 1.25, hitX, y + 4.1, hitX, center - sealSize / 2)
-      label('PRIVATE STOP', CYAN, hitX - sealSize / 2 - 9, center)
+      privateStop(hitX - sealSize / 2 - 9, center)
       g.save()
       g.translate(hitX, center)
       g.scale(sealSize / 32, sealSize / 32)

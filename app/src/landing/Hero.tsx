@@ -28,6 +28,7 @@ export function TerminalLink({ children = 'Open terminal' }: { children?: string
 export function Hero({ quotes }: { quotes: Map<string, Quote> }) {
   const still = useSyncExternalStore(subscribe, posterOnly)
   const [paused, setPaused] = useState(false)
+  const [motionAvailable, setMotionAvailable] = useState(false)
   return (
     <section className="sl-hero" aria-labelledby="hero-title">
       <div className="sl-hero-stage">
@@ -40,14 +41,13 @@ export function Hero({ quotes }: { quotes: Map<string, Quote> }) {
         </div>
         <div className="sl-ciphertext-art" aria-hidden="true">
           <picture>
-            <source media={portraitQuery} srcSet={`${posters}portrait.webp`} />
-            <img className="sl-ciphertext-poster" src={`${posters}wide.webp`} alt="" fetchPriority="high" />
+            <source media={portraitQuery} srcSet={`${posters}portrait-v2.webp`} />
+            <img className="sl-ciphertext-poster" src={`${posters}wide-v2.webp`} alt="" fetchPriority="high" />
           </picture>
-          {!still && <Suspense fallback={null}><CiphertextField paused={paused} /></Suspense>}
+          {!still && <Suspense fallback={null}><CiphertextField paused={paused} onAvailabilityChange={setMotionAvailable} /></Suspense>}
         </div>
-        <div className="sl-hero-shade" />
       </div>
-      <MarketBar quotes={quotes} motion={!still} paused={paused} onToggle={() => setPaused((value) => !value)} />
+      <MarketBar quotes={quotes} motion={!still && motionAvailable} paused={paused} onToggle={() => setPaused((value) => !value)} />
     </section>
   )
 }

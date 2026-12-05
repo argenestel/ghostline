@@ -2,6 +2,7 @@ import { ease, PRIVATE, PUBLIC } from './score'
 
 export const GLYPHS = 'AEKNRSTVXYΓΛΞΣ∴·−:+/'
 export const TILE = 32
+export const TILE_PAD = 1
 export const INKS = ['#cdb18a', '#eee0c6', '#87cbd3', '#ee9486']
 export const GROUND = '#0e0e0d'
 
@@ -13,13 +14,24 @@ export function makeAtlas() {
   atlas.width = TILE * GLYPHS.length
   atlas.height = TILE * INKS.length
   const g = atlas.getContext('2d')
-  if (!g) return null
+  if (!g) {
+    atlas.width = atlas.height = 1
+    return null
+  }
   g.font = '23px Georgia, "Times New Roman", serif'
   g.textAlign = 'center'
   g.textBaseline = 'middle'
   INKS.forEach((color, row) => {
     g.fillStyle = color
-    for (let i = 0; i < GLYPHS.length; i++) g.fillText(GLYPHS[i], (i + .5) * TILE, (row + .52) * TILE)
+    for (let i = 0; i < GLYPHS.length; i++) {
+      // Keep a clear border even if a platform's fallback font has wider glyphs.
+      g.save()
+      g.beginPath()
+      g.rect(i * TILE + TILE_PAD, row * TILE + TILE_PAD, TILE - 2 * TILE_PAD, TILE - 2 * TILE_PAD)
+      g.clip()
+      g.fillText(GLYPHS[i], (i + .5) * TILE, (row + .52) * TILE)
+      g.restore()
+    }
   })
   return atlas
 }

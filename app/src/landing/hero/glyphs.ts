@@ -1,4 +1,4 @@
-import { GLYPHS, GROUND, INKS, type Beat, type Lens } from './weave'
+import { GLYPHS, GROUND, INKS, TILE, TILE_PAD, type Beat, type Lens } from './weave'
 import { PRIVATE, PUBLIC, WICK_X } from './score'
 
 const VERTEX = `#version 300 es
@@ -43,12 +43,14 @@ void main() {
   swatch = vec3(letter, ink, opacity * (1. - .30 * beat.y));
 }`
 const FRAGMENT = `#version 300 es
-precision mediump float;
+precision highp float;
 uniform sampler2D atlas;
 flat in vec3 swatch;
 out vec4 pixel;
 void main() {
-  vec2 uv = (swatch.xy + gl_PointCoord) / vec2(${GLYPHS.length}.0, ${INKS.length}.0);
+  const float pad = ${TILE_PAD}.0 / ${TILE}.0;
+  vec2 coord = clamp(gl_PointCoord, vec2(pad), vec2(1. - pad));
+  vec2 uv = (swatch.xy + coord) / vec2(${GLYPHS.length}.0, ${INKS.length}.0);
   pixel = texture(atlas, uv);
   pixel.a *= swatch.z;
 }`
@@ -67,6 +69,7 @@ export function makeGlyphs(gl: WebGL2RenderingContext, atlas: HTMLCanvasElement)
   const vs = compile(gl.VERTEX_SHADER, VERTEX), fs = compile(gl.FRAGMENT_SHADER, FRAGMENT)
   const program = gl.createProgram(), buffer = gl.createBuffer(), texture = gl.createTexture()
   const dispose = () => {
+    gl.useProgram(null)
     gl.deleteBuffer(buffer)
     gl.deleteTexture(texture)
     gl.deleteProgram(program)
@@ -95,8 +98,8 @@ export function makeGlyphs(gl: WebGL2RenderingContext, atlas: HTMLCanvasElement)
   gl.vertexAttribPointer(0, 2, gl.FLOAT, false, 24, 0)
   gl.vertexAttribPointer(1, 4, gl.FLOAT, false, 24, 8)
   gl.bindTexture(gl.TEXTURE_2D, texture)
-  gl.texParameteri(gl.TEXTURE_2D, gl.TEXTURE_MIN_FILTER, gl.NEAREST)
-  gl.texParameteri(gl.TEXTURE_2D, gl.TEXTURE_MAG_FILTER, gl.NEAREST)
+  gl.texParameteri(gl.TEXTURE_2D, gl.TEXTURE_MIN_FILTER, gl.LINEAR)
+  gl.texParameteri(gl.TEXTURE_2D, gl.TEXTURE_MAG_FILTER, gl.LINEAR)
   gl.texParameteri(gl.TEXTURE_2D, gl.TEXTURE_WRAP_S, gl.CLAMP_TO_EDGE)
   gl.texParameteri(gl.TEXTURE_2D, gl.TEXTURE_WRAP_T, gl.CLAMP_TO_EDGE)
   gl.texImage2D(gl.TEXTURE_2D, 0, gl.RGBA, gl.RGBA, gl.UNSIGNED_BYTE, atlas)
