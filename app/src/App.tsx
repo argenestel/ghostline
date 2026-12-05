@@ -1,5 +1,5 @@
-import { useEffect, useState, useSyncExternalStore } from 'react'
-import { Callout, Link } from '@radix-ui/themes'
+import { lazy, Suspense, useEffect, useState, useSyncExternalStore } from 'react'
+import { Callout, Link, Spinner } from '@radix-ui/themes'
 import { useShroud } from './hooks/useShroud'
 import { ProofsView } from './pages/Board'
 import { LeaderboardView } from './pages/Season'
@@ -29,13 +29,16 @@ import { StopBook } from './components/StopBook'
 import { Trades } from './components/Trades'
 import { TradeHistory } from './components/TradeHistory'
 
-const views = ['Trade', 'Leaderboard', 'Proofs'] as const
+const DarkView = lazy(() => import('./components/dark/DarkView'))
+const dark = <Suspense fallback={<Spinner />}><DarkView /></Suspense>
+
+const views = ['Trade', 'Dark', 'Leaderboard', 'Proofs'] as const
 
 function getRoute() {
   const hash = window.location.hash
   const proof = proofRoute(hash)
   const trader = traderRoute(hash)
-  const view = hash === '#funnel' ? 'Funnel' : proof ? 'Proofs' : hash === '#leaderboard' ? 'Leaderboard' : trader ? 'Trader' : 'Trade'
+  const view = hash === '#funnel' ? 'Funnel' : hash === '#dark' ? 'Dark' : proof ? 'Proofs' : hash === '#leaderboard' ? 'Leaderboard' : trader ? 'Trader' : 'Trade'
   return { view, proof, hash, trader } as const
 }
 
@@ -102,7 +105,8 @@ function Terminal() {
         {view === 'Trade' && <DegradedBanner app={app} problems={degraded} indexerOffline={error} />}
         <Notices app={app} />
         <main id="main" tabIndex={-1} className="m-view" data-tab={tab}>
-          {view === 'Leaderboard' ? <><MoreBack title="Leaderboard" /><div className="m-page"><LeaderboardView app={app} /></div></>
+          {view === 'Dark' ? <><MoreBack title="Dark" /><div className="m-page">{dark}</div></>
+            : view === 'Leaderboard' ? <><MoreBack title="Leaderboard" /><div className="m-page"><LeaderboardView app={app} /></div></>
             : view === 'Trader' && trader ? <><MoreBack title="Trader" /><div className="m-page"><TraderProfile key={trader} app={app} wallet={trader} /></div></>
             : view === 'Proofs' ? <>{proof?.kind === 'list' && <MoreBack title="Proofs" />}<div className="m-page"><ProofsView app={app} route={proof} /></div></>
             : tab === 'chart' ? <><ChartPane app={app} feedDegraded={feedDegraded} /><MarketBar app={app} stats={stats} indexerOnline={indexerOnline} heading={false} /></>
@@ -146,7 +150,7 @@ function Terminal() {
         </>
       ) : (
         <main id="main" tabIndex={-1} className="secondary-view">
-          {view === 'Leaderboard' ? <LeaderboardView app={app} /> : view === 'Trader' && trader ? <TraderProfile key={trader} app={app} wallet={trader} /> : <ProofsView app={app} route={proof} />}
+          {view === 'Dark' ? dark : view === 'Leaderboard' ? <LeaderboardView app={app} /> : view === 'Trader' && trader ? <TraderProfile key={trader} app={app} wallet={trader} /> : <ProofsView app={app} route={proof} />}
         </main>
       )}
       <ShareHost />

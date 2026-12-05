@@ -5,7 +5,7 @@ import { PublicKey } from '@solana/web3.js'
 import anchor from '@anchor-lang/core'
 const { BN } = anchor
 import {
-  ARCIUM_PROGRAM_ID, CHECK_STOP_BOUND_OFFSET, clusterAccAddress, compDefAccAddress, computationAccAddress,
+  ARCIUM_PROGRAM_ID, CHECK_STOP_BOUND_OFFSET, DARK_COMP_DEF, clusterAccAddress, compDefAccAddress, computationAccAddress,
   executingPoolAccAddress, mempoolAccAddress, mxeAccAddress,
 } from '../src/arcium.ts'
 
@@ -16,6 +16,9 @@ test('local Arcium address derivations match the client', () => {
   const offset = new BN('18446744073709551615')
   const clientOffset = new DataView(Uint8Array.from(client.getCompDefAccOffset('check_stop_bound')).buffer).getUint32(0, true)
   assert.equal(CHECK_STOP_BOUND_OFFSET, clientOffset)
+  for (const [name, value] of Object.entries(DARK_COMP_DEF)) {
+    assert.equal(value, new DataView(Uint8Array.from(client.getCompDefAccOffset(name)).buffer).getUint32(0, true), name)
+  }
   assert.equal(ARCIUM_PROGRAM_ID.toBase58(), client.getArciumProgramId().toBase58())
   for (const cluster of [0, 456, 0xffff_ffff]) {
     assert.ok(mempoolAccAddress(cluster).equals(client.getMempoolAccAddress(cluster)))

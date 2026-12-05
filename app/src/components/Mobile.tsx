@@ -1,6 +1,6 @@
 import { useEffect, useRef, useState, type PointerEvent as ReactPointerEvent, type ReactNode } from 'react'
 import { Dialog, IconButton, Text } from '@radix-ui/themes'
-import { ArrowDownRight, ArrowUpRight, ChartCandlestick, ChevronLeft, ChevronRight, Ellipsis, Layers2, ListOrdered, ReceiptText, ShieldCheck, SquarePen, X } from 'lucide-react'
+import { ArrowDownRight, ArrowUpRight, ChartCandlestick, ChevronLeft, ChevronRight, Ellipsis, EyeOff, Layers2, ListOrdered, ReceiptText, ShieldCheck, SquarePen, X } from 'lucide-react'
 import type { Shroud } from '../hooks/useShroud'
 import type { MarketStats } from '../marketApi'
 import { fmtPrice as px } from '../markets'
@@ -99,6 +99,7 @@ export function TicketSheet({ app, open, onOpenChange }: { app: Shroud; open: bo
 }
 
 const MORE_LINKS: [string, string, string, ReactNode][] = [
+  ['#dark', 'Dark', 'Perps where every position is encrypted', <EyeOff key="i" size={18} />],
   ['#leaderboard', 'Leaderboard', 'Top traders by volume and PnL', <ListOrdered key="i" size={18} />],
   ['#proofs', 'Proofs', 'Zero-leak proofs of filled private stops', <ShieldCheck key="i" size={18} />],
   ['#trade/history', 'Trade history', 'Your fills across markets', <ReceiptText key="i" size={18} />],

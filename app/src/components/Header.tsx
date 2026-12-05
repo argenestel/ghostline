@@ -2,7 +2,7 @@ import { useEffect, useRef, useState, type ReactNode } from 'react'
 import { useWallet } from '@solana/wallet-adapter-react'
 import { useWalletModal } from '@solana/wallet-adapter-react-ui'
 import { Badge, Button, Callout, Dialog, DropdownMenu, Flex, Link, Skeleton, TabNav, Text, Tooltip } from '@radix-ui/themes'
-import { ChartNoAxesCombined, CircleAlert, Copy, Droplets, ExternalLink, ListOrdered, LogOut, ShieldCheck, Wallet } from 'lucide-react'
+import { ChartNoAxesCombined, CircleAlert, Copy, Droplets, ExternalLink, EyeOff, ListOrdered, LogOut, ShieldCheck, Wallet } from 'lucide-react'
 import { explorerAddr, isDevnet, PRIVATE_STOPS_UNAVAILABLE } from '../config'
 import { compactUsd, short } from '../format'
 import type { Shroud } from '../hooks/useShroud'
@@ -15,7 +15,7 @@ import { Logo } from './Logo'
 import { PointsChip } from './PointsChip'
 import { PriceAlerts } from './PriceAlerts'
 
-const navIcons = { Trade: ChartNoAxesCombined, Leaderboard: ListOrdered, Proofs: ShieldCheck } as const
+const navIcons = { Trade: ChartNoAxesCombined, Dark: EyeOff, Leaderboard: ListOrdered, Proofs: ShieldCheck } as const
 
 export function Header({ app, view, views }: { app: Shroud; view: string; views: readonly (keyof typeof navIcons)[] }) {
   return (

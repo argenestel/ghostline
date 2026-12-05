@@ -9,6 +9,8 @@ import type { BN } from '@anchor-lang/core'
 export const ARCIUM_PROGRAM_ID = new PublicKey('Arcj82pX7HxYKLR92qvgZUAd7vGS1k4hQvAFcPATFdEQ')
 /** First four bytes of sha256("check_stop_bound"), little-endian: the circuit's computation-definition offset. */
 export const CHECK_STOP_BOUND_OFFSET = 0xf41d194d
+/** The same for Shroud Dark's circuits. */
+export const DARK_COMP_DEF = { dark_execute: 0x11809059, dark_check: 0x2894d768, dark_withdraw: 0x553f26b5 } as const
 
 const enc = new TextEncoder()
 const pda = (seeds: Uint8Array[]) => PublicKey.findProgramAddressSync(seeds, ARCIUM_PROGRAM_ID)[0]
