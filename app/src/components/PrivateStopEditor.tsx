@@ -81,7 +81,7 @@ function Editor({ app, row, onDone, draft }: EditorProps & { draft: PositionDraf
   const [topUp, setTopUp] = useState(false)
   const live = hasLiveStop(row)
   const breakeven = trader?.entry && market ? (breakevenTrigger(trader.entry, trader.baseLots > 0, market.halfSpreadBps, instrument.priceDecimals) / MICRO).toFixed(instrument.priceDecimals) : undefined
-  const reason = app.busy ? 'Transaction pending.' : app.configured !== true ? 'Private stops are unavailable.'
+  const reason = app.busy ? 'Transaction pending.' : app.configured !== true ? (app.configured === null ? 'Checking private stop availability…' : 'Private stops are unavailable.')
     : row.stale ? 'Wait for a current mark.' : solFeeReason(app.balance) || draft.validation
   const submit = async () => {
     const result = await app.replaceStop(row, draft.price, draft.kind === 'tp', draft.slip, topUp && app.canTopUpKeeper)

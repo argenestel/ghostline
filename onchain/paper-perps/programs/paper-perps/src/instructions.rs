@@ -43,6 +43,13 @@ pub struct SetOracleAuthority<'info> {
 }
 
 #[derive(Accounts)]
+pub struct SetHalfSpread<'info> {
+    #[account(mut, has_one = admin @ ErrorCode::Unauthorized)]
+    pub market: Account<'info, Market>,
+    pub admin: Signer<'info>,
+}
+
+#[derive(Accounts)]
 #[instruction(index: u8)]
 pub struct RegisterTrader<'info> {
     pub market: Account<'info, Market>,

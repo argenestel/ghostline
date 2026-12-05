@@ -230,3 +230,10 @@
   .sl-record-row { grid-template-columns: minmax(0, 1fr); }
   .sl-record-row dl { font-size: .75rem; }
 }
+
+/* Touch targets: at least 44px on coarse pointers. */
+@media (pointer: coarse) {
+  .shroud-landing :is(.sl-nav-layout nav a, .sl-footer nav a, .sl-text-link, .sl-button, .sl-nav-layout .sl-primary, .sl-market-action a) { min-height: 44px; }
+  .sl-motion-control { width: 44px; height: 44px; }
+  .sl-replay { min-height: 44px; }
+}

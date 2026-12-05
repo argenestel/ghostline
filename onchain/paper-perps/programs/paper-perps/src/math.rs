@@ -3,6 +3,8 @@
 pub const LOTS_PER_SOL: i128 = 1_000;
 pub const BPS_DENOMINATOR: u16 = 10_000;
 pub const INITIAL_MARGIN_BPS: u16 = 1_000;
+/// Highest half-spread set_half_spread accepts: under the 2% private-stop slippage ceiling, so stops can still fill.
+pub const MAX_HALF_SPREAD_BPS: u16 = 100;
 
 fn pnl_numerator(base_lots: i64, entry_price: u64, exit_price: u64) -> Option<i128> {
     i128::from(exit_price)

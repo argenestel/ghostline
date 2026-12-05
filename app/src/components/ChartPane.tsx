@@ -1,7 +1,22 @@
-import { useEffect, useMemo, useState } from 'react'
+import { Component, lazy, Suspense, useEffect, useMemo, useState, type ReactNode } from 'react'
 import { IconButton, Link, Popover, SegmentedControl, Tooltip } from '@radix-ui/themes'
 import { ChartCandlestick, ChartLine, ChartNoAxesColumnIncreasing, Eye, EyeOff } from 'lucide-react'
-import { Chart, type ChartStyle } from '../Chart'
+import type { ChartStyle } from '../Chart'
+
+// The charting library is its own chunk, so the ticket and market bar paint before it loads.
+const Chart = lazy(() => import('../Chart').then((module) => ({ default: module.Chart })))
+
+/** If the chart chunk fails to load (offline, or a deploy replaced it), the rest of the terminal keeps working. */
+class ChartBoundary extends Component<{ children: ReactNode }, { failed: boolean }> {
+  state = { failed: false }
+  static getDerivedStateFromError() { return { failed: true } }
+  render() {
+    if (!this.state.failed) return this.props.children
+    return <div className="chart-frame"><div className="chart-empty muted" role="status">
+      The chart could not load. <button type="button" className="chart-reload" onClick={() => window.location.reload()}>Reload</button>
+    </div></div>
+  }
+}
 import { chartBars } from '../chartData'
 import { useCandles, type Timeframe } from '../marketApi'
 import { isDevnet, MICRO } from '../config'
@@ -115,7 +130,9 @@ export function ChartPane({ app, feedDegraded }: { app: Shroud; feedDegraded?: b
         <span className={styles.status}><ChartStatus app={app} feedDegraded={feedDegraded} /></span>
       </div>
       <Popover.Root open={activeEdit !== null} onOpenChange={changeEditorOpen}>
-        <Chart bars={bars} tf={tf} style={chartStyle} levels={levels} mark={mark} loading={app.market === undefined && !app.rpcErr} onStopDrop={dropStop} />
+        <ChartBoundary><Suspense fallback={<div className="chart-frame" aria-busy="true" />}>
+          <Chart bars={bars} tf={tf} style={chartStyle} levels={levels} mark={mark} loading={app.market === undefined && !app.rpcErr} onStopDrop={dropStop} />
+        </Suspense></ChartBoundary>
         {activeEdit && here && <Popover.Content className="trade-popover" aria-label={`Edit private stop for ${market().label}`} align="end" collisionPadding={10} onOpenAutoFocus={(event) => event.preventDefault()}>
           <InlineStopEditor app={app} row={here} draft={positionStop} onDone={closeEditor} />
         </Popover.Content>}

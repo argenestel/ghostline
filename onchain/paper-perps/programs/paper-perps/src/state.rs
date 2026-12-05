@@ -90,6 +90,13 @@ pub struct NativeStop {
 }
 
 #[event]
+pub struct HalfSpreadUpdated {
+    pub market: Pubkey,
+    pub previous_bps: u16,
+    pub new_bps: u16,
+}
+
+#[event]
 pub struct MarkUpdated {
     pub market: Pubkey,
     pub previous_mark: u64,

@@ -57,7 +57,7 @@
 .market-icon[data-len='4'] { font-size: 9px; }
 .market-icon[data-len='6'] { align-content: center; line-height: 1.05; }
 .instrument-title { min-width: 0; }
-.instrument-title h1 {
+.instrument-title :is(h1, .instrument-name) {
   margin: 0;
   color: var(--text);
   font-size: 20px;
@@ -124,10 +124,10 @@
 
 /* The header and each option share the same quote columns. */
 .market-picker.rt-PopoverContent {
-  --picker-cols: minmax(0, 1fr) 84px 68px 68px;
+  --picker-cols: minmax(0, 1fr) 84px 68px 68px 56px;
   display: flex;
   flex-direction: column;
-  width: min(470px, calc(100vw - 16px));
+  width: min(520px, calc(100vw - 16px));
   min-width: 0;
   max-height: min(510px, var(--radix-popover-content-available-height));
   padding: 0;
@@ -248,7 +248,7 @@
   }
   .instrument { border: none; padding: 0; }
   .market-picker-trigger { gap: 8px; }
-  .instrument-title h1 { font-size: 18px; }
+  .instrument-title :is(h1, .instrument-name) { font-size: 18px; }
   .market-mark {
     grid-template-areas: 'label' 'price' 'change';
     justify-items: end;
@@ -269,7 +269,7 @@
   .market-stats { grid-template-columns: repeat(2, minmax(0, 1fr)); }
   .market-stats dt { text-align: left; }
   .oi { white-space: normal; }
-  .market-picker.rt-PopoverContent { --picker-cols: minmax(0, 1fr) 68px 54px 54px; }
+  .market-picker.rt-PopoverContent { --picker-cols: minmax(0, 1fr) 68px 54px 54px 48px; }
   .market-picker-head,
   .market-picker-row { column-gap: 6px; padding-inline: 10px; }
   .market-picker-name { flex-direction: column; gap: 0; align-items: start; }

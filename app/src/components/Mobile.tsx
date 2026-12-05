@@ -14,11 +14,12 @@ import './Mobile.css'
 
 const TAB_HASH: Record<MobileTab, string> = { chart: '#trade/chart', trade: '#trade/ticket', positions: '#trade/positions', more: '#trade/more' }
 
-export function MobileHeader({ app, stats, indexerOnline }: { app: Shroud; stats: MarketStats | null; indexerOnline: boolean | null }) {
+/** pageHeading: the market name is the page's h1 (on the trading view; other pages have their own). */
+export function MobileHeader({ app, stats, indexerOnline, pageHeading }: { app: Shroud; stats: MarketStats | null; indexerOnline: boolean | null; pageHeading: boolean }) {
   const change = app.mark > 0 && indexerOnline && stats?.change24h != null ? stats.change24h * 100 : null
   return <header className="m-header">
     <a className="m-logo" href="/" aria-label="Shroud home"><Logo variant="mark" size={22} label={null} /></a>
-    <div className="m-market"><MarketPicker accounts={app.marketAccounts} /></div>
+    <div className="m-market"><MarketPicker accounts={app.marketAccounts} heading={pageHeading} /></div>
     <div className="m-mark" aria-label="Mark price">
       <strong>{app.mark ? px(app.mark) : '—'}</strong>
       {change !== null && <span className={change > 0 ? 'long' : change < 0 ? 'short' : 'muted'}>{change < 0 ? '−' : '+'}{Math.abs(change).toFixed(2)}%</span>}

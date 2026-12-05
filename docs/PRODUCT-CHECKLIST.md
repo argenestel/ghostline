@@ -52,10 +52,10 @@ Later:
 - [x] Points for volume and private-stop use, shown in the header and leaderboard
 
 ## P4: Speed, quality, insight
-- [ ] SOL-PERP spread review (25 bps half-spread is wide); show spread cost per market
-- [ ] Terminal chunk (528 KB gz): lazy-load wallet adapters, chart and Arcium client
-- [ ] Accessibility and Lighthouse pass on landing and terminal
-- [ ] End-to-end tests (Playwright) for onboarding and a trade with a devnet test wallet
+- [~] SOL-PERP spread review: target 5 bps (markets.json), admin `set_half_spread` (capped at 100 bps and below maintenance) + `scripts/sync-spreads.ts`; **pending the devnet paper-perps upgrade, then `sync-spreads --apply`**. Spread column in the market picker shows the live on-chain value
+- [x] Terminal chunk 590 → 335 KB gz: Arcium client (159 KB) and chart (59 KB) load on demand, Arcium PDAs derived locally (tested against the client); terminal CSS 95 → 72 KB gz (only used Radix colour scales). Wallet adapters still in the terminal chunk
+- [x] Accessibility pass (scripted audit: names, labels, ids, headings, contrast, touch targets at 390/1440): one h1 per view, no heading inside the market button, 44 px coarse-pointer targets, LCP 0.4–0.8 s on a local build. Lighthouse itself not run (not installed)
+- [x] `pnpm e2e` (app/e2e/trade.e2e.mjs): landing → connect → onboarding → open and close 0.1 SOL on devnet; Node-side signer limited to the app origin and programs; test wallet listed in the operator's test-wallets.json (kept off seasons and points)
 
 ## P5: Mainnet path (see shroud-mainnet-plan)
 - [ ] Audit; Arcium mainnet MXE; Squads for upgrade authority

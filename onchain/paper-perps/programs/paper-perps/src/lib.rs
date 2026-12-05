@@ -90,6 +90,20 @@ pub mod paper_perps {
         Ok(())
     }
 
+    /// Admin only: the venue's quote around the mark. Open positions keep their entry; only new fills use it.
+    /// Capped below the private-stop slippage ceiling and the maintenance margin, so stops and liquidations still fill.
+    pub fn set_half_spread(ctx: Context<SetHalfSpread>, half_spread_bps: u16) -> Result<()> {
+        let market = &mut ctx.accounts.market;
+        require!(
+            half_spread_bps <= math::MAX_HALF_SPREAD_BPS && half_spread_bps < market.maintenance_margin_bps,
+            ErrorCode::InvalidMarketConfig
+        );
+        let previous = market.half_spread_bps;
+        market.half_spread_bps = half_spread_bps;
+        emit!(HalfSpreadUpdated { market: market.key(), previous_bps: previous, new_bps: half_spread_bps });
+        Ok(())
+    }
+
     /// Posted by the price relayer. `publish_ts` is the source timestamp of the price.
     pub fn update_mark(ctx: Context<UpdateMark>, price: u64, publish_ts: i64) -> Result<()> {
         require!(price > 0, ErrorCode::InvalidPrice);

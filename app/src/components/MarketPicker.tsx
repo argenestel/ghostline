@@ -1,5 +1,5 @@
 import { useEffect, useMemo, useState, type KeyboardEvent } from 'react'
-import { Dialog, IconButton, Popover, Text, TextField } from '@radix-ui/themes'
+import { Dialog, IconButton, Popover, Text, TextField, VisuallyHidden } from '@radix-ui/themes'
 import { ChevronDown, Search, X } from 'lucide-react'
 import { useMobileLayout } from '../hooks/useMobileLayout'
 import { compactUsd } from '../format'
@@ -27,7 +27,10 @@ function moveMarketFocus(event: KeyboardEvent<HTMLDivElement>) {
 }
 
 /** Instrument title and the market switcher (one per venue market). */
-export function MarketPicker({ accounts }: { accounts: MarketAccount[] }) {
+/** The half-spread (what each fill pays against the mark) as a percent, matching the ticket's Spread row. */
+const spreadPct = (halfSpreadBps: number) => `${(halfSpreadBps / 100).toFixed(2)}%`
+
+export function MarketPicker({ accounts, heading = true }: { accounts: MarketAccount[]; heading?: boolean }) {
   const current = useMarket()
   const mobile = useMobileLayout()
   const [kindFilter, setKindFilter] = useState<Kind | 'all'>('all')
@@ -49,6 +52,8 @@ export function MarketPicker({ accounts }: { accounts: MarketAccount[] }) {
     return () => window.removeEventListener('keydown', onShortcut)
   }, [markets.length])
   const held = new Map(accounts.map(({ instrument, trader }) => [instrument.symbol, trader]))
+  // The venue's live quote: on-chain first, then the indexer; never the static config, which can differ until synced.
+  const spreads = new Map(accounts.flatMap(({ instrument, market }) => market ? [[instrument.symbol, market.halfSpreadBps] as const] : []))
   const dot = (symbol: string) => {
     const trader = held.get(symbol)
     const lots = trader?.baseLots ?? 0
@@ -65,12 +70,14 @@ export function MarketPicker({ accounts }: { accounts: MarketAccount[] }) {
         {current.ticker.length === 6 ? <><span>{current.ticker.slice(0, 3)}</span><span>{current.ticker.slice(3)}</span></> : current.ticker}
       </span>
       <div className="instrument-title">
-        <h1>{current.label}</h1>
+        <strong className="instrument-name">{current.label}</strong>
         <Text className="label">{current.name} · 10x {dot(current.symbol)}</Text>
       </div>
     </>
   )
-  if (markets.length < 2) return title
+  // The page heading sits beside the trigger (a heading inside a button is invalid and hidden by its label).
+  const pageHeading = heading ? <VisuallyHidden asChild><h1>{current.label} · {current.name} perpetual</h1></VisuallyHidden> : null
+  if (markets.length < 2) return <>{pageHeading}{title}</>
   const onOpenChange = (next: boolean) => { setOpen(next); if (!next) { setQuery(''); setKindFilter('all') } }
   const trigger = (
     <button type="button" className="market-picker-trigger" aria-label={`Market: ${current.label}. Change market`}>
@@ -82,7 +89,7 @@ export function MarketPicker({ accounts }: { accounts: MarketAccount[] }) {
         <TextField.Root className="market-picker-search" size="2" color="gray" placeholder="Search markets" value={query} onChange={(event) => setQuery(event.target.value)} aria-label="Search markets">
           <TextField.Slot><Search size={15} /></TextField.Slot>
         </TextField.Root>
-        <div className="market-picker-head" aria-hidden="true"><span>Market</span><span>Mark</span><span>24h</span><span>Volume</span></div>
+        <div className="market-picker-head" aria-hidden="true"><span>Market</span><span>Mark</span><span>24h</span><span>Volume</span><span title="Cost per fill against the mark, as in the order ticket">Spread</span></div>
         <div className="market-picker-list" role="listbox" aria-label="Markets">
           {ORDER.map((kind) => {
             const group = shown.filter((m) => m.kind === kind)
@@ -105,6 +112,7 @@ export function MarketPicker({ accounts }: { accounts: MarketAccount[] }) {
                         {change === null ? '—' : `${change < 0 ? '−' : '+'}${Math.abs(change).toFixed(2)}%`}
                       </span>
                       <span className="muted">{row ? compactUsd(row.volume24h) : '—'}</span>
+                      <span className="muted">{(() => { const bps = spreads.get(m.symbol) ?? row?.halfSpreadBps; return bps == null || (row && !row.listed) ? '—' : <><VisuallyHidden>Spread </VisuallyHidden>{spreadPct(bps)}</> })()}</span>
                     </button>
                   )
                 })}
@@ -114,7 +122,7 @@ export function MarketPicker({ accounts }: { accounts: MarketAccount[] }) {
           {!shown.length && <Text as="p" className="muted market-picker-empty">No market matches “{query}”.</Text>}
         </div>
   </>
-  if (mobile) return (
+  if (mobile) return (<>{pageHeading}
     <Dialog.Root open={open} onOpenChange={onOpenChange}>
       <Dialog.Trigger>{trigger}</Dialog.Trigger>
       <Dialog.Content className="market-picker market-sheet" aria-describedby={undefined} onKeyDown={moveMarketFocus}
@@ -132,14 +140,14 @@ export function MarketPicker({ accounts }: { accounts: MarketAccount[] }) {
         </div>
         {body}
       </Dialog.Content>
-    </Dialog.Root>
+    </Dialog.Root></>
   )
-  return (
+  return (<>{pageHeading}
     <Popover.Root open={open} onOpenChange={onOpenChange}>
       <Popover.Trigger>{trigger}</Popover.Trigger>
       <Popover.Content className="market-picker" align="start" sideOffset={8} collisionPadding={8} aria-label="Markets" onKeyDown={moveMarketFocus} onOpenAutoFocus={(event) => { if (window.matchMedia('(pointer: coarse)').matches) event.preventDefault() }}>
         {body}
       </Popover.Content>
-    </Popover.Root>
+    </Popover.Root></>
   )
 }

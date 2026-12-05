@@ -108,6 +108,8 @@ svg { flex-shrink: 0; }
 .radix-themes .chart-stop-grip:focus-visible { outline: none; }
 .chart-stop-grip:focus-visible span { outline: 2px solid var(--text); outline-offset: 2px; }
 .chart-empty { position: absolute; inset: 0; pointer-events: none; }
+.chart-empty:has(.chart-reload) { display: flex; align-items: center; justify-content: center; gap: 8px; }
+.chart-reload { pointer-events: auto; min-height: 32px; padding: 0 12px; border: 1px solid var(--rule-strong); border-radius: 4px; background: none; color: var(--text); font: inherit; cursor: pointer; }
 .chart-live { display: inline-flex; align-items: center; gap: 6px; color: var(--muted); white-space: nowrap; }
 .chart-live::before { content: ''; width: 5px; height: 5px; border-radius: 50%; background: currentColor; }
 
@@ -164,4 +166,9 @@ svg { flex-shrink: 0; }
   .chart-frame { flex: none; height: clamp(240px, 65vw, 330px); }
   .status-bar { flex-wrap: wrap; padding: 6px 12px max(6px, env(safe-area-inset-bottom)); gap: 4px 12px; }
   .status-services { gap: 10px; }
+}
+
+/* Touch: a taller grab area for the private-stop line, still centred on it. */
+@media (pointer: coarse) {
+  .chart-stop-grip { top: -16px; height: 32px; }
 }

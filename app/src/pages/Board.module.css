@@ -74,6 +74,10 @@
 
 .who { display: inline-flex; align-items: baseline; gap: 6px; font-weight: 540; }
 .traderLink { color: inherit; text-decoration: none; }
+@media (pointer: coarse) {
+  .table :global(.rt-TableCell) { height: 44px; }
+  .traderLink { display: inline-flex; align-items: center; min-height: 40px; }
+}
 .traderLink:hover { color: var(--text); text-decoration: underline; text-underline-offset: 3px; }
 .tag { font-size: 12px; font-weight: 400; color: var(--muted); }
 .proofRow { position: relative; cursor: pointer; }

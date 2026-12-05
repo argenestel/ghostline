@@ -18,7 +18,7 @@
 .m-market .market-picker-trigger { min-height: 44px; max-width: 100%; padding: 0 6px; gap: 4px; }
 .m-market .market-icon, .m-market .instrument-title .label { display: none; }
 .m-market .instrument-title { min-width: 0; }
-.m-market .instrument-title h1 { font-size: 16px; line-height: 20px; white-space: nowrap; overflow: hidden; text-overflow: ellipsis; }
+.m-market .instrument-title :is(h1, .instrument-name) { font-size: 16px; line-height: 20px; white-space: nowrap; overflow: hidden; text-overflow: ellipsis; }
 .m-mark { display: grid; justify-items: end; font-variant-numeric: tabular-nums; line-height: 1.2; }
 .m-mark strong { font-size: 15px; font-weight: 650; }
 .m-mark span { font-size: 11px; }
@@ -220,7 +220,7 @@
 .market-sheet .market-picker-row > :nth-child(1) { grid-area: name; }
 .market-sheet .market-picker-row > :nth-child(2) { grid-area: mark; justify-self: end; font-weight: 600; }
 .market-sheet .market-picker-row > :nth-child(3) { grid-area: change; justify-self: end; font-size: 12px; }
-.market-sheet .market-picker-row > :nth-child(4) { display: none; }
+.market-sheet .market-picker-row > :nth-child(n+4) { display: none; }
 .market-sheet .market-picker-name { flex-direction: column; align-items: start; gap: 1px; }
 .market-sheet .market-picker-group { padding-inline: 16px; }
 

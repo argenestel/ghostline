@@ -1044,6 +1044,42 @@ export type PaperPerps = {
       ]
     },
     {
+      "name": "setHalfSpread",
+      "docs": [
+        "Admin only: the venue's quote around the mark. Open positions keep their entry; only new fills use it.",
+        "Capped below the private-stop slippage ceiling and the maintenance margin, so stops and liquidations still fill."
+      ],
+      "discriminator": [
+        223,
+        209,
+        58,
+        231,
+        105,
+        77,
+        151,
+        230
+      ],
+      "accounts": [
+        {
+          "name": "market",
+          "writable": true
+        },
+        {
+          "name": "admin",
+          "signer": true,
+          "relations": [
+            "market"
+          ]
+        }
+      ],
+      "args": [
+        {
+          "name": "halfSpreadBps",
+          "type": "u16"
+        }
+      ]
+    },
+    {
       "name": "setOracleAuthority",
       "discriminator": [
         39,
@@ -1343,6 +1379,19 @@ export type PaperPerps = {
       ]
     },
     {
+      "name": "halfSpreadUpdated",
+      "discriminator": [
+        32,
+        117,
+        144,
+        201,
+        190,
+        102,
+        148,
+        110
+      ]
+    },
+    {
       "name": "liquidation",
       "discriminator": [
         253,
@@ -1557,6 +1606,26 @@ export type PaperPerps = {
           {
             "name": "realizedPnl",
             "type": "i64"
+          }
+        ]
+      }
+    },
+    {
+      "name": "halfSpreadUpdated",
+      "type": {
+        "kind": "struct",
+        "fields": [
+          {
+            "name": "market",
+            "type": "pubkey"
+          },
+          {
+            "name": "previousBps",
+            "type": "u16"
+          },
+          {
+            "name": "newBps",
+            "type": "u16"
           }
         ]
       }

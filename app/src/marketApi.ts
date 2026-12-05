@@ -97,7 +97,7 @@ export function serviceLive(services: Services | undefined, key: 'relayer' | 'ke
 
 export type MarketRow = {
   symbol: string; listed: boolean; mark: number | null; change24h: number | null; volume24h: number
-  openInterest: { long: number; short: number }; trades24h: number
+  openInterest: { long: number; short: number }; trades24h: number; halfSpreadBps?: number | null
 }
 /** Every listed market's mark and 24h change, for the market picker. */
 export function useMarketList(enabled: boolean) {

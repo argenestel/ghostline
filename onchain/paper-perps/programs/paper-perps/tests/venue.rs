@@ -672,3 +672,26 @@ impl Venue {
         send(&mut self.svm, &outsider, instruction).unwrap();
     }
 }
+
+#[test]
+fn only_the_admin_sets_the_half_spread_and_fills_use_it() {
+    let mut venue = Venue::new(10_000 * USDC);
+    let admin = venue.owner.pubkey();
+    let outsider = venue.outsider.pubkey();
+    let market = venue.market;
+    let set = move |admin: Pubkey, half_spread_bps: u16| ix(
+        accounts::SetHalfSpread { market, admin },
+        instruction::SetHalfSpread { half_spread_bps },
+    );
+    let by_outsider = set(outsider, 5);
+    let outsider_key = venue.outsider.insecure_clone();
+    assert_error(send(&mut venue.svm, &outsider_key, by_outsider), "Unauthorized");
+    assert_error(venue.send_owner(set(admin, 10_000)), "InvalidMarketConfig");
+    assert_error(venue.send_owner(set(admin, 101)), "InvalidMarketConfig");
+    venue.send_owner(set(admin, 100)).unwrap();
+    venue.send_owner(set(admin, 5)).unwrap();
+    assert_eq!(venue.market().half_spread_bps, 5);
+    venue.trade(BUY, 1_000, 0).unwrap();
+    // Buys fill at the mark plus 5 bps.
+    assert_eq!(venue.trader().entry_price, INITIAL_MARK + INITIAL_MARK * 5 / 10_000);
+}

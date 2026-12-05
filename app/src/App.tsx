@@ -98,14 +98,14 @@ function Terminal() {
     return (
       <div className="m-app" data-tab={tab}>
         <Link className="skip-link" color="gray" href="#main" onClick={(event) => { event.preventDefault(); document.getElementById('main')?.focus() }}>Skip to content</Link>
-        <MobileHeader app={app} stats={stats} indexerOnline={indexerOnline} />
+        <MobileHeader app={app} stats={stats} indexerOnline={indexerOnline} pageHeading={view === 'Trade'} />
         {view === 'Trade' && <DegradedBanner app={app} problems={degraded} indexerOffline={error} />}
         <Notices app={app} />
         <main id="main" tabIndex={-1} className="m-view" data-tab={tab}>
           {view === 'Leaderboard' ? <><MoreBack title="Leaderboard" /><div className="m-page"><LeaderboardView app={app} /></div></>
             : view === 'Trader' && trader ? <><MoreBack title="Trader" /><div className="m-page"><TraderProfile key={trader} app={app} wallet={trader} /></div></>
             : view === 'Proofs' ? <>{proof?.kind === 'list' && <MoreBack title="Proofs" />}<div className="m-page"><ProofsView app={app} route={proof} /></div></>
-            : tab === 'chart' ? <><ChartPane app={app} feedDegraded={feedDegraded} /><MarketBar app={app} stats={stats} indexerOnline={indexerOnline} /></>
+            : tab === 'chart' ? <><ChartPane app={app} feedDegraded={feedDegraded} /><MarketBar app={app} stats={stats} indexerOnline={indexerOnline} heading={false} /></>
             : tab === 'trade' ? <Ticket app={app} />
             : tab === 'positions' ? <div className="m-positions"><Positions app={app} />{(app.live || app.stop) && <PrivateStopDetails app={app} />}</div>
             : panel ? <><MoreBack title="" panel={panel} /><div className={`m-panel m-panel-${panel}`}>{panels[panel]}</div></>

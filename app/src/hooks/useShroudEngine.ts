@@ -5,6 +5,7 @@ import { notifications, transactionLink } from '../notifications'
 import { connection, loadKeeperKey, makeKeeperProvider, makeWalletProvider, readonlyProvider } from '../wallet'
 import { ataOf, FAUCET_AMOUNT, marketPda, Venue, liqPrice, type MarketState, type NativeStopState, type TraderState } from '../venue'
 import { Ghost, loadReceipt, forgetReceipt, discardLegacyReceipts, fireExpired, configPda, boundCompDef, hex, type GhostStopState, type ProofState } from '../ghost'
+import { loadArcium } from '../arcium'
 import { API_BASE, deploymentConfigured, isDevnet, LOTS_PER_UNIT, MICRO, ORDER_SOL_MIN, solFeeReason, units } from '../config'
 import { appendHistory, loadHistory, mergeHistory, saveHistory, seedHistory, seedReference } from '../history'
 import { errText, money, transactionError } from '../format'
@@ -258,7 +259,10 @@ export function useShroudEngine() {
           setPendingAt(null)
         }
         const currentConfig = ghost.decodeConfig(ca)
-        const ready = !!currentConfig && ghost.isBoundCompDefFinalized(da)
+        // Unknown (null) while the Arcium client loads: no 'unavailable' notice flashes on first paint.
+        const ready = currentConfig ? ghost.isBoundCompDefFinalized(da) : false
+        // Re-check as soon as the client arrives instead of on the next 2.5 s poll.
+        if (ready === null) void loadArcium().then(() => { if (!disposed) void poll(true) }, () => { if (!disposed) void poll(true) })
         if (currentStop && !LIVE.includes(currentStop.status)) forgetReceipt(currentStop)
         if (!currentStop && lastObservedStop) forgetReceipt(lastObservedStop)
         if (currentStop?.status === 4 && (lastObservedStop?.status !== 4 || keeperStopKey(lastObservedStop) !== keeperStopKey(currentStop))) {
@@ -557,7 +561,7 @@ export function useShroudEngine() {
     const reject = (message: string) => { notifications.show({ title: 'Could not update private stop', message, color: 'short' }); return { error: message, signature: undefined } }
     if (!trader?.baseLots) return reject('No open position.')
     if (!row.market || row.stale) return reject('Wait for a current mark.')
-    if (configured !== true) return reject('Private stops are unavailable.')
+    if (configured !== true) return reject(configured === null ? 'Still checking private stop availability. Try again in a moment.' : 'Private stops are unavailable.')
     if (busyRef.current) return reject('Another transaction is pending.')
     const feeReason = solFeeReason(balance)
     if (feeReason) return reject(feeReason)

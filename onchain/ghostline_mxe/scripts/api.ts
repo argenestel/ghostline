@@ -14,7 +14,7 @@
 // are the Phoenix mark candles the relayer follows, flagged `ref: true` with zero devnet volume.
 import * as anchor from "@anchor-lang/core";
 import { Connection, PublicKey } from "@solana/web3.js";
-import { appendFileSync, existsSync, mkdirSync, readFileSync, writeFileSync } from "node:fs";
+import { appendFileSync, existsSync, mkdirSync, readFileSync, statSync, writeFileSync } from "node:fs";
 import { createServer } from "node:http";
 import { join } from "node:path";
 import { setTimeout as delay } from "node:timers/promises";
@@ -314,9 +314,28 @@ export async function startApi(connection: Connection, opts: { port: number; dat
     return [...refs, ...out].slice(-limit);
   }
 
+  // Small JSON files in the data dir, re-read only when they change.
+  const jsonCache = new Map<string, { mtimeMs: number; value: unknown }>();
+  function readJson<T>(name: string, pick: (value: any) => T, empty: T): T {
+    const path = join(dataDir, name);
+    try {
+      const { mtimeMs } = statSync(path);
+      const cached = jsonCache.get(name);
+      if (cached?.mtimeMs === mtimeMs) return cached.value as T;
+      const value = pick(JSON.parse(readFileSync(path, "utf8"))) ?? empty;
+      jsonCache.set(name, { mtimeMs, value });
+      return value;
+    } catch { return empty; }
+  }
+  const testWallets = () => new Set(readJson<string[]>("test-wallets.json", (v) => Array.isArray(v.wallets) ? v.wallets : [], []));
+  /** Bot accounts, plus every account of the owners in test-wallets.json (the E2E wallet): labelled, and kept off
+   * seasons, points and bot-free volume like the bots. */
   function botRegistry(): { owner: string; trader: string; name: string; strategy: string }[] {
-    const path = join(dataDir, "bots.json");
-    try { return existsSync(path) ? JSON.parse(readFileSync(path, "utf8")).bots : []; } catch { return []; }
+    const bots = readJson<{ owner: string; trader: string; name: string; strategy: string }[]>("bots.json", (v) => v.bots, []);
+    const tests = testWallets();
+    if (!tests.size) return bots;
+    return [...bots, ...traders.filter((t) => tests.has(t.authority))
+      .map((t) => ({ owner: t.authority, trader: t.address, name: "E2E test", strategy: "test" }))];
   }
 
   function stats(symbol: string) {
@@ -367,7 +386,7 @@ export async function startApi(connection: Connection, opts: { port: number; dat
       const s = stats(m.symbol);
       return {
         symbol: m.symbol, listed: s.listed, mark: s.mark, change24h: s.change24h, volume24h: s.volume24h,
-        openInterest: s.openInterest, trades24h: s.trades24h,
+        openInterest: s.openInterest, trades24h: s.trades24h, halfSpreadBps: s.halfSpreadBps,
       };
     });
   }
@@ -380,13 +399,14 @@ export async function startApi(connection: Connection, opts: { port: number; dat
     // Until the first account read, owners are unknown: compute without caching so the first real read is used.
     const ready = rpcAt > 0;
     const owners = new Map(traders.map((t) => [t.address, t.authority]));
-    const bots = new Set(botRegistry().map((b) => b.owner));
+    // Test wallets count as bots even before they have an indexed trader account.
+    const bots = new Set([...botRegistry().map((b) => b.owner), ...testWallets()]);
     const referrerOf = referrals.referrerOf();
     const points = pointsTable(fills, owners, bots, referrerOf, stopLedger.armedBy());
     const volume = new Map<string, number>();
     for (const f of fills) {
       const wallet = owners.get(f.trader);
-      if (wallet) volume.set(wallet, (volume.get(wallet) ?? 0) + notional(f));
+      if (wallet && !bots.has(wallet)) volume.set(wallet, (volume.get(wallet) ?? 0) + notional(f));
     }
     const positions = traders.filter((t) => t.lots).map((t) => ({ wallet: t.authority, lots: t.lots, entry: t.entry, mark: marketState.get(t.m)?.mark ?? 0 }));
     const result = { at: Date.now(), owners, bots, points, volume, positions };

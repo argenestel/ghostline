@@ -132,7 +132,7 @@ function useTick(value: number) {
   return tick
 }
 
-export function MarketBar({ app, stats, indexerOnline }: { app: Shroud; stats: MarketStats | null; indexerOnline: boolean | null }) {
+export function MarketBar({ app, stats, indexerOnline, heading = true }: { app: Shroud; stats: MarketStats | null; indexerOnline: boolean | null; heading?: boolean }) {
   const tick = useTick(app.mark)
   const change = app.mark > 0 && indexerOnline && stats?.change24h != null ? stats.change24h * 100 : null
   const oi = stats?.openInterest
@@ -141,7 +141,7 @@ export function MarketBar({ app, stats, indexerOnline }: { app: Shroud; stats: M
   return (
     <section className="market-bar" aria-label="Market overview">
       <div className="instrument">
-        <MarketPicker accounts={app.marketAccounts} />
+        <MarketPicker accounts={app.marketAccounts} heading={heading} />
       </div>
       <div className="market-mark">
         <Text className="label">Mark price</Text>
