@@ -14,6 +14,15 @@ import { useHealth, useMarketStats, type Degraded } from './marketApi'
 import { proofRoute } from './proofRoute'
 import { deploymentConfigured } from './config'
 import { market, useMarket } from './markets'
+import { useMobileLayout } from './hooks/useMobileLayout'
+import { MobileHeader, MobileTabBar, MoreBack, MoreMenu, TicketSheet, TradeBar } from './components/Mobile'
+import { mobileRoute } from './mobileRoute'
+import { Positions } from './components/Positions'
+import { PrivateStopDetails } from './components/PrivateStopDetails'
+import { PublicRecords } from './components/PublicRecords'
+import { StopBook } from './components/StopBook'
+import { Trades } from './components/Trades'
+import { TradeHistory } from './components/TradeHistory'
 
 const views = ['Trade', 'Leaderboard', 'Proofs'] as const
 
@@ -21,7 +30,7 @@ function getRoute() {
   const hash = window.location.hash
   const proof = proofRoute(hash)
   const view = hash === '#funnel' ? 'Funnel' : proof ? 'Proofs' : hash === '#leaderboard' ? 'Leaderboard' : 'Trade'
-  return { view, proof } as const
+  return { view, proof, hash } as const
 }
 
 const marketColumnQuery = '(width < 1200px)'
@@ -48,17 +57,63 @@ function Terminal() {
   const affected = (component: Degraded['component']) => degraded.some((item) => item.component === component && (!item.market || item.market === symbol))
   const feedDegraded = affected('feed')
   const stats = error ? null : data
-  const indexerOnline = error || affected('indexer') ? false : data ? true : null
-  const [{ view, proof }, setRoute] = useState(getRoute)
+  // Stats come from the API whenever it answers; a slow backfill only marks the indexer status as catching up.
+  const indexerOnline = error ? false : data ? true : null
+  const indexerHealthy = affected('indexer') ? false : indexerOnline
+  const [{ view, proof, hash }, setRoute] = useState(getRoute)
+  const mobile = useMobileLayout()
+  const [sheet, setSheet] = useState(false)
+  // Phone styles also reach dialogs and popovers, which render outside the app root.
+  useEffect(() => {
+    document.body.classList.toggle('m-layout', mobile)
+    return () => document.body.classList.remove('m-layout')
+  }, [mobile])
   useEffect(() => {
     const onHash = () => {
       if (window.location.hash === '#main') return
       setRoute(getRoute())
+      setSheet(false)
       window.scrollTo(0, 0)
+      document.querySelector('.m-view')?.scrollTo(0, 0)
     }
     window.addEventListener('hashchange', onHash)
     return () => window.removeEventListener('hashchange', onHash)
   }, [])
+
+  if (mobile && deploymentConfigured && view !== 'Funnel') {
+    const { tab, panel } = mobileRoute(hash, view)
+    const wallet = app.owner?.toBase58()
+    const panels = {
+      history: <TradeHistory key={wallet} wallet={wallet} />, trades: <Trades />, book: <StopBook app={app} />,
+      stop: <PrivateStopDetails app={app} />, public: <PublicRecords app={app} />,
+    }
+    const trading = view === 'Trade' && (tab === 'chart' || tab === 'positions')
+    return (
+      <div className="m-app" data-tab={tab}>
+        <Link className="skip-link" color="gray" href="#main" onClick={(event) => { event.preventDefault(); document.getElementById('main')?.focus() }}>Skip to content</Link>
+        <MobileHeader app={app} stats={stats} indexerOnline={indexerOnline} />
+        {view === 'Trade' && <DegradedBanner app={app} problems={degraded} indexerOffline={error} />}
+        <Notices app={app} />
+        <main id="main" tabIndex={-1} className="m-view" data-tab={tab}>
+          {view === 'Leaderboard' ? <><MoreBack title="Leaderboard" /><div className="m-page"><LeaderboardView app={app} /></div></>
+            : view === 'Proofs' ? <>{proof?.kind === 'list' && <MoreBack title="Proofs" />}<div className="m-page"><ProofsView app={app} route={proof} /></div></>
+            : tab === 'chart' ? <><ChartPane app={app} feedDegraded={feedDegraded} /><MarketBar app={app} stats={stats} indexerOnline={indexerOnline} /></>
+            : tab === 'trade' ? <Ticket app={app} />
+            : tab === 'positions' ? <div className="m-positions"><Positions app={app} />{(app.live || app.stop) && <PrivateStopDetails app={app} />}</div>
+            : panel ? <><MoreBack title="" panel={panel} /><div className={`m-panel m-panel-${panel}`}>{panels[panel]}</div></>
+            : <MoreMenu />}
+        </main>
+        {trading && <TradeBar app={app} onTrade={(side) => {
+          app.setSide(side)
+          // Account setup has its own full-screen flow: show it in the Trade view rather than inside a sheet.
+          if (app.onboarding.needed || app.onboarding.openMarket) window.location.hash = '#trade/ticket'
+          else setSheet(true)
+        }} />}
+        <MobileTabBar tab={tab} positions={app.positions.length} />
+        {trading && <TicketSheet app={app} open={sheet} onOpenChange={setSheet} />}
+      </div>
+    )
+  }
 
   return (
     <div className="app">
@@ -85,7 +140,7 @@ function Terminal() {
           {view === 'Leaderboard' ? <LeaderboardView app={app} /> : <ProofsView app={app} route={proof} />}
         </main>
       )}
-      <StatusBar app={app} stats={stats} indexerOnline={indexerOnline} feedDegraded={feedDegraded} keeperDegraded={affected('keeper')} />
+      <StatusBar app={app} stats={stats} indexerOnline={indexerHealthy} feedDegraded={feedDegraded} keeperDegraded={affected('keeper')} />
     </div>
   )
 }

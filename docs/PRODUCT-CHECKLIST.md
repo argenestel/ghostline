@@ -35,9 +35,9 @@ Ticket and positions (pure UI, ship first):
 One-click trading:
 - [x] Session keys: approve once, then trade without a wallet pop-up per order. Needed new paper_perps instructions (`open_session`, `place_market_order_session`, `close_session`), because private stops already hold `delegate_trader`; one-click orders pause while a stop is armed
 Mobile:
-- [ ] Chart / Trade / Positions tabs with a sticky Long/Short bar and bottom-sheet ticket; one-row header
-- [ ] 44 px touch targets; no auto-focus keyboard in the market picker; tap tooltips; toasts at the top
-- [ ] Open-in-wallet links for Phantom and Solflare in-app browsers
+- [x] Chart / Trade / Positions tabs with a sticky Long/Short bar and bottom-sheet ticket; one-row header
+- [x] 44 px touch targets; no auto-focus keyboard in the market picker; tap tooltips; toasts at the top
+- [x] Open-in-wallet links for Phantom and Solflare in-app browsers
 Later:
 - [ ] Private take-profit alongside the private stop-loss (needs a second stop account or a bracket circuit in ghostline_mxe)
 - [ ] Private trailing stops (trail distance encrypted)

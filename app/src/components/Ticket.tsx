@@ -1,6 +1,5 @@
 import { useEffect, useState } from 'react'
-import { Badge, Button, Checkbox, Dialog, Flex, Heading, SegmentedControl, Slider, Switch, Text, Tooltip } from '@radix-ui/themes'
-import { useWalletModal } from '@solana/wallet-adapter-react-ui'
+import { Badge, Button, Checkbox, Dialog, Flex, Heading, SegmentedControl, Slider, Switch, Text } from '@radix-ui/themes'
 import { ArrowDownRight, ArrowUpRight, Keyboard, LockKeyhole, Wallet, Zap } from 'lucide-react'
 import { isDevnet } from '../config'
 import { notionalUsd } from '../orderMath'
@@ -8,8 +7,8 @@ import { dollars } from '../format'
 import { stopStatusLabel } from '../ghost'
 import { LEVERAGE_CHIPS, SIZE_PRESETS, SLIPPAGE_OPTIONS } from '../hooks/useOrderTicket'
 import type { Shroud } from '../hooks/useShroud'
-import { Choice, DecimalField, Help } from './Controls'
-import { Funding } from './Header'
+import { Choice, DecimalField, Help, Tip } from './Controls'
+import { Funding, useConnectWallet } from './Header'
 import { GetStarted } from './GetStarted'
 import { fmtPrice as px, market } from '../markets'
 import { Collateral } from './Collateral'
@@ -18,7 +17,7 @@ import { InlineStopEditor, StopFields } from './PrivateStopEditor'
 import './Ticket.css'
 
 export function Ticket({ app }: { app: Shroud }) {
-  const { setVisible } = useWalletModal()
+  const connectWallet = useConnectWallet()
   const [shortcuts, setShortcuts] = useState(false)
   const { side, setSide, size, setSize, attach, setAttach, attachStop, orderStop, fill, notional, equity, marginUsed,
     liqAfter, immediateLiquidation, leverage, setLeverage, live, stop, pos, submitReason, busy, needsWallet, suggested } = app
@@ -104,14 +103,14 @@ export function Ticket({ app }: { app: Shroud }) {
           </div>
           <div className="leverage">
             <Flex justify="between" align="baseline" gap="2"><Text className="label">Account leverage after trade</Text><output>{fill && equity > 0 ? `${Number(leverage.toFixed(2))}×` : '—'}</output></Flex>
-            {app.opposite ? <Tooltip content={app.leverageHint}>
+            {app.opposite ? <Tip content={app.leverageHint}>
               <div tabIndex={0}>{leverageSlider}</div>
-            </Tooltip> : leverageSlider}
+            </Tip> : leverageSlider}
             <div className="presets" role="group" aria-label="Target account leverage presets">
               {LEVERAGE_CHIPS.map((lev) => {
                 const reason = app.leverageReason(lev)
                 const chip = <Button size="1" type="button" disabled={!canSize || !!reason} aria-pressed={canSize && !reason && !!app.sizing && 'leverage' in app.sizing && app.sizing.chip && app.sizing.leverage === lev} onClick={() => setLeverage(lev, true)}>{lev}×</Button>
-                return reason ? <Tooltip key={lev} content={reason}><span className="preset-tip" tabIndex={0}>{chip}</span></Tooltip> : <span className="preset-tip" key={lev}>{chip}</span>
+                return reason ? <Tip key={lev} content={reason}><span className="preset-tip" tabIndex={0}>{chip}</span></Tip> : <span className="preset-tip" key={lev}>{chip}</span>
               })}
             </div>
             {app.leverageHint && <Text size="1" className="muted" role="status" id="leverage-hint">{app.leverageHint}</Text>}
@@ -155,7 +154,7 @@ export function Ticket({ app }: { app: Shroud }) {
             {!needsWallet && <Collateral key={app.owner?.toBase58()} app={app} />}
           </Flex>
           {isDevnet && <Funding app={app} />}
-          {needsWallet ? <Button size="2" color="gray" variant="solid" highContrast type="button" disabled={app.connecting} onClick={() => setVisible(true)}><Wallet size={15} aria-hidden="true" />{app.connecting ? 'Connecting…' : 'Connect wallet'}</Button>
+          {needsWallet ? <Button size="2" color="gray" variant="solid" highContrast type="button" disabled={app.connecting} onClick={connectWallet}><Wallet size={15} aria-hidden="true" />{app.connecting ? 'Connecting…' : 'Connect wallet'}</Button>
             : <Button className={suggested ? 'suggested-submit' : undefined} size="2" color={app.cancelPrivateStop ? 'amber' : side === 0 ? 'jade' : 'tomato'} highContrast type="button" onClick={() => void app.submitOrder()} disabled={!!submitReason} aria-describedby={submitReason ? 'order-reason' : undefined}>
               {busy ? 'Transaction pending…' : app.submitLabel}
             </Button>}

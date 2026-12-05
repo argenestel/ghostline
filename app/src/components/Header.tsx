@@ -1,6 +1,7 @@
 import { useEffect, useRef, useState, type ReactNode } from 'react'
+import { useWallet } from '@solana/wallet-adapter-react'
 import { useWalletModal } from '@solana/wallet-adapter-react-ui'
-import { Badge, Button, Callout, DropdownMenu, Flex, Link, Skeleton, TabNav, Text, Tooltip } from '@radix-ui/themes'
+import { Badge, Button, Callout, Dialog, DropdownMenu, Flex, Link, Skeleton, TabNav, Text, Tooltip } from '@radix-ui/themes'
 import { ChartNoAxesCombined, CircleAlert, Copy, Droplets, ExternalLink, ListOrdered, LogOut, ShieldCheck, Wallet } from 'lucide-react'
 import { explorerAddr, isDevnet, PRIVATE_STOPS_UNAVAILABLE } from '../config'
 import { compactUsd, short } from '../format'
@@ -9,13 +10,12 @@ import type { MarketStats } from '../marketApi'
 import { feedSource, fmtPrice as px, fmtSizeUnit, LOTS_PER_UNIT, market } from '../markets'
 import { marketSession } from '../marketHours'
 import { MarketPicker } from './MarketPicker'
+import { Tip } from './Controls'
 import { Logo } from './Logo'
 
 const navIcons = { Trade: ChartNoAxesCombined, Leaderboard: ListOrdered, Proofs: ShieldCheck } as const
 
 export function Header({ app, view, views }: { app: Shroud; view: string; views: readonly (keyof typeof navIcons)[] }) {
-  const { setVisible } = useWalletModal()
-  const { owner } = app
   return (
     <header className="topbar">
       <Link className="wordmark" color="gray" href="/" aria-label="Shroud home">
@@ -33,38 +33,84 @@ export function Header({ app, view, views }: { app: Shroud; view: string; views:
       </TabNav.Root>
       <Flex align="center" gap="3" className="wallet-actions">
         {isDevnet && <Badge className="network-label" variant="soft" color="gray">Devnet</Badge>}
-        {owner ? (
-          <DropdownMenu.Root>
-            <DropdownMenu.Trigger>
-              <Button color="gray" variant="surface" aria-label="Wallet actions">
-                {app.wallet?.adapter.icon && <img className="wallet-icon" src={app.wallet.adapter.icon} alt="" />}
-                {short(owner)}
-                <DropdownMenu.TriggerIcon />
-              </Button>
-            </DropdownMenu.Trigger>
-            <DropdownMenu.Content align="end" color="gray" variant="soft">
-              <DropdownMenu.Label>{owner.toBase58()}</DropdownMenu.Label>
-              {app.balance !== null && <DropdownMenu.Label>{app.balance.toFixed(3)} SOL</DropdownMenu.Label>}
-              <DropdownMenu.Separator />
-              <DropdownMenu.Item onSelect={() => void app.copyAddress()}><Copy size={15} /> Copy address</DropdownMenu.Item>
-              <DropdownMenu.Item asChild><Link color="gray" href={explorerAddr(owner.toBase58())} target="_blank" rel="noreferrer"><ExternalLink size={15} /> View on Explorer</Link></DropdownMenu.Item>
-              {isDevnet && <DropdownMenu.Item disabled={!!app.busy} onSelect={() => void app.airdropOwner()}><Droplets size={15} /> Get devnet SOL</DropdownMenu.Item>}
-              <DropdownMenu.Item onSelect={() => void app.disconnect().catch(() => {})}><LogOut size={15} /> Disconnect</DropdownMenu.Item>
-            </DropdownMenu.Content>
-          </DropdownMenu.Root>
-        ) : (
-          <Button color="gray" variant="surface" disabled={app.connecting} onClick={() => setVisible(true)}>
-            <Wallet size={16} /> {app.connecting ? 'Connecting' : 'Connect wallet'}
-          </Button>
-        )}
+        <WalletControl app={app} />
       </Flex>
     </header>
   )
 }
 
+/** Wallet menu when connected; otherwise Connect, or Phantom / Solflare deep links on a phone without a wallet. */
+const DEEP_LINKS_EVENT = 'shroud:wallet-deep-links'
+
+/** Opens the wallet chooser, or the open-in-wallet-app links on a phone browser without a wallet. */
+export function useConnectWallet() {
+  const { setVisible } = useWalletModal()
+  const { wallets } = useWallet()
+  return () => {
+    const installed = wallets.some((wallet) => wallet.readyState === 'Installed' || wallet.readyState === 'Loadable')
+    if (!installed && window.matchMedia('(pointer: coarse)').matches) window.dispatchEvent(new Event(DEEP_LINKS_EVENT))
+    else setVisible(true)
+  }
+}
+
+export function WalletControl({ app, compact = false }: { app: Shroud; compact?: boolean }) {
+  const connect = useConnectWallet()
+  const [deepLinks, setDeepLinks] = useState(false)
+  useEffect(() => {
+    const show = () => setDeepLinks(true)
+    window.addEventListener(DEEP_LINKS_EVENT, show)
+    return () => window.removeEventListener(DEEP_LINKS_EVENT, show)
+  }, [])
+  const { owner } = app
+  return <>
+    {owner ? (
+      <DropdownMenu.Root>
+        <DropdownMenu.Trigger>
+          <Button color="gray" variant="surface" aria-label="Wallet actions">
+            {app.wallet?.adapter.icon && <img className="wallet-icon" src={app.wallet.adapter.icon} alt="" />}
+            {compact ? short(owner).slice(0, 4) + '…' : short(owner)}
+            <DropdownMenu.TriggerIcon />
+          </Button>
+        </DropdownMenu.Trigger>
+        <DropdownMenu.Content align="end" color="gray" variant="soft">
+          <DropdownMenu.Label>{owner.toBase58()}</DropdownMenu.Label>
+          {app.balance !== null && <DropdownMenu.Label>{app.balance.toFixed(3)} SOL</DropdownMenu.Label>}
+          <DropdownMenu.Separator />
+          <DropdownMenu.Item onSelect={() => void app.copyAddress()}><Copy size={15} /> Copy address</DropdownMenu.Item>
+          <DropdownMenu.Item asChild><Link color="gray" href={explorerAddr(owner.toBase58())} target="_blank" rel="noreferrer"><ExternalLink size={15} /> View on Explorer</Link></DropdownMenu.Item>
+          {isDevnet && <DropdownMenu.Item disabled={!!app.busy} onSelect={() => void app.airdropOwner()}><Droplets size={15} /> Get devnet SOL</DropdownMenu.Item>}
+          <DropdownMenu.Item onSelect={() => void app.disconnect().catch(() => {})}><LogOut size={15} /> Disconnect</DropdownMenu.Item>
+        </DropdownMenu.Content>
+      </DropdownMenu.Root>
+    ) : (
+      <Button color="gray" variant="surface" disabled={app.connecting} onClick={connect}>
+        <Wallet size={16} /> {app.connecting ? 'Connecting' : compact ? 'Connect' : 'Connect wallet'}
+      </Button>
+    )}
+    <WalletDeepLinks open={deepLinks} onOpenChange={setDeepLinks} />
+  </>
+}
+
+/** Mobile browsers have no wallet extensions: open this page inside a wallet app's browser instead. */
+function WalletDeepLinks({ open, onOpenChange }: { open: boolean; onOpenChange: (open: boolean) => void }) {
+  const here = encodeURIComponent(window.location.href)
+  const ref = encodeURIComponent(window.location.origin)
+  return <Dialog.Root open={open} onOpenChange={onOpenChange}>
+    <Dialog.Content maxWidth="360px" aria-describedby="deep-link-note">
+      <Dialog.Title size="4">Open in a wallet app</Dialog.Title>
+      <Dialog.Description id="deep-link-note" size="2" color="gray">No wallet was found in this browser. Open Shroud in your wallet app’s browser to connect.</Dialog.Description>
+      <Flex direction="column" gap="2" mt="4">
+        <Button size="3" color="gray" variant="surface" asChild><a href={`https://phantom.app/ul/browse/${here}?ref=${ref}`}>Open in Phantom <ExternalLink size={14} /></a></Button>
+        <Button size="3" color="gray" variant="surface" asChild><a href={`https://solflare.com/ul/v1/browse/${here}?ref=${ref}`}>Open in Solflare <ExternalLink size={14} /></a></Button>
+        <Dialog.Close><Button size="3" variant="ghost" color="gray">Cancel</Button></Dialog.Close>
+      </Flex>
+    </Dialog.Content>
+  </Dialog.Root>
+}
+
 function Stat({ label, value, tone, hint, offline }: { label: string; value: ReactNode; tone?: 'private' | 'short' | 'long'; hint?: string; offline?: boolean }) {
-  const dt = hint ? <Tooltip content={hint}><span tabIndex={0}>{label}</span></Tooltip> : label
-  const dd = offline ? <Tooltip content="Indexer offline"><span tabIndex={0}>—</span></Tooltip> : value
+  const dt = hint ? <Tip content={hint}><span tabIndex={0} className="hint-label">{label}</span></Tip> : label
+  const dd = offline ? <Tip content="Indexer offline"><span tabIndex={0}>—</span></Tip> : value
   return <div><dt>{dt}</dt><dd className={tone}>{dd}</dd></div>
 }
 
@@ -100,9 +146,9 @@ export function MarketBar({ app, stats, indexerOnline }: { app: Shroud; stats: M
           <Skeleton loading={app.market === undefined && !app.rpcErr} minWidth="76px">{app.mark ? px(app.mark) : '—'}</Skeleton>
         </Text>
         {change !== null && (
-          <Tooltip content="Change from the indexer's 24-hour opening price.">
+          <Tip content="Change from the indexer's 24-hour opening price.">
             <Text className={`market-change ${change > 0 ? 'long' : change < 0 ? 'short' : 'muted'}`} tabIndex={0}>{change < 0 ? '−' : '+'}{Math.abs(change).toFixed(2)}% 24h</Text>
-          </Tooltip>
+          </Tip>
         )}
       </div>
       <dl className="market-stats" aria-label="Market statistics">
@@ -158,9 +204,9 @@ export function ChartStatus({ app, feedDegraded }: { app: Shroud; feedDegraded?:
   if (marketSession(market().kind, app.now).closed) return <Badge color="gray" variant="soft">Market closed</Badge>
   if (app.markStale || feedDegraded) return <Badge color="amber" variant="outline">Stale</Badge>
   return (
-    <Tooltip content={isDevnet ? feedSource() : 'The on-chain mark is current.'}>
+    <Tip content={isDevnet ? feedSource() : 'The on-chain mark is current.'}>
       <Text size="1" className="chart-live" tabIndex={0}>Live</Text>
-    </Tooltip>
+    </Tip>
   )
 }
 

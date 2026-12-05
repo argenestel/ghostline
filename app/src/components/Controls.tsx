@@ -1,9 +1,20 @@
-import type { KeyboardEventHandler, ReactNode } from 'react'
-import { IconButton, Select, TextField, Tooltip } from '@radix-ui/themes'
+import type { KeyboardEventHandler, ReactElement, ReactNode } from 'react'
+import { IconButton, Popover, Select, Text, TextField, Tooltip } from '@radix-ui/themes'
 import { Info } from 'lucide-react'
 
+const coarse = () => typeof window !== 'undefined' && window.matchMedia('(pointer: coarse)').matches
+
+/** Hint on hover and focus; on touch screens (no hover) the same content opens on tap. */
+export function Tip({ content, children }: { content: ReactNode; children: ReactElement }) {
+  if (!coarse()) return <Tooltip content={content}>{children}</Tooltip>
+  return <Popover.Root>
+    <Popover.Trigger>{children}</Popover.Trigger>
+    <Popover.Content size="1" maxWidth="280px" className="tap-tip"><Text size="2">{content}</Text></Popover.Content>
+  </Popover.Root>
+}
+
 export function Help({ text, label }: { text: string; label: string }) {
-  return <Tooltip content={text}><IconButton type="button" size="1" variant="ghost" color="gray" aria-label={label}><Info size={13} aria-hidden="true" /></IconButton></Tooltip>
+  return <Tip content={text}><IconButton type="button" size="1" variant="ghost" color="gray" aria-label={label} className="help-button"><Info size={13} aria-hidden="true" /></IconButton></Tip>
 }
 
 export function DecimalField({ id, value, unit, onChange, invalid, describedBy, label, unitControl, onFocus, onBlur, onKeyDown }: {
