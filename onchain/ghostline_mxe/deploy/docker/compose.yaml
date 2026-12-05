@@ -45,4 +45,8 @@ services:
     restart: unless-stopped
     networks: [shroud]
 networks:
-  shroud: {}
+  # A fixed subnet away from 172.20.0.0/16, which Arcium's localnet (arcium test) hard-wires.
+  shroud:
+    ipam:
+      config:
+        - subnet: 172.29.0.0/24
