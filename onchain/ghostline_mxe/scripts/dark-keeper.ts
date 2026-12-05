@@ -67,6 +67,8 @@ export async function darkKeeper(opts: {
   keeper: Keypair;
   clusterOffset: number;
   checksPerHour: number;
+  /** At least this many slots between keeper checks of one account (on top of the program's cooldown). */
+  minIntervalSlots: number;
   intervalMs: number;
   log: Log;
   errText: (e: unknown) => string;
@@ -77,7 +79,7 @@ export async function darkKeeper(opts: {
   const program = getDarkProgram(provider);
   const config = darkConfigAddress(program.programId);
   const budget = new HourlyBudget(opts.checksPerHour);
-  const compDef = getCompDefAccAddress(program.programId, Buffer.from(getCompDefAccOffset("dark_check")).readUInt32LE());
+  const compDef = getCompDefAccAddress(program.programId, Buffer.from(getCompDefAccOffset("dark_check_v2")).readUInt32LE());
   for (;;) {
     try {
       const settings = await program.account.darkConfig.fetchNullable(config);
@@ -100,7 +102,7 @@ export async function darkKeeper(opts: {
         pendingSince: account.pendingSince.toNumber(),
         lastUpdateSlot: account.lastUpdateSlot.toNumber(),
       }));
-      for (const { publicKey, account } of rows.filter((r) => r.account.payout.gtn(0) && r.account.pending === 0)) {
+      for (const { publicKey, account } of rows.filter((r) => r.account.payout.gtn(0))) {
         try {
           await program.methods.claim()
             .accountsPartial({ config, account: publicKey, vault: settings.vault, destination: account.payoutDestination })
@@ -110,7 +112,8 @@ export async function darkKeeper(opts: {
           log("dark", "claim failed", publicKey.toBase58().slice(0, 8), errText(e));
         }
       }
-      const due = pickDue(accounts, slot, settings.checkCooldownSlots.toNumber(), settings.pendingTimeoutSlots.toNumber(), budget.available());
+      const spacing = Math.max(settings.checkCooldownSlots.toNumber(), opts.minIntervalSlots);
+      const due = pickDue(accounts, slot, spacing, settings.pendingTimeoutSlots.toNumber(), budget.available());
       for (const account of due.clear) {
         try {
           await program.methods.clearPending().accountsPartial({ config, account }).rpc({ commitment: "confirmed" });
@@ -122,9 +125,8 @@ export async function darkKeeper(opts: {
       for (const account of due.check) {
         const offset = new anchor.BN(randomBytes(8), "le");
         try {
-          budget.spend();
           await program.methods
-            .check(offset, new anchor.BN(randomBytes(16), "le"))
+            .check(offset)
             .accountsPartial({
               payer: keeper.publicKey,
               config,
@@ -139,6 +141,8 @@ export async function darkKeeper(opts: {
             })
             .remainingAccounts(markets)
             .rpc({ commitment: "confirmed" });
+          // Only checks that were queued count against the budget.
+          budget.spend();
           opts.onCheck();
         } catch (e) {
           // Another request may have landed first (Pending) or the cooldown restarted: try again next round.

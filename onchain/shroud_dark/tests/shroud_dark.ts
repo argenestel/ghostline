@@ -3,7 +3,7 @@ import { expect } from "chai";
 import { awaitComputationFinalization, getArciumEnv, getMXEPublicKey, x25519 } from "@arcium-hq/client";
 import {
   ataAddress, configAddress, createAtaIx, darkAccountAddress, decryptView, encryptOrder, getDarkProgram, initCompDefs, marketAccounts,
-  mintAddress, ORDER, queueAccounts, randomNonce, randomOffset, vaultAddress, type Order, type View,
+  mintAddress, ORDER, queueAccounts, randomOffset, vaultAddress, type Order, type View,
 } from "../scripts/dark";
 import { getMarketAddress, getPaperPerpsProgram, initMarket } from "../../ghostline_mxe/scripts/client";
 
@@ -55,7 +55,7 @@ describe("Shroud Dark: hidden positions", () => {
     const started = Date.now();
     await program.methods
       .execute(offset, encrypted.nonce, encrypted.order)
-      .accountsPartial({ owner, config, account, ...queueAccounts(program.programId, clusterOffset, offset, "dark_execute") })
+      .accountsPartial({ owner, config, account, ...queueAccounts(program.programId, clusterOffset, offset, "dark_execute_v2") })
       .remainingAccounts(remaining)
       .rpc(options);
     await finish(offset, label, started);
@@ -66,8 +66,8 @@ describe("Shroud Dark: hidden positions", () => {
     const offset = randomOffset();
     const started = Date.now();
     await client.methods
-      .check(offset, randomNonce())
-      .accountsPartial({ payer: client.provider.publicKey, config, account, ...queueAccounts(program.programId, clusterOffset, offset, "dark_check") })
+      .check(offset)
+      .accountsPartial({ payer: client.provider.publicKey, config, account, ...queueAccounts(program.programId, clusterOffset, offset, "dark_check_v2") })
       .remainingAccounts(remaining)
       .rpc(options);
     await finish(offset, label, started);
@@ -78,8 +78,8 @@ describe("Shroud Dark: hidden positions", () => {
     const offset = randomOffset();
     const started = Date.now();
     await program.methods
-      .withdraw(offset, randomNonce(), new anchor.BN(amount.toString()))
-      .accountsPartial({ owner, config, account, destination: ownerTokens, ...queueAccounts(program.programId, clusterOffset, offset, "dark_withdraw") })
+      .withdraw(offset, new anchor.BN(amount.toString()))
+      .accountsPartial({ owner, config, account, destination: ownerTokens, ...queueAccounts(program.programId, clusterOffset, offset, "dark_withdraw_v2") })
       .remainingAccounts(remaining)
       .rpc(options);
     await finish(offset, "withdraw", started);
@@ -140,18 +140,18 @@ describe("Shroud Dark: hidden positions", () => {
     const offset = randomOffset();
     const encrypted = encryptOrder(secret, mxeKey, trade(0, true, 1n));
     await program.methods.execute(offset, encrypted.nonce, encrypted.order)
-      .accountsPartial({ owner, config, account, ...queueAccounts(program.programId, clusterOffset, offset, "dark_execute") })
+      .accountsPartial({ owner, config, account, ...queueAccounts(program.programId, clusterOffset, offset, "dark_execute_v2") })
       .remainingAccounts(remaining).rpc(options);
     const second = randomOffset();
-    const again = program.methods.check(second, randomNonce())
-      .accountsPartial({ payer: owner, config, account, ...queueAccounts(program.programId, clusterOffset, second, "dark_check") })
+    const again = program.methods.check(second)
+      .accountsPartial({ payer: owner, config, account, ...queueAccounts(program.programId, clusterOffset, second, "dark_check_v2") })
       .remainingAccounts(remaining).rpc(options);
     await expectError(again, "Pending");
     await finish(offset, "add 0.001", Date.now());
     const cooled = randomOffset();
     await expectError(
-      keeperProgram.methods.check(cooled, randomNonce())
-        .accountsPartial({ payer: keeper.publicKey, config, account, ...queueAccounts(program.programId, clusterOffset, cooled, "dark_check") })
+      keeperProgram.methods.check(cooled)
+        .accountsPartial({ payer: keeper.publicKey, config, account, ...queueAccounts(program.programId, clusterOffset, cooled, "dark_check_v2") })
         .remainingAccounts(remaining).rpc(options),
       "CheckCooldown",
     );

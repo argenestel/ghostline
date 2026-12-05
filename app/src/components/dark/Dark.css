@@ -42,3 +42,10 @@
 .dark-public dd { margin: 0; font-size: 13px; text-align: right; }
 .dark-hidden { color: var(--private); font-family: var(--shroud-mono); }
 .dark-cipher { margin: 0; padding: 0; list-style: none; font-family: var(--shroud-mono); font-size: 11px; color: var(--muted); display: grid; gap: 2px; overflow-wrap: anywhere; }
+.dark-status { margin: 0; min-height: 18px; }
+.dark-warn { color: var(--amber-11); }
+/* 44 px touch targets on coarse pointers. */
+@media (pointer: coarse) {
+  .dark-account { min-height: 44px; }
+  .dark .rt-Button, .dark-public a { min-height: 44px; display: inline-flex; align-items: center; }
+}

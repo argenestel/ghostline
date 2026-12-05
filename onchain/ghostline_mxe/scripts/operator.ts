@@ -17,7 +17,8 @@
 // Env: ADMIN_KEYPAIR (funds starter grants, service wallets and bots), ORACLE_KEYPAIR, KEEPER_KEYPAIR, BOTS (default 16), CLUSTER_OFFSET (456),
 //      ROLES (comma list of relayer,keeper,bots,api; default all), PORT (8787), DATA_DIR (../data),
 //      KEYS_DIR (../../../.keys), BOT_CHECKS_PER_HOUR (90; MPC checks spent on bot stops, ~0.0018 SOL each),
-//      DARK_CHECKS_PER_HOUR (30; MPC checks spent on dark accounts).
+//      DARK_CHECKS_PER_HOUR (12; MPC checks spent on dark accounts, ~0.0025 SOL each),
+//      DARK_MIN_INTERVAL_SLOTS (750; ~5 min between keeper checks of one account).
 import * as anchor from "@anchor-lang/core";
 import { getMXEPublicKey } from "@arcium-hq/client";
 import { Keypair, PublicKey, Transaction } from "@solana/web3.js";
@@ -635,7 +636,8 @@ async function main() {
   if (keeperKey && ROLES.has("dark")) {
     tasks.push(darkKeeper({
       provider: provider(keeperKey), keeper: keeperKey, clusterOffset: CLUSTER_OFFSET,
-      checksPerHour: Number(process.env.DARK_CHECKS_PER_HOUR ?? 30), intervalMs: 20_000 * PACE,
+      checksPerHour: Number(process.env.DARK_CHECKS_PER_HOUR ?? 12), intervalMs: 20_000 * PACE,
+      minIntervalSlots: Number(process.env.DARK_MIN_INTERVAL_SLOTS ?? 750),
       log, errText, onCheck: () => { health.darkChecks++; }, onPoll: () => { health.dark = Date.now(); },
     }));
   }

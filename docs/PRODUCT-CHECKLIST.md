@@ -57,6 +57,16 @@ Later:
 - [x] Accessibility pass (scripted audit: names, labels, ids, headings, contrast, touch targets at 390/1440): one h1 per view, no heading inside the market button, 44 px coarse-pointer targets, LCP 0.4–0.8 s on a local build. Lighthouse itself not run (not installed)
 - [x] `pnpm e2e` (app/e2e/trade.e2e.mjs): landing → connect → onboarding → open and close 0.1 SOL on devnet; Node-side signer limited to the app origin and programs; test wallet listed in the operator's test-wallets.json (kept off seasons and points)
 
+## Dark: perps with fully hidden positions (docs/DARK-PERPS.md)
+- [x] Circuits: execute / check / withdraw over an `Enc<Mxe>` position and an owner-only `Enc<Shared>` view; market index inside the encryption (all 8 marks in every computation); stops, take-profits and liquidations settle in MPC; 11 eval tests
+- [x] Program on devnet (new MXE, cluster 456): accounts, faucet, shared vault, one pending computation per account with timeout, keeper cooldown, withdraw approved in MPC then `claim` (callback size limit)
+- [x] Keeper: operator `dark` role, oldest-first checks within an hourly budget, ~5 min per account, clears stale pending, cranks claims
+- [x] App `#dark`: wallet-signature viewing key, accounts, encrypted orders, triggers, close, deposit, withdraw + claim, decrypted position (PnL, liquidation, leverage, free collateral), "what the chain sees"; retries an order once when a keeper check holds the account
+- [x] `pnpm e2e:dark` on devnet; devnet smoke script (`onchain/shroud_dark/scripts/smoke.ts`); 5–7 s per computation
+- [ ] Localnet `arcium test` (blocked: host ufw drops Docker bridge → validator; needs `ufw allow from 172.20.0.0/16 to any port 8899:8900`)
+- [ ] Session key so orders do not need a wallet prompt each time (owner-delegated signer)
+- [ ] Per-epoch aggregate open interest and solvency proofs; batching to blur request timing; cross-margin across markets
+
 ## P5: Mainnet path (see shroud-mainnet-plan)
 - [ ] Audit; Arcium mainnet MXE; Squads for upgrade authority
 - [ ] Phoenix trading phase 2 on `phoenix-mainnet`

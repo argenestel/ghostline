@@ -29,16 +29,16 @@ async function main() {
   const mint = mintAddress(program.programId);
   const vault = vaultAddress(program.programId);
 
-  const urls = Object.fromEntries(CIRCUITS.map((c) => [c, `${CIRCUIT_BASE}/${c}.arcis`]));
-  await initCompDefs(program, provider, urls);
-  console.log("comp defs ready:", Object.values(urls).join(", "));
-
   if (!(await program.account.darkConfig.fetchNullable(config))) {
     const markets = MARKETS.slice(0, 8).map((m) => getMarketAddress(venue.programId, m.symbol));
     await program.methods.initConfig(markets).accountsPartial({ admin: admin.publicKey, config, mint, vault }).rpc(opts);
     await program.methods.seedVault(new anchor.BN(SEED_VAULT.toString())).accountsPartial({ admin: admin.publicKey, config, mint, vault }).rpc(opts);
     console.log("config:", MARKETS.slice(0, 8).map((m) => m.symbol).join(", "));
   }
+  const urls = Object.fromEntries(CIRCUITS.map((c) => [c, `${CIRCUIT_BASE}/${c}.arcis`]));
+  await initCompDefs(program, provider, urls);
+  console.log("comp defs ready:", Object.values(urls).join(", "));
+
   const settings = await program.account.darkConfig.fetch(config);
   const balance = await provider.connection.getTokenAccountBalance(vault);
   console.log(`config ${config.toBase58()}: ${settings.marketCount} markets, vault ${balance.value.uiAmountString} dUSDC`);

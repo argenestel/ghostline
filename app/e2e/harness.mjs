@@ -11,6 +11,8 @@ import { createPrivateKey, sign } from 'node:crypto'
 const IDL = (name) => JSON.parse(readFileSync(new URL(`../src/idl/${name}.json`, import.meta.url), 'utf8')).address
 /** Programs the app's own transactions use. A transaction must call one of these; the helpers only alongside. */
 const APP_PROGRAMS = new Set([IDL('paper_perps'), IDL('ghostline_mxe'), IDL('shroud_dark')])
+const SYSTEM_PROGRAM = '11111111111111111111111111111111'
+const TOKEN_PROGRAM = 'TokenkegQfeZyiNwAJbNbGKPFXCWuBvf9Ss623VQ5DA'
 const HELPER_PROGRAMS = new Set([
   '11111111111111111111111111111111', 'ComputeBudget111111111111111111111111111111',
   'TokenkegQfeZyiNwAJbNbGKPFXCWuBvf9Ss623VQ5DA', 'ATokenGPvbdGVxr1b2hvZbsiqW5xWH25efTNsLJA8knL',
@@ -39,7 +41,7 @@ function walletScript({ address, publicKey }) {
     chains: ['solana:devnet'], accounts: [],
     features: {
       'standard:connect': { version: '1.0.0', connect: async () => { wallet.accounts = [account]; listeners.forEach((l) => l({ accounts: wallet.accounts })); return { accounts: wallet.accounts } } },
-      'standard:disconnect': { version: '1.0.0', disconnect: async () => { wallet.accounts = [] } },
+      'standard:disconnect': { version: '1.0.0', disconnect: async () => { wallet.accounts = []; listeners.forEach((l) => l({ accounts: [] })) } },
       'standard:events': { version: '1.0.0', on: (_event, listener) => { listeners.push(listener); return () => {} } },
       'solana:signTransaction': {
         version: '1.0.0', supportedTransactionVersions: ['legacy', 0],
@@ -77,10 +79,17 @@ export async function start() {
   await page.exposeBinding('__e2eSign', ({ frame }, bytes) => {
     fromApp(frame)
     const tx = VersionedTransaction.deserialize(Uint8Array.from(bytes))
+    if (tx.message.addressTableLookups?.length) throw new Error('refused to sign: address lookup tables')
     const keys = tx.message.staticAccountKeys.map((key) => key.toBase58())
     const programs = tx.message.compiledInstructions.map((ix) => keys[ix.programIdIndex])
     const unknown = programs.filter((id) => !APP_PROGRAMS.has(id) && !HELPER_PROGRAMS.has(id))
     if (unknown.length || !programs.some((id) => APP_PROGRAMS.has(id))) throw new Error(`refused to sign: programs ${programs.join(', ')}`)
+    // Helpers only as the app uses them: no top-level SOL transfers and no direct token instructions.
+    for (const ix of tx.message.compiledInstructions) {
+      const program = keys[ix.programIdIndex]
+      if (program === SYSTEM_PROGRAM && ix.data.length >= 4 && Buffer.from(ix.data).readUInt32LE(0) === 2) throw new Error('refused to sign: SOL transfer')
+      if (program === TOKEN_PROGRAM) throw new Error('refused to sign: direct token instruction')
+    }
     tx.sign([keypair])
     stats.signatures++
     return Array.from(tx.serialize())

@@ -139,10 +139,6 @@ export type ShroudDark = {
         {
           "name": "computationOffset",
           "type": "u64"
-        },
-        {
-          "name": "viewNonce",
-          "type": "u128"
         }
       ]
     },
@@ -255,75 +251,16 @@ export type ShroudDark = {
       "args": []
     },
     {
-      "name": "darkCheckCallback",
-      "discriminator": [
-        125,
-        127,
-        222,
-        55,
-        247,
-        179,
-        70,
-        84
-      ],
-      "accounts": [
-        {
-          "name": "arciumProgram",
-          "address": "Arcj82pX7HxYKLR92qvgZUAd7vGS1k4hQvAFcPATFdEQ"
-        },
-        {
-          "name": "compDefAccount"
-        },
-        {
-          "name": "mxeAccount"
-        },
-        {
-          "name": "computationAccount"
-        },
-        {
-          "name": "clusterAccount"
-        },
-        {
-          "name": "instructionsSysvar",
-          "address": "Sysvar1nstructions1111111111111111111111111"
-        },
-        {
-          "name": "account",
-          "writable": true
-        }
-      ],
-      "args": [
-        {
-          "name": "output",
-          "type": {
-            "defined": {
-              "name": "signedComputationOutputs",
-              "generics": [
-                {
-                  "kind": "type",
-                  "type": {
-                    "defined": {
-                      "name": "darkCheckOutput"
-                    }
-                  }
-                }
-              ]
-            }
-          }
-        }
-      ]
-    },
-    {
-      "name": "darkExecuteCallback",
+      "name": "darkCheckV2Callback",
       "discriminator": [
         144,
-        238,
-        196,
-        157,
-        69,
-        249,
-        5,
-        80
+        161,
+        47,
+        211,
+        184,
+        84,
+        45,
+        35
       ],
       "accounts": [
         {
@@ -362,7 +299,7 @@ export type ShroudDark = {
                   "kind": "type",
                   "type": {
                     "defined": {
-                      "name": "darkExecuteOutput"
+                      "name": "darkCheckV2Output"
                     }
                   }
                 }
@@ -373,16 +310,16 @@ export type ShroudDark = {
       ]
     },
     {
-      "name": "darkWithdrawCallback",
+      "name": "darkExecuteV2Callback",
       "discriminator": [
-        11,
-        240,
-        106,
-        234,
-        13,
-        228,
-        243,
-        61
+        71,
+        130,
+        133,
+        181,
+        17,
+        207,
+        62,
+        128
       ],
       "accounts": [
         {
@@ -421,7 +358,66 @@ export type ShroudDark = {
                   "kind": "type",
                   "type": {
                     "defined": {
-                      "name": "darkWithdrawOutput"
+                      "name": "darkExecuteV2Output"
+                    }
+                  }
+                }
+              ]
+            }
+          }
+        }
+      ]
+    },
+    {
+      "name": "darkWithdrawV2Callback",
+      "discriminator": [
+        142,
+        17,
+        112,
+        13,
+        47,
+        77,
+        53,
+        27
+      ],
+      "accounts": [
+        {
+          "name": "arciumProgram",
+          "address": "Arcj82pX7HxYKLR92qvgZUAd7vGS1k4hQvAFcPATFdEQ"
+        },
+        {
+          "name": "compDefAccount"
+        },
+        {
+          "name": "mxeAccount"
+        },
+        {
+          "name": "computationAccount"
+        },
+        {
+          "name": "clusterAccount"
+        },
+        {
+          "name": "instructionsSysvar",
+          "address": "Sysvar1nstructions1111111111111111111111111"
+        },
+        {
+          "name": "account",
+          "writable": true
+        }
+      ],
+      "args": [
+        {
+          "name": "output",
+          "type": {
+            "defined": {
+              "name": "signedComputationOutputs",
+              "generics": [
+                {
+                  "kind": "type",
+                  "type": {
+                    "defined": {
+                      "name": "darkWithdrawV2Output"
                     }
                   }
                 }
@@ -738,6 +734,29 @@ export type ShroudDark = {
           "signer": true
         },
         {
+          "name": "config",
+          "pda": {
+            "seeds": [
+              {
+                "kind": "const",
+                "value": [
+                  100,
+                  97,
+                  114,
+                  107,
+                  95,
+                  99,
+                  111,
+                  110,
+                  102,
+                  105,
+                  103
+                ]
+              }
+            ]
+          }
+        },
+        {
           "name": "mxeAccount",
           "writable": true
         },
@@ -902,6 +921,29 @@ export type ShroudDark = {
           "signer": true
         },
         {
+          "name": "config",
+          "pda": {
+            "seeds": [
+              {
+                "kind": "const",
+                "value": [
+                  100,
+                  97,
+                  114,
+                  107,
+                  95,
+                  99,
+                  111,
+                  110,
+                  102,
+                  105,
+                  103
+                ]
+              }
+            ]
+          }
+        },
+        {
           "name": "signPdaAccount",
           "writable": true,
           "pda": {
@@ -984,6 +1026,29 @@ export type ShroudDark = {
           "name": "payer",
           "writable": true,
           "signer": true
+        },
+        {
+          "name": "config",
+          "pda": {
+            "seeds": [
+              {
+                "kind": "const",
+                "value": [
+                  100,
+                  97,
+                  114,
+                  107,
+                  95,
+                  99,
+                  111,
+                  110,
+                  102,
+                  105,
+                  103
+                ]
+              }
+            ]
+          }
         },
         {
           "name": "mxeAccount",
@@ -1350,10 +1415,6 @@ export type ShroudDark = {
         {
           "name": "computationOffset",
           "type": "u64"
-        },
-        {
-          "name": "viewNonce",
-          "type": "u128"
         },
         {
           "name": "amount",
@@ -2029,7 +2090,7 @@ export type ShroudDark = {
       }
     },
     {
-      "name": "darkCheckOutput",
+      "name": "darkCheckV2Output",
       "docs": [
         "The output of the callback instruction. Provided as a struct with ordered fields",
         "as anchor does not support tuples and tuple structs yet."
@@ -2041,7 +2102,7 @@ export type ShroudDark = {
             "name": "field0",
             "type": {
               "defined": {
-                "name": "darkCheckOutputStruct0"
+                "name": "darkCheckV2OutputStruct0"
               }
             }
           }
@@ -2049,7 +2110,7 @@ export type ShroudDark = {
       }
     },
     {
-      "name": "darkCheckOutputStruct0",
+      "name": "darkCheckV2OutputStruct0",
       "type": {
         "kind": "struct",
         "fields": [
@@ -2161,7 +2222,7 @@ export type ShroudDark = {
       }
     },
     {
-      "name": "darkExecuteOutput",
+      "name": "darkExecuteV2Output",
       "docs": [
         "The output of the callback instruction. Provided as a struct with ordered fields",
         "as anchor does not support tuples and tuple structs yet."
@@ -2173,7 +2234,7 @@ export type ShroudDark = {
             "name": "field0",
             "type": {
               "defined": {
-                "name": "darkExecuteOutputStruct0"
+                "name": "darkExecuteV2OutputStruct0"
               }
             }
           }
@@ -2181,7 +2242,7 @@ export type ShroudDark = {
       }
     },
     {
-      "name": "darkExecuteOutputStruct0",
+      "name": "darkExecuteV2OutputStruct0",
       "type": {
         "kind": "struct",
         "fields": [
@@ -2260,7 +2321,7 @@ export type ShroudDark = {
       }
     },
     {
-      "name": "darkWithdrawOutput",
+      "name": "darkWithdrawV2Output",
       "docs": [
         "The output of the callback instruction. Provided as a struct with ordered fields",
         "as anchor does not support tuples and tuple structs yet."
@@ -2272,7 +2333,7 @@ export type ShroudDark = {
             "name": "field0",
             "type": {
               "defined": {
-                "name": "darkWithdrawOutputStruct0"
+                "name": "darkWithdrawV2OutputStruct0"
               }
             }
           }
@@ -2280,7 +2341,7 @@ export type ShroudDark = {
       }
     },
     {
-      "name": "darkWithdrawOutputStruct0",
+      "name": "darkWithdrawV2OutputStruct0",
       "type": {
         "kind": "struct",
         "fields": [

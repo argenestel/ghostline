@@ -12,7 +12,7 @@ import { readFileSync } from "node:fs";
 import { homedir } from "node:os";
 import {
   ataAddress, configAddress, createAtaIx, darkAccountAddress, decryptView, encryptOrder, getDarkProgram, marketAccounts,
-  mintAddress, ORDER, queueAccounts, randomNonce, randomOffset, vaultAddress, type Circuit, type Order,
+  mintAddress, ORDER, queueAccounts, randomOffset, vaultAddress, type Circuit, type Order,
 } from "./dark";
 
 const RPC_URL = process.env.RPC_URL || "https://api.devnet.solana.com";
@@ -55,7 +55,7 @@ async function main() {
       `collateral=${v.collateral} stop=${v.stop} fill=${v.fill}  pending=${stored.pending}  tx ${sig.slice(0, 10)}`);
     return v;
   };
-  const execute = (label: string, order: Order) => run(label, "dark_execute", (offset, q) => {
+  const execute = (label: string, order: Order) => run(label, "dark_execute_v2", (offset, q) => {
     const enc = encryptOrder(secret, mxeKey, order);
     return program.methods.execute(offset, enc.nonce, enc.order).accountsPartial({ owner, config, account, ...q }).remainingAccounts(remaining).rpc(opts);
   });
@@ -73,12 +73,12 @@ async function main() {
   let v = await execute("long 1 SOL", { kind: ORDER.trade, market: 0, isLong: true, lots: 1_000n, stop: 0n, take: 0n });
   if (v.status !== "filled") throw new Error(`expected filled, got ${v.status}`);
   v = await execute("stop above mark", { kind: ORDER.setTriggers, market: 0, isLong: false, lots: 0n, stop: v.entry * 2n, take: 0n });
-  v = await run("check", "dark_check", (offset, q) =>
-    program.methods.check(offset, randomNonce()).accountsPartial({ payer: owner, config, account, ...q }).remainingAccounts(remaining).rpc(opts));
+  v = await run("check", "dark_check_v2", (offset, q) =>
+    program.methods.check(offset).accountsPartial({ payer: owner, config, account, ...q }).remainingAccounts(remaining).rpc(opts));
   if (v.event !== "stop_filled") throw new Error(`expected stop_filled, got ${v.event}`);
   const free = v.collateral;
-  v = await run("withdraw", "dark_withdraw", (offset, q) =>
-    program.methods.withdraw(offset, randomNonce(), new anchor.BN(free.toString()))
+  v = await run("withdraw", "dark_withdraw_v2", (offset, q) =>
+    program.methods.withdraw(offset, new anchor.BN(free.toString()))
       .accountsPartial({ owner, config, account, destination: tokens, ...q }).remainingAccounts(remaining).rpc(opts));
   if (v.status !== "withdrawn") throw new Error(`expected withdrawn, got ${v.status}`);
   await program.methods.claim().accountsPartial({ config, account, vault, destination: tokens }).rpc(opts);

@@ -83,11 +83,17 @@ async function mxeKey(provider: AnchorProvider) {
   return (mxeKeyCache = key)
 }
 
-/** Decrypts the owner's view of an account, or null before its first computation (or with a different key). */
+/** Whether `secret` is the viewing key this account was opened with. */
+export async function ownsKey(secret: Uint8Array, account: DarkAccountState) {
+  const { x25519 } = await loadArcium()
+  return equalBytes(x25519.getPublicKey(secret), Uint8Array.from(account.x25519))
+}
+
+/** Decrypts the owner's view of an account, or null before its first computation or with a different key. Throws on
+ * transient failures (Arcium client or MXE key unavailable), so callers can tell those apart. */
 export async function decryptView(provider: AnchorProvider, secret: Uint8Array, account: DarkAccountState): Promise<DarkView | null> {
-  if (!account.initialized) return null
+  if (!account.initialized || !await ownsKey(secret, account)) return null
   const { RescueCipher, x25519 } = await loadArcium()
-  if (!equalBytes(x25519.getPublicKey(secret), Uint8Array.from(account.x25519))) return null
   const cipher = new RescueCipher(x25519.getSharedSecret(secret, await mxeKey(provider)))
   const [collateral, market, isLong, lots, entry, stop, take, status, event, fill] =
     cipher.decrypt(account.view, Uint8Array.from(account.viewNonce.toArray('le', 16)))
@@ -147,27 +153,37 @@ export class DarkClient {
       [BigInt(order.kind), BigInt(order.market), order.isLong ? 1n : 0n, order.lots, order.stop, order.take], nonce)
     const offset = le(random(8))
     return this.program.methods.execute(offset, le(nonce), ciphertexts.map((c) => Array.from(c)))
-      .accountsPartial({ owner: this.owner, config: darkConfig, account: darkAccountAddress(this.owner, index), ...queueAccounts(offset, 'dark_execute') })
+      .accountsPartial({ owner: this.owner, config: darkConfig, account: darkAccountAddress(this.owner, index), ...queueAccounts(offset, 'dark_execute_v2') })
       .remainingAccounts(this.remaining()).rpc()
   }
 
   async check(index: number) {
     const offset = le(random(8))
-    return this.program.methods.check(offset, le(random(16)))
-      .accountsPartial({ payer: this.owner, config: darkConfig, account: darkAccountAddress(this.owner, index), ...queueAccounts(offset, 'dark_check') })
+    return this.program.methods.check(offset)
+      .accountsPartial({ payer: this.owner, config: darkConfig, account: darkAccountAddress(this.owner, index), ...queueAccounts(offset, 'dark_check_v2') })
       .remainingAccounts(this.remaining()).rpc()
   }
 
+  /** Payouts go only to the owner's associated dUSDC account, recreated here if it was closed. */
   async withdraw(index: number, amount: bigint) {
     const offset = le(random(8))
-    return this.program.methods.withdraw(offset, le(random(16)), new BN(amount.toString()))
-      .accountsPartial({ owner: this.owner, config: darkConfig, account: darkAccountAddress(this.owner, index), destination: darkTokenAccount(this.owner), ...queueAccounts(offset, 'dark_withdraw') })
+    return this.program.methods.withdraw(offset, new BN(amount.toString()))
+      .accountsPartial({ owner: this.owner, config: darkConfig, account: darkAccountAddress(this.owner, index), destination: darkTokenAccount(this.owner), ...queueAccounts(offset, 'dark_withdraw_v2') })
+      .preInstructions([createTokenAccountIx(this.owner)])
       .remainingAccounts(this.remaining()).rpc()
   }
 
   async claim(index: number) {
     return this.program.methods.claim()
       .accountsPartial({ config: darkConfig, account: darkAccountAddress(this.owner, index), vault: darkVault, destination: darkTokenAccount(this.owner) })
+      .preInstructions([createTokenAccountIx(this.owner)])
+      .rpc()
+  }
+
+  /** After the program's timeout, releases a computation that never came back (nothing is lost). Anyone may send it. */
+  async clearPending(index: number) {
+    return this.program.methods.clearPending()
+      .accountsPartial({ config: darkConfig, account: darkAccountAddress(this.owner, index) })
       .rpc()
   }
 }

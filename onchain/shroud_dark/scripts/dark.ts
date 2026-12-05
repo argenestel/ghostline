@@ -27,7 +27,7 @@ import type { ShroudDark } from "../target/types/shroud_dark";
 
 export const IDL = require("../target/idl/shroud_dark.json") as ShroudDark;
 export type DarkProgram = anchor.Program<ShroudDark>;
-export const CIRCUITS = ["dark_execute", "dark_check", "dark_withdraw"] as const;
+export const CIRCUITS = ["dark_execute_v2", "dark_check_v2", "dark_withdraw_v2"] as const;
 export type Circuit = (typeof CIRCUITS)[number];
 
 export const NONE = 255;
@@ -145,9 +145,9 @@ export async function initCompDefs(
         addressLookupTable: getLookupTableAddress(program.programId, mxe.lutOffsetSlot),
       };
       const url = urls[circuit] ?? null;
-      const method = circuit === "dark_execute"
+      const method = circuit === "dark_execute_v2"
         ? program.methods.initExecuteCompDef(url).accountsPartial({ ...accounts, signPdaAccount: getArciumSignerAccAddress(program.programId) })
-        : circuit === "dark_check"
+        : circuit === "dark_check_v2"
           ? program.methods.initCheckCompDef(url).accountsPartial(accounts)
           : program.methods.initWithdrawCompDef(url).accountsPartial(accounts);
       await method.rpc({ commitment: "confirmed" });

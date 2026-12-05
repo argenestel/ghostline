@@ -1,6 +1,6 @@
 import assert from 'node:assert/strict'
 import { test } from 'node:test'
-import { equity, initialMargin, leverage, liquidationPrice, parseScaled, pnl, quote, withdrawable } from '../src/darkMath.ts'
+import { equity, initialMargin, openingMargin, leverage, liquidationPrice, parseScaled, pnl, quote, withdrawable } from '../src/darkMath.ts'
 
 const USD = 1_000_000n
 const long = { collateral: 1_000n * USD, market: 0, isLong: true, lots: 10_000n, entry: 150n * USD, stop: 0n, take: 0n, status: 'filled', event: 'nothing', fill: 0n }
@@ -46,4 +46,10 @@ test('decimal parsing', () => {
   assert.equal(parseScaled('1.0000', 3), 1_000n)
   assert.equal(parseScaled('', 3), null)
   assert.equal(parseScaled('abc', 3), null)
+})
+
+test('opening margin includes the spread paid on entry', () => {
+  // 10 SOL at a $100 mark, 25 bps half-spread: $100 of margin plus $2.50 of spread.
+  assert.equal(openingMargin(10_000n, 100n * USD, 25n), 102_500_000n)
+  assert.equal(openingMargin(10_000n, 100n * USD, 0n), 100n * USD)
 })

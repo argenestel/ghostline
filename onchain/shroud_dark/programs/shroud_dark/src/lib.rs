@@ -10,9 +10,9 @@ use arcium_client::idl::arcium::types::{CallbackAccount, CircuitSource, OffChain
 use arcium_macros::circuit_hash;
 use paper_perps::Market;
 
-const COMP_DEF_OFFSET_EXECUTE: u32 = comp_def_offset("dark_execute");
-const COMP_DEF_OFFSET_CHECK: u32 = comp_def_offset("dark_check");
-const COMP_DEF_OFFSET_WITHDRAW: u32 = comp_def_offset("dark_withdraw");
+const COMP_DEF_OFFSET_EXECUTE: u32 = comp_def_offset("dark_execute_v2");
+const COMP_DEF_OFFSET_CHECK: u32 = comp_def_offset("dark_check_v2");
+const COMP_DEF_OFFSET_WITHDRAW: u32 = comp_def_offset("dark_withdraw_v2");
 
 pub const CONFIG_SEED: &[u8] = b"dark_config";
 pub const MINT_SEED: &[u8] = b"dark_mint";
@@ -28,6 +28,12 @@ const USDC: u64 = 1_000_000;
 const FAUCET_MAX: u64 = 10_000 * USDC;
 const DEFAULT_CHECK_COOLDOWN_SLOTS: u64 = 50;
 const DEFAULT_PENDING_TIMEOUT_SLOTS: u64 = 300;
+const ASSOCIATED_TOKEN_PROGRAM: Pubkey = pubkey!("ATokenGPvbdGVxr1b2hvZbsiqW5xWH25efTNsLJA8knL");
+
+/// The owner's associated token account for `mint`: payouts go only there, so a closed one can always be recreated.
+fn associated_address(owner: &Pubkey, mint: &Pubkey) -> Pubkey {
+    Pubkey::find_program_address(&[owner.as_ref(), token::ID.as_ref(), mint.as_ref()], &ASSOCIATED_TOKEN_PROGRAM).0
+}
 
 // Pending kinds.
 const IDLE: u8 = 0;
@@ -113,15 +119,15 @@ pub mod shroud_dark {
     /// Off-chain circuits are fetched from `url` and checked against the hash compiled into this program.
     pub fn init_execute_comp_def(ctx: Context<InitExecuteCompDef>, url: Option<String>) -> Result<()> {
         ctx.accounts.sign_pda_account.bump = ctx.bumps.sign_pda_account;
-        init_computation_def(ctx.accounts, source(url, circuit_hash!("dark_execute")))
+        init_computation_def(ctx.accounts, source(url, circuit_hash!("dark_execute_v2")))
     }
 
     pub fn init_check_comp_def(ctx: Context<InitCheckCompDef>, url: Option<String>) -> Result<()> {
-        init_computation_def(ctx.accounts, source(url, circuit_hash!("dark_check")))
+        init_computation_def(ctx.accounts, source(url, circuit_hash!("dark_check_v2")))
     }
 
     pub fn init_withdraw_comp_def(ctx: Context<InitWithdrawCompDef>, url: Option<String>) -> Result<()> {
-        init_computation_def(ctx.accounts, source(url, circuit_hash!("dark_withdraw")))
+        init_computation_def(ctx.accounts, source(url, circuit_hash!("dark_withdraw_v2")))
     }
 
     /// Devnet test dollars, up to 10,000 per call.
@@ -217,7 +223,7 @@ pub mod shroud_dark {
             ctx.accounts,
             computation_offset,
             args,
-            vec![DarkExecuteCallback::callback_ix(computation_offset, &ctx.accounts.mxe_account, &callback)?],
+            vec![DarkExecuteV2Callback::callback_ix(computation_offset, &ctx.accounts.mxe_account, &callback)?],
             1,
             0,
             0,
@@ -228,7 +234,7 @@ pub mod shroud_dark {
 
     /// Settles an account: credits deposits, fires stops and take-profits, liquidates. Anyone may call it (the keeper
     /// does, for every account); others than the owner wait `check_cooldown_slots` after the last update.
-    pub fn check(ctx: Context<Check>, computation_offset: u64, view_nonce: u128) -> Result<()> {
+    pub fn check(ctx: Context<Check>, computation_offset: u64) -> Result<()> {
         let now = Clock::get()?.slot;
         let key = ctx.accounts.account.key();
         let config = &ctx.accounts.config;
@@ -239,14 +245,15 @@ pub mod shroud_dark {
             require!(now >= next, ErrorCode::CheckCooldown);
         }
         account.begin(PENDING_CHECK, computation_offset, now)?;
-        let args = state_args(account, key).x25519_pubkey(account.x25519).plaintext_u128(view_nonce);
+        // The viewer's nonce is unused: the circuits encrypt the view under a fresh MPC-random nonce.
+        let args = state_args(account, key).x25519_pubkey(account.x25519).plaintext_u128(0);
         let args = price_args(args, &prices, account.pending_credit, !account.initialized).build();
         let callback = [CallbackAccount { pubkey: key, is_writable: true }];
         queue_computation(
             ctx.accounts,
             computation_offset,
             args,
-            vec![DarkCheckCallback::callback_ix(computation_offset, &ctx.accounts.mxe_account, &callback)?],
+            vec![DarkCheckV2Callback::callback_ix(computation_offset, &ctx.accounts.mxe_account, &callback)?],
             1,
             0,
             0,
@@ -258,7 +265,7 @@ pub mod shroud_dark {
     /// Asks the circuit to release `amount` to the owner's token account. If it allows it, the callback records the
     /// payout and `claim` transfers it (the callback itself cannot carry the token accounts: Arcium callbacks are
     /// limited to one transaction).
-    pub fn withdraw(ctx: Context<Withdraw>, computation_offset: u64, view_nonce: u128, amount: u64) -> Result<()> {
+    pub fn withdraw(ctx: Context<Withdraw>, computation_offset: u64, amount: u64) -> Result<()> {
         require!(amount > 0, ErrorCode::InvalidAmount);
         require!(ctx.accounts.account.payout == 0, ErrorCode::UnclaimedPayout);
         let now = Clock::get()?.slot;
@@ -269,14 +276,15 @@ pub mod shroud_dark {
         account.begin(PENDING_WITHDRAW, computation_offset, now)?;
         account.pending_amount = amount;
         account.pending_destination = destination;
-        let args = state_args(account, key).x25519_pubkey(account.x25519).plaintext_u128(view_nonce);
+        // The viewer's nonce is unused: the circuits encrypt the view under a fresh MPC-random nonce.
+        let args = state_args(account, key).x25519_pubkey(account.x25519).plaintext_u128(0);
         let args = price_args(args, &prices, account.pending_credit, !account.initialized).plaintext_u64(amount).build();
         let callback = [CallbackAccount { pubkey: key, is_writable: true }];
         queue_computation(
             ctx.accounts,
             computation_offset,
             args,
-            vec![DarkWithdrawCallback::callback_ix(computation_offset, &ctx.accounts.mxe_account, &callback)?],
+            vec![DarkWithdrawV2Callback::callback_ix(computation_offset, &ctx.accounts.mxe_account, &callback)?],
             1,
             0,
             0,
@@ -299,17 +307,17 @@ pub mod shroud_dark {
         Ok(())
     }
 
-    #[arcium_callback(encrypted_ix = "dark_execute")]
-    pub fn dark_execute_callback(
-        ctx: Context<DarkExecuteCallback>,
-        output: SignedComputationOutputs<DarkExecuteOutput>,
+    #[arcium_callback(encrypted_ix = "dark_execute_v2")]
+    pub fn dark_execute_v2_callback(
+        ctx: Context<DarkExecuteV2Callback>,
+        output: SignedComputationOutputs<DarkExecuteV2Output>,
     ) -> Result<()> {
         let account = &mut ctx.accounts.account;
         if !account.is_pending(PENDING_EXECUTE, &ctx.accounts.computation_account, &ctx.accounts.mxe_account) {
             return Ok(());
         }
         match output.verify_output(&ctx.accounts.cluster_account, &ctx.accounts.computation_account) {
-            Ok(DarkExecuteOutput { field_0: DarkExecuteOutputStruct0 { field_0: state, field_1: view } }) => {
+            Ok(DarkExecuteV2Output { field_0: DarkExecuteV2OutputStruct0 { field_0: state, field_1: view } }) => {
                 account.store(state, view)
             }
             Err(_) => account.clear(),
@@ -317,17 +325,17 @@ pub mod shroud_dark {
         Ok(())
     }
 
-    #[arcium_callback(encrypted_ix = "dark_check")]
-    pub fn dark_check_callback(
-        ctx: Context<DarkCheckCallback>,
-        output: SignedComputationOutputs<DarkCheckOutput>,
+    #[arcium_callback(encrypted_ix = "dark_check_v2")]
+    pub fn dark_check_v2_callback(
+        ctx: Context<DarkCheckV2Callback>,
+        output: SignedComputationOutputs<DarkCheckV2Output>,
     ) -> Result<()> {
         let account = &mut ctx.accounts.account;
         if !account.is_pending(PENDING_CHECK, &ctx.accounts.computation_account, &ctx.accounts.mxe_account) {
             return Ok(());
         }
         match output.verify_output(&ctx.accounts.cluster_account, &ctx.accounts.computation_account) {
-            Ok(DarkCheckOutput { field_0: DarkCheckOutputStruct0 { field_0: state, field_1: view } }) => {
+            Ok(DarkCheckV2Output { field_0: DarkCheckV2OutputStruct0 { field_0: state, field_1: view } }) => {
                 account.store(state, view)
             }
             Err(_) => account.clear(),
@@ -335,16 +343,16 @@ pub mod shroud_dark {
         Ok(())
     }
 
-    #[arcium_callback(encrypted_ix = "dark_withdraw")]
-    pub fn dark_withdraw_callback(
-        ctx: Context<DarkWithdrawCallback>,
-        output: SignedComputationOutputs<DarkWithdrawOutput>,
+    #[arcium_callback(encrypted_ix = "dark_withdraw_v2")]
+    pub fn dark_withdraw_v2_callback(
+        ctx: Context<DarkWithdrawV2Callback>,
+        output: SignedComputationOutputs<DarkWithdrawV2Output>,
     ) -> Result<()> {
         let account = &mut ctx.accounts.account;
         if !account.is_pending(PENDING_WITHDRAW, &ctx.accounts.computation_account, &ctx.accounts.mxe_account) {
             return Ok(());
         }
-        let Ok(DarkWithdrawOutput { field_0: DarkWithdrawOutputStruct0 { field_0: state, field_1: view, field_2: ok } }) =
+        let Ok(DarkWithdrawV2Output { field_0: DarkWithdrawV2OutputStruct0 { field_0: state, field_1: view, field_2: ok } }) =
             output.verify_output(&ctx.accounts.cluster_account, &ctx.accounts.computation_account)
         else {
             account.clear();
@@ -580,7 +588,7 @@ pub struct ClearPending<'info> {
     pub account: Box<Account<'info, DarkAccount>>,
 }
 
-#[queue_computation_accounts("dark_execute", owner)]
+#[queue_computation_accounts("dark_execute_v2", owner)]
 #[derive(Accounts)]
 #[instruction(computation_offset: u64)]
 pub struct Execute<'info> {
@@ -615,7 +623,7 @@ pub struct Execute<'info> {
     pub arcium_program: Program<'info, Arcium>,
 }
 
-#[queue_computation_accounts("dark_check", payer)]
+#[queue_computation_accounts("dark_check_v2", payer)]
 #[derive(Accounts)]
 #[instruction(computation_offset: u64)]
 pub struct Check<'info> {
@@ -650,7 +658,7 @@ pub struct Check<'info> {
     pub arcium_program: Program<'info, Arcium>,
 }
 
-#[queue_computation_accounts("dark_withdraw", owner)]
+#[queue_computation_accounts("dark_withdraw_v2", owner)]
 #[derive(Accounts)]
 #[instruction(computation_offset: u64)]
 pub struct Withdraw<'info> {
@@ -660,7 +668,11 @@ pub struct Withdraw<'info> {
     pub config: Box<Account<'info, DarkConfig>>,
     #[account(mut, has_one = owner @ ErrorCode::Unauthorized)]
     pub account: Box<Account<'info, DarkAccount>>,
-    #[account(token::mint = config.mint, token::authority = owner)]
+    #[account(
+        token::mint = config.mint,
+        token::authority = owner,
+        address = associated_address(&owner.key(), &config.mint) @ ErrorCode::WrongDestination,
+    )]
     pub destination: Box<Account<'info, TokenAccount>>,
     #[account(mut, seeds = [&SIGN_PDA_SEED], bump = sign_pda_account.bump, address = derive_sign_pda!())]
     pub sign_pda_account: Account<'info, ArciumSignerAccount>,
@@ -687,9 +699,9 @@ pub struct Withdraw<'info> {
     pub arcium_program: Program<'info, Arcium>,
 }
 
-#[callback_accounts("dark_execute")]
+#[callback_accounts("dark_execute_v2")]
 #[derive(Accounts)]
-pub struct DarkExecuteCallback<'info> {
+pub struct DarkExecuteV2Callback<'info> {
     pub arcium_program: Program<'info, Arcium>,
     #[account(address = derive_comp_def_pda!(COMP_DEF_OFFSET_EXECUTE))]
     pub comp_def_account: Account<'info, ComputationDefinitionAccount>,
@@ -706,9 +718,9 @@ pub struct DarkExecuteCallback<'info> {
     pub account: Box<Account<'info, DarkAccount>>,
 }
 
-#[callback_accounts("dark_check")]
+#[callback_accounts("dark_check_v2")]
 #[derive(Accounts)]
-pub struct DarkCheckCallback<'info> {
+pub struct DarkCheckV2Callback<'info> {
     pub arcium_program: Program<'info, Arcium>,
     #[account(address = derive_comp_def_pda!(COMP_DEF_OFFSET_CHECK))]
     pub comp_def_account: Account<'info, ComputationDefinitionAccount>,
@@ -725,9 +737,9 @@ pub struct DarkCheckCallback<'info> {
     pub account: Box<Account<'info, DarkAccount>>,
 }
 
-#[callback_accounts("dark_withdraw")]
+#[callback_accounts("dark_withdraw_v2")]
 #[derive(Accounts)]
-pub struct DarkWithdrawCallback<'info> {
+pub struct DarkWithdrawV2Callback<'info> {
     pub arcium_program: Program<'info, Arcium>,
     #[account(address = derive_comp_def_pda!(COMP_DEF_OFFSET_WITHDRAW))]
     pub comp_def_account: Account<'info, ComputationDefinitionAccount>,
@@ -764,6 +776,8 @@ macro_rules! init_comp_def_accounts {
         pub struct $name<'info> {
             #[account(mut)]
             pub payer: Signer<'info>,
+            #[account(seeds = [CONFIG_SEED], bump = config.bump, constraint = config.admin == payer.key() @ ErrorCode::Unauthorized)]
+            pub config: Box<Account<'info, DarkConfig>>,
             #[account(mut, address = derive_mxe_pda!())]
             pub mxe_account: Box<Account<'info, MXEAccount>>,
             /// CHECK: Initialized and validated by the Arcium program.
@@ -781,11 +795,13 @@ macro_rules! init_comp_def_accounts {
     };
 }
 
-#[init_computation_definition_accounts("dark_execute", payer)]
+#[init_computation_definition_accounts("dark_execute_v2", payer)]
 #[derive(Accounts)]
 pub struct InitExecuteCompDef<'info> {
     #[account(mut)]
     pub payer: Signer<'info>,
+    #[account(seeds = [CONFIG_SEED], bump = config.bump, constraint = config.admin == payer.key() @ ErrorCode::Unauthorized)]
+    pub config: Box<Account<'info, DarkConfig>>,
     #[account(init_if_needed, space = 9, payer = payer, seeds = [&SIGN_PDA_SEED], bump, address = derive_sign_pda!())]
     pub sign_pda_account: Account<'info, ArciumSignerAccount>,
     #[account(mut, address = derive_mxe_pda!())]
@@ -803,8 +819,8 @@ pub struct InitExecuteCompDef<'info> {
     pub system_program: Program<'info, System>,
 }
 
-init_comp_def_accounts!(InitCheckCompDef, "dark_check");
-init_comp_def_accounts!(InitWithdrawCompDef, "dark_withdraw");
+init_comp_def_accounts!(InitCheckCompDef, "dark_check_v2");
+init_comp_def_accounts!(InitWithdrawCompDef, "dark_withdraw_v2");
 
 #[error_code]
 pub enum ErrorCode {

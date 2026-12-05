@@ -133,10 +133,6 @@
         {
           "name": "computation_offset",
           "type": "u64"
-        },
-        {
-          "name": "view_nonce",
-          "type": "u128"
         }
       ]
     },
@@ -249,75 +245,16 @@
       "args": []
     },
     {
-      "name": "dark_check_callback",
-      "discriminator": [
-        125,
-        127,
-        222,
-        55,
-        247,
-        179,
-        70,
-        84
-      ],
-      "accounts": [
-        {
-          "name": "arcium_program",
-          "address": "Arcj82pX7HxYKLR92qvgZUAd7vGS1k4hQvAFcPATFdEQ"
-        },
-        {
-          "name": "comp_def_account"
-        },
-        {
-          "name": "mxe_account"
-        },
-        {
-          "name": "computation_account"
-        },
-        {
-          "name": "cluster_account"
-        },
-        {
-          "name": "instructions_sysvar",
-          "address": "Sysvar1nstructions1111111111111111111111111"
-        },
-        {
-          "name": "account",
-          "writable": true
-        }
-      ],
-      "args": [
-        {
-          "name": "output",
-          "type": {
-            "defined": {
-              "name": "SignedComputationOutputs",
-              "generics": [
-                {
-                  "kind": "type",
-                  "type": {
-                    "defined": {
-                      "name": "DarkCheckOutput"
-                    }
-                  }
-                }
-              ]
-            }
-          }
-        }
-      ]
-    },
-    {
-      "name": "dark_execute_callback",
+      "name": "dark_check_v2_callback",
       "discriminator": [
         144,
-        238,
-        196,
-        157,
-        69,
-        249,
-        5,
-        80
+        161,
+        47,
+        211,
+        184,
+        84,
+        45,
+        35
       ],
       "accounts": [
         {
@@ -356,7 +293,7 @@
                   "kind": "type",
                   "type": {
                     "defined": {
-                      "name": "DarkExecuteOutput"
+                      "name": "DarkCheckV2Output"
                     }
                   }
                 }
@@ -367,16 +304,16 @@
       ]
     },
     {
-      "name": "dark_withdraw_callback",
+      "name": "dark_execute_v2_callback",
       "discriminator": [
-        11,
-        240,
-        106,
-        234,
-        13,
-        228,
-        243,
-        61
+        71,
+        130,
+        133,
+        181,
+        17,
+        207,
+        62,
+        128
       ],
       "accounts": [
         {
@@ -415,7 +352,66 @@
                   "kind": "type",
                   "type": {
                     "defined": {
-                      "name": "DarkWithdrawOutput"
+                      "name": "DarkExecuteV2Output"
+                    }
+                  }
+                }
+              ]
+            }
+          }
+        }
+      ]
+    },
+    {
+      "name": "dark_withdraw_v2_callback",
+      "discriminator": [
+        142,
+        17,
+        112,
+        13,
+        47,
+        77,
+        53,
+        27
+      ],
+      "accounts": [
+        {
+          "name": "arcium_program",
+          "address": "Arcj82pX7HxYKLR92qvgZUAd7vGS1k4hQvAFcPATFdEQ"
+        },
+        {
+          "name": "comp_def_account"
+        },
+        {
+          "name": "mxe_account"
+        },
+        {
+          "name": "computation_account"
+        },
+        {
+          "name": "cluster_account"
+        },
+        {
+          "name": "instructions_sysvar",
+          "address": "Sysvar1nstructions1111111111111111111111111"
+        },
+        {
+          "name": "account",
+          "writable": true
+        }
+      ],
+      "args": [
+        {
+          "name": "output",
+          "type": {
+            "defined": {
+              "name": "SignedComputationOutputs",
+              "generics": [
+                {
+                  "kind": "type",
+                  "type": {
+                    "defined": {
+                      "name": "DarkWithdrawV2Output"
                     }
                   }
                 }
@@ -732,6 +728,29 @@
           "signer": true
         },
         {
+          "name": "config",
+          "pda": {
+            "seeds": [
+              {
+                "kind": "const",
+                "value": [
+                  100,
+                  97,
+                  114,
+                  107,
+                  95,
+                  99,
+                  111,
+                  110,
+                  102,
+                  105,
+                  103
+                ]
+              }
+            ]
+          }
+        },
+        {
           "name": "mxe_account",
           "writable": true
         },
@@ -896,6 +915,29 @@
           "signer": true
         },
         {
+          "name": "config",
+          "pda": {
+            "seeds": [
+              {
+                "kind": "const",
+                "value": [
+                  100,
+                  97,
+                  114,
+                  107,
+                  95,
+                  99,
+                  111,
+                  110,
+                  102,
+                  105,
+                  103
+                ]
+              }
+            ]
+          }
+        },
+        {
           "name": "sign_pda_account",
           "writable": true,
           "pda": {
@@ -978,6 +1020,29 @@
           "name": "payer",
           "writable": true,
           "signer": true
+        },
+        {
+          "name": "config",
+          "pda": {
+            "seeds": [
+              {
+                "kind": "const",
+                "value": [
+                  100,
+                  97,
+                  114,
+                  107,
+                  95,
+                  99,
+                  111,
+                  110,
+                  102,
+                  105,
+                  103
+                ]
+              }
+            ]
+          }
         },
         {
           "name": "mxe_account",
@@ -1344,10 +1409,6 @@
         {
           "name": "computation_offset",
           "type": "u64"
-        },
-        {
-          "name": "view_nonce",
-          "type": "u128"
         },
         {
           "name": "amount",
@@ -2023,7 +2084,7 @@
       }
     },
     {
-      "name": "DarkCheckOutput",
+      "name": "DarkCheckV2Output",
       "docs": [
         "The output of the callback instruction. Provided as a struct with ordered fields",
         "as anchor does not support tuples and tuple structs yet."
@@ -2035,7 +2096,7 @@
             "name": "field_0",
             "type": {
               "defined": {
-                "name": "DarkCheckOutputStruct0"
+                "name": "DarkCheckV2OutputStruct0"
               }
             }
           }
@@ -2043,7 +2104,7 @@
       }
     },
     {
-      "name": "DarkCheckOutputStruct0",
+      "name": "DarkCheckV2OutputStruct0",
       "type": {
         "kind": "struct",
         "fields": [
@@ -2155,7 +2216,7 @@
       }
     },
     {
-      "name": "DarkExecuteOutput",
+      "name": "DarkExecuteV2Output",
       "docs": [
         "The output of the callback instruction. Provided as a struct with ordered fields",
         "as anchor does not support tuples and tuple structs yet."
@@ -2167,7 +2228,7 @@
             "name": "field_0",
             "type": {
               "defined": {
-                "name": "DarkExecuteOutputStruct0"
+                "name": "DarkExecuteV2OutputStruct0"
               }
             }
           }
@@ -2175,7 +2236,7 @@
       }
     },
     {
-      "name": "DarkExecuteOutputStruct0",
+      "name": "DarkExecuteV2OutputStruct0",
       "type": {
         "kind": "struct",
         "fields": [
@@ -2254,7 +2315,7 @@
       }
     },
     {
-      "name": "DarkWithdrawOutput",
+      "name": "DarkWithdrawV2Output",
       "docs": [
         "The output of the callback instruction. Provided as a struct with ordered fields",
         "as anchor does not support tuples and tuple structs yet."
@@ -2266,7 +2327,7 @@
             "name": "field_0",
             "type": {
               "defined": {
-                "name": "DarkWithdrawOutputStruct0"
+                "name": "DarkWithdrawV2OutputStruct0"
               }
             }
           }
@@ -2274,7 +2335,7 @@
       }
     },
     {
-      "name": "DarkWithdrawOutputStruct0",
+      "name": "DarkWithdrawV2OutputStruct0",
       "type": {
         "kind": "struct",
         "fields": [

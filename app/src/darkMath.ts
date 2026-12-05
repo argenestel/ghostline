@@ -26,15 +26,15 @@ export const STATUS_TEXT: Record<Status, string> = {
   nothing: '',
   filled: 'Order filled',
   reject_margin: 'Rejected: not enough margin (10% of notional)',
-  reject_market: 'Rejected: this account holds a position in another market, or the market is closed',
+  reject_market: 'Rejected: the market is closed (stale mark), or this account holds a position in another market',
   liquidated: 'Liquidated below 5% maintenance margin',
   stop_filled: 'Stop-loss filled',
   take_filled: 'Take-profit filled',
   triggers_set: 'Stop and take-profit updated',
   withdrawn: 'Withdrawal approved',
-  reject_withdraw: 'Withdrawal rejected: more than the free collateral',
-  reject_size: 'Rejected: size is zero or over the $1M notional cap',
-  reject_order: 'Rejected: invalid order',
+  reject_withdraw: 'Withdrawal rejected: more than the free collateral, or the position’s market is closed',
+  reject_size: 'Rejected: over the $1M notional cap',
+  reject_order: 'Rejected: invalid order (zero size, or no position to set triggers on)',
 }
 export const isRejection = (status: Status) => status.startsWith('reject_')
 
@@ -66,6 +66,15 @@ export function liquidationPrice(view: DarkView): bigint | null {
 
 /** Initial margin a position of `lots` needs at `price`. */
 export const initialMargin = (lots: bigint, price: bigint) => notional(lots, price) * IM_BPS / BPS
+
+/**
+ * Collateral a new position needs, as the circuit checks it: 10% of notional at the mark plus the spread paid on entry
+ * (the position is valued at the mark, so a fill at mark ± half-spread starts that much down).
+ */
+export function openingMargin(lots: bigint, mark: bigint, halfSpreadBps: bigint) {
+  const spreadCost = lots * (mark * halfSpreadBps / BPS) / LOTS
+  return initialMargin(lots, mark) + spreadCost
+}
 
 /** Collateral free to withdraw at `mark`: min(collateral, equity - initial margin), as the circuit computes it. */
 export function withdrawable(view: DarkView, mark: bigint | null) {

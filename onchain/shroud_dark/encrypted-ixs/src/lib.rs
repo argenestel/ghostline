@@ -22,6 +22,8 @@ mod circuits {
     const LIQ_PENALTY_BPS: u128 = 100;
     /// Largest position notional, micro-USD ($1M).
     const MAX_NOTIONAL: u128 = 1_000_000_000_000;
+    /// Largest order size in lots. Bounds every sum of sizes far below 2^64, so nothing wraps when cast back to u64.
+    const MAX_LOTS: u64 = 1_000_000_000_000;
 
     // Order kinds.
     const TRADE: u8 = 0;
@@ -179,8 +181,9 @@ mod circuits {
         let left = if negative { 0 } else if penalty < value { value - penalty } else { 0 };
         let liquidated = empty(left as u64);
 
-        let fire = live & (stop_hit | take_hit);
-        let liquidate = live & !fire & below;
+        // Below maintenance, liquidation comes first: a trigger cannot be used to skip the penalty.
+        let liquidate = live & below;
+        let fire = live & !below & (stop_hit | take_hit);
         let out = if fire { triggered } else if liquidate { liquidated } else { p };
         let event = if fire {
             if stop_hit { STOP_FILLED } else { TAKE_FILLED }
@@ -245,9 +248,12 @@ mod circuits {
         let margin_ok = !negative && value * BPS >= size * IM_BPS;
         let size_ok = size <= MAX_NOTIONAL;
         let reducing = has & !same & (flipped == 0);
-        let trade_ok = trading & (lots > 0) & market_ok & (reducing | (margin_ok & size_ok));
+        let lots_ok = lots <= MAX_LOTS;
+        let trade_ok = trading & (lots > 0) & lots_ok & market_ok & (reducing | (margin_ok & size_ok));
         let trade_status = if lots == 0 {
             REJECT_ORDER
+        } else if !lots_ok {
+            REJECT_SIZE
         } else if !market_ok {
             REJECT_MARKET
         } else if !(reducing | size_ok) {
@@ -275,7 +281,7 @@ mod circuits {
 
     /// A trader's order. `fresh` is true for a new account, whose stored state is ignored.
     #[instruction]
-    pub fn dark_execute(
+    pub fn dark_execute_v2(
         state: Enc<Mxe, Position>,
         order: Enc<Shared, Order>,
         marks: [u64; 8],
@@ -289,12 +295,14 @@ mod circuits {
         let (settled, event, settle_fill) = settle(start, credit, marks, open, spreads);
         let (out, status, fill) = apply(settled, order.to_arcis(), marks, open, spreads);
         let shown = view(out, status, event, if status == FILLED { fill } else { settle_fill });
-        (Mxe::get().from_arcis(out), order.owner.from_arcis(shown))
+        // A fresh random nonce for the owner's copy, never derived from a caller-chosen nonce: reusing a nonce under the
+        // same key would let two views be subtracted.
+        (Mxe::get().from_arcis(out), Shared::new(order.owner.public_key).from_arcis(shown))
     }
 
     /// The keeper's periodic check: credits deposits and fires stops, take-profits and liquidations. Reveals nothing.
     #[instruction]
-    pub fn dark_check(
+    pub fn dark_check_v2(
         state: Enc<Mxe, Position>,
         viewer: Shared,
         marks: [u64; 8],
@@ -306,12 +314,12 @@ mod circuits {
         let stored = state.to_arcis();
         let start = if fresh { empty(0) } else { stored };
         let (out, event, fill) = settle(start, credit, marks, open, spreads);
-        (Mxe::get().from_arcis(out), viewer.from_arcis(view(out, NOTHING, event, fill)))
+        (Mxe::get().from_arcis(out), Shared::new(viewer.public_key).from_arcis(view(out, NOTHING, event, fill)))
     }
 
     /// Withdraws `amount` if it leaves initial margin for any open position. Reveals only whether it is allowed.
     #[instruction]
-    pub fn dark_withdraw(
+    pub fn dark_withdraw_v2(
         state: Enc<Mxe, Position>,
         viewer: Shared,
         marks: [u64; 8],
@@ -335,7 +343,7 @@ mod circuits {
         let ok = priced && amount > 0 && (amount as u128) <= limit;
         let out = if ok { Position { collateral: p.collateral - amount, ..p } } else { p };
         let shown = view(out, if ok { WITHDRAWN } else { REJECT_WITHDRAW }, event, fill);
-        (Mxe::get().from_arcis(out), viewer.from_arcis(shown), ok.reveal())
+        (Mxe::get().from_arcis(out), Shared::new(viewer.public_key).from_arcis(shown), ok.reveal())
     }
 }
 
@@ -376,7 +384,7 @@ mod tests {
     }
 
     fn execute(state: Position, order: Order, m: &Market, credit: u64, fresh: bool) -> (Position, View) {
-        let out: (Enc<Mxe, Position>, Enc<Shared, View>) = get_instruction("dark_execute").eval((
+        let out: (Enc<Mxe, Position>, Enc<Shared, View>) = get_instruction("dark_execute_v2").eval((
             Mxe::get().from_arcis(state),
             viewer().from_arcis(order),
             m.marks,
@@ -389,13 +397,13 @@ mod tests {
     }
 
     fn check(state: Position, m: &Market) -> (Position, View) {
-        let out: (Enc<Mxe, Position>, Enc<Shared, View>) = get_instruction("dark_check")
+        let out: (Enc<Mxe, Position>, Enc<Shared, View>) = get_instruction("dark_check_v2")
             .eval((Mxe::get().from_arcis(state), viewer(), m.marks, m.open, m.spreads, 0u64, false));
         (out.0.to_arcis(), out.1.to_arcis())
     }
 
     fn withdraw(state: Position, m: &Market, amount: u64) -> (Position, View, bool) {
-        let out: (Enc<Mxe, Position>, Enc<Shared, View>, bool) = get_instruction("dark_withdraw")
+        let out: (Enc<Mxe, Position>, Enc<Shared, View>, bool) = get_instruction("dark_withdraw_v2")
             .eval((Mxe::get().from_arcis(state), viewer(), m.marks, m.open, m.spreads, 0u64, false, amount));
         (out.0.to_arcis(), out.1.to_arcis(), out.2)
     }
@@ -557,11 +565,47 @@ mod tests {
     #[test]
     fn state_is_re_encrypted_with_a_fresh_nonce() {
         let state = Mxe::get().from_arcis(flat(5));
-        let a: (Enc<Mxe, Position>, Enc<Shared, View>) = get_instruction("dark_check")
+        let a: (Enc<Mxe, Position>, Enc<Shared, View>) = get_instruction("dark_check_v2")
             .eval((&state, viewer(), market(100 * USD, 0).marks, [true; 8], [0u64; 8], 0u64, false));
-        let b: (Enc<Mxe, Position>, Enc<Shared, View>) = get_instruction("dark_check")
+        let b: (Enc<Mxe, Position>, Enc<Shared, View>) = get_instruction("dark_check_v2")
             .eval((&state, viewer(), market(100 * USD, 0).marks, [true; 8], [0u64; 8], 0u64, false));
         assert_ne!(a.0.owner, b.0.owner, "same input, different output nonces");
         same(&a.0.to_arcis(), &b.0.to_arcis());
+    }
+
+    #[test]
+    fn views_never_reuse_a_callers_nonce() {
+        // The same viewer (same key and nonce) twice: each view must still get its own nonce.
+        let state = Mxe::get().from_arcis(flat(5));
+        let who = viewer();
+        let a: (Enc<Mxe, Position>, Enc<Shared, View>) = get_instruction("dark_check_v2")
+            .eval((&state, &who, market(100 * USD, 0).marks, [true; 8], [0u64; 8], 0u64, false));
+        let b: (Enc<Mxe, Position>, Enc<Shared, View>) = get_instruction("dark_check_v2")
+            .eval((&state, &who, market(100 * USD, 0).marks, [true; 8], [0u64; 8], 0u64, false));
+        assert_ne!(a.1.owner, b.1.owner, "two views under one key must not share a nonce");
+    }
+
+    #[test]
+    fn an_order_size_that_would_wrap_is_rejected() {
+        // Adding u64::MAX - lots + 1 to a position would wrap the size to 0 and erase its loss.
+        let p = long(100 * USD, 10_000, 100 * USD);
+        let (q, v) = execute(p, trade(SOL, true, u64::MAX - 10_000 + 1), &market(96 * USD, 0), 0, false);
+        same(&q, &p);
+        assert_eq!(v.status, REJECT_SIZE);
+        let (q, v) = execute(p, trade(SOL, true, 1_000_000_000_001), &market(96 * USD, 0), 0, false);
+        same(&q, &p);
+        assert_eq!(v.status, REJECT_SIZE);
+    }
+
+    #[test]
+    fn liquidation_beats_a_crossed_trigger() {
+        // A crossed take-profit set to dodge the penalty: below maintenance, the position is liquidated instead.
+        let p = Position { take: 1, ..long(100 * USD, 10_000, 100 * USD) };
+        let (q, v) = check(p, &market(91 * USD, 0));
+        assert_eq!(v.event, LIQUIDATED);
+        assert_eq!(q.lots, 0);
+        // Above maintenance the trigger still fires.
+        let (_, v) = check(p, &market(99 * USD, 0));
+        assert_eq!(v.event, TAKE_FILLED);
     }
 }

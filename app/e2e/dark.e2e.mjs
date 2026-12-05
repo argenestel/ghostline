@@ -72,7 +72,7 @@ try {
 
   await step('withdraws everything and claims it', async () => {
     await settled()
-    await page.locator('.dark-funds').getByRole('button', { name: 'Max' }).click()
+    await page.locator('.dark-funds').getByRole('button', { name: 'Free max' }).click()
     await page.getByRole('button', { name: 'Withdraw', exact: true }).click()
     const claim = page.getByRole('button', { name: 'Claim to wallet' })
     await claim.waitFor({ timeout: MPC })
