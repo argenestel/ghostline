@@ -7,38 +7,52 @@ Ordered by impact on volume. `[x]` done, `[~]` in progress, `[ ]` to do.
 - [x] Production frontend on Vercel (root dir `app`, auto-deploys `main`, production public)
 - [x] Operator on the Pi as a user service, published by Tailscale Funnel; Vercel `/api` points at it
 - [x] Keeper, oracle and funder topped up from the deployer (2026-12-05)
-- [ ] Keeper bot-check budget 90 → 6 per hour (~104 → ~8 SOL/month). Blocked: Pi SSH resets connections
+- [ ] Keeper bot-check budget 90 → 6 per hour (bots only; people's stops stay uncapped) (~104 → ~8 SOL/month). Blocked: Pi SSH resets connections
 - [ ] Operator auto-tops-up keeper and oracle from the funder (it already does this for bots)
 - [ ] Alerts: uptime of `/api/health`, stale mark, and low balances (keeper, oracle, funder) to a channel the owner reads
-- [ ] Status page or banner in the app when the price feed or keeper is degraded (StatusBar shows dots; make it explicit)
+- [ ] In-app banner when the price feed, keeper or indexer is degraded (no external status page)
 
 ## P1: First trade in under a minute
-- [ ] Starter SOL: the operator drips a small, one-time amount of devnet SOL to new wallets (per-wallet, per-IP and daily caps), so nobody is sent to faucet.solana.com
-- [ ] One "Get started" flow: connect → starter SOL → register → claim test dUSDC → deposit, as a stepper with as few signatures as possible
-- [ ] Suggested first trade (e.g. long SOL with a private stop at −3%) filled into the ticket after onboarding
-- [ ] Clear toasts for every action: pending, confirmed (fill price, fees, explorer link), failed (plain reason and what to do)
-- [ ] Mobile wallets: open-in-wallet links for Phantom and Solflare in-app browsers
+- [~] Starter SOL: the operator drips a small, one-time amount of devnet SOL to new wallets (per-wallet, per-IP and daily caps), so nobody is sent to faucet.solana.com
+- [~] One "Get started" flow in the ticket's main button: connect → starter SOL → create account + claim dUSDC + deposit, as few signatures as possible
+- [~] Clear toasts for every action: pending, confirmed (fill price, size, explorer link), failed (plain reason and next step)
+- [ ] Pre-connect preview: ticket math against a $10,000 preview balance and the cyan private-stop line on the chart, instead of dashes
+- [ ] Reload test dUSDC whenever equity is low (today the faucet hides once collateral > 0)
+- [ ] Live updates right after a fill: refresh immediately, account subscriptions, optimistic rows (drop the 2.5 s wait)
+- [ ] Funnel analytics (visit → connect → funded → first trade → day 2) and browser error reporting
+- [ ] Leaderboard defaults to people, ranks by volume across all markets
 
-## P2: Terminal UX (Hyperliquid-grade density, faster than polling)
-- [ ] Mobile terminal: chart / trade / positions tabs and a bottom-sheet ticket
-- [ ] Ticket: size presets (25/50/75/100% of buying power), leverage presets, private stop-loss and take-profit together
-- [ ] Positions: close 25/50/100%, reverse, edit stop inline, PnL in USD and %
-- [ ] Live updates via account subscriptions, optimistic UI after a fill
-- [ ] Keyboard shortcuts (B / S to focus side, Enter to submit, Esc to clear) with a shortcut sheet
-- [ ] Portfolio view: equity curve, realized PnL, trade history with CSV export
-- [ ] Limit orders (needs a venue program change; after the above)
+## P2: Terminal UX (Hyperliquid-grade)
+Ticket and positions (pure UI, ship first):
+- [ ] Size presets 25/50/75/100% of buying power, SOL ⇄ USD toggle, leverage chips 1/2/5/10×; fix the leverage figure to include the existing position
+- [ ] Bid/ask on the Long/Short buttons; slippage setting; reduce-only
+- [ ] Positions: notional, leverage, ROE %, close 25/50/100%, reverse, inline "edit private stop" (cancel + re-arm in one signature, breakeven chip)
+- [ ] Positions and equity across all markets (no "where did my position go" on market switch); deposit / withdraw drawer
+- [ ] Chart: OHLCV crosshair readout, 4h timeframe, drag the stop line to set the trigger, toggle public stops
+- [ ] Persist ticket preferences across market switches; keyboard shortcuts with a shortcut sheet
+- [ ] Trade history tab that persists (replaces the ephemeral Activity tab); compact bottom tabs for more chart
+One-click trading:
+- [ ] Session keys: approve once, then trade without a wallet pop-up per order (paper_perps already has `delegate_trader`)
+Mobile:
+- [ ] Chart / Trade / Positions tabs with a sticky Long/Short bar and bottom-sheet ticket; one-row header
+- [ ] 44 px touch targets; no auto-focus keyboard in the market picker; tap tooltips; toasts at the top
+- [ ] Open-in-wallet links for Phantom and Solflare in-app browsers
+Later:
+- [ ] Private take-profit alongside the private stop-loss (needs a second stop account or a bracket circuit in ghostline_mxe)
+- [ ] Private trailing stops (trail distance encrypted)
+- [ ] Limit orders: only on the Phoenix (mainnet) path, not paper_perps
 
 ## P3: Growth loops
+- [ ] Trader profiles from the leaderboard (open positions, recent trades)
+- [ ] Alerts: stop fired, near liquidation, price level (browser notifications)
 - [ ] Weekly trading seasons on the leaderboard (volume and PnL, people only), with countdown and past winners
-- [ ] Shareable PnL card (image + link) after closing a trade; links carry a referral code
+- [ ] Shareable PnL card (image + link) after closing a trade, with the zero-leak proof; links carry a referral code
 - [ ] Referrals: `?ref=` recorded by the indexer; referrer leaderboard
 - [ ] Points for volume and private-stop use, shown in the header and leaderboard
-- [ ] Shareable proof pages ("my stop was never on-chain in the clear")
 
 ## P4: Speed, quality, insight
+- [ ] SOL-PERP spread review (25 bps half-spread is wide); show spread cost per market
 - [ ] Terminal chunk (528 KB gz): lazy-load wallet adapters, chart and Arcium client
-- [ ] Privacy-friendly funnel analytics: visit → connect → funded → first trade → second day
-- [ ] Error reporting from the browser
 - [ ] Accessibility and Lighthouse pass on landing and terminal
 - [ ] End-to-end tests (Playwright) for onboarding and a trade with a devnet test wallet
 
