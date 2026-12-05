@@ -49,7 +49,7 @@ export function MarketBar({ quotes, motion, paused, onToggle }: {
 
   const tickerStart = motion ? start : 0
   return (
-    <div className="sl-market-bar" data-paused={paused}>
+    <div className="sl-market-bar" data-paused={!motion || paused}>
       <div className="sl-wrap sl-bar-inner">
         <div className="sl-status"><span className="sl-network-dot" aria-hidden="true" /><b>Solana devnet</b><span>·</span><span>Test funds only</span></div>
         <span className="sl-ticker-label" aria-hidden="true">24h move</span>

@@ -56,16 +56,8 @@
 
 .sl-hero { display: grid; grid-template-rows: 1fr auto; min-height: 100svh; }
 .sl-hero-stage { position: relative; display: grid; isolation: isolate; overflow: hidden; }
-.sl-scene, .sl-hero-shade, .sl-hero-media { position: absolute; inset: 0; width: 100%; height: 100%; pointer-events: none; }
-.sl-scene { z-index: -2; }
-.sl-hero-media { object-fit: cover; }
-.sl-hero-shade {
-  z-index: -1;
-  background: linear-gradient(90deg, rgb(14 14 13 / 96%), rgb(14 14 13 / 76%) 32%, rgb(14 14 13 / 8%) 70%, transparent),
-    linear-gradient(0deg, var(--shroud-ground), transparent 19%);
-}
-.sl-hero-layout { display: grid; align-items: center; padding-block: calc(var(--sl-nav-height) + 44px) 64px; }
-.sl-hero h1 { font-size: clamp(64px, 7.45vw, 114px); line-height: .99; letter-spacing: -.045em; font-weight: 620; }
+.sl-hero-layout { z-index: 1; display: grid; align-items: center; padding-block: calc(var(--sl-nav-height) + 44px) 64px; }
+.sl-hero h1 { font-size: clamp(56px, 7.45vw, 114px); line-height: .99; letter-spacing: -.045em; font-weight: 620; }
 .sl-hero-deck { max-width: 395px; margin-block: 24px 28px; color: var(--sl-copy); font-size: clamp(1.0625rem, 1.5vw, 1.1875rem); line-height: 1.46; }
 
 .sl-market-bar { border-block: 1px solid var(--sl-line); background: var(--shroud-panel); }
@@ -179,10 +171,6 @@
 @keyframes sl-draw { from { transform: scaleX(0); } }
 @keyframes sl-tick { from { opacity: .55; } }
 
-@media (orientation: portrait) {
-  .sl-hero-shade { background: linear-gradient(180deg, var(--shroud-ground), rgb(14 14 13 / 75%) 31%, rgb(14 14 13 / 10%) 72%, var(--shroud-ground)); }
-  .sl-hero-layout { align-items: start; padding-top: clamp(117px, 17svh, 208px); }
-}
 @media (width < 960px) {
   .sl-market-table .sl-contract span { display: block; }
   .sl-proof-layout { grid-template-columns: minmax(0, .65fr) minmax(0, 1fr); gap: 25px; }
@@ -237,16 +225,3 @@
   .sl-record-row { grid-template-columns: minmax(0, 1fr); }
   .sl-record-row dl { font-size: .75rem; }
 }
-@media (width < 768px) and (orientation: landscape) {
-  .sl-hero-shade { background: linear-gradient(90deg, rgb(14 14 13 / 95%), rgb(14 14 13 / 67%) 54%, transparent), linear-gradient(0deg, var(--shroud-ground), transparent 55%); }
-}
-
-/* Hero concept switcher (only with ?concept=). */
-.sl-concepts { position: fixed; left: 50%; bottom: 20px; transform: translateX(-50%); z-index: 50; display: flex; align-items: center; gap: 4px; padding: 4px 4px 4px 12px; border: 1px solid var(--shroud-rule); border-radius: var(--shroud-radius); background: rgb(14 14 13 / .82); backdrop-filter: blur(12px); font: 500 12px/1 var(--shroud-font); color: var(--shroud-muted); }
-.sl-concepts > span { margin-right: 6px; letter-spacing: .02em; }
-.sl-concepts a { display: inline-flex; align-items: center; gap: 6px; height: 28px; padding: 0 10px; border-radius: var(--shroud-radius); color: inherit; text-decoration: none; }
-.sl-concepts a:hover { color: var(--shroud-text); }
-.sl-concepts a[aria-current='page'] { background: var(--shroud-text); color: var(--shroud-ground); }
-.sl-concepts-name { display: none; }
-.sl-concepts a[aria-current='page'] .sl-concepts-name { display: inline; }
-@media (width < 600px) { .sl-concepts a[aria-current='page'] .sl-concepts-name { display: none; } }

@@ -1,0 +1,41 @@
+.sl-ciphertext-art {
+  position: absolute;
+  inset: 14% var(--sl-gutter) 13% 51%;
+  max-width: 1120px;
+  margin-left: auto;
+  pointer-events: none;
+}
+
+.sl-ciphertext-field,
+.sl-ciphertext-canvas,
+.sl-ciphertext-poster {
+  position: absolute;
+  inset: 0;
+  display: block;
+  width: 100%;
+  height: 100%;
+}
+
+.sl-ciphertext-field,
+.sl-ciphertext-canvas { visibility: hidden; }
+.sl-ciphertext-art[data-live] :is(.sl-ciphertext-field, .sl-ciphertext-canvas) { visibility: visible; }
+
+/* Mask only where the leading edge of the illustration can meet the copy. */
+.sl-hero-shade {
+  position: absolute;
+  inset: 0;
+  pointer-events: none;
+  background: linear-gradient(90deg, var(--shroud-ground) 57%, transparent 62%);
+}
+
+@media (width < 768px), (orientation: portrait) {
+  .sl-hero-stage { grid-template-rows: auto minmax(226px, 1fr); }
+  .sl-hero-stage .sl-hero-layout { align-items: start; padding-block: max(calc(var(--sl-nav-height) + 28px), 14svh) 8px; }
+  .sl-ciphertext-art {
+    position: relative;
+    inset: auto;
+    width: min(100% - var(--sl-gutter), 730px);
+    margin: 0 auto 16px;
+  }
+  .sl-hero-shade { display: none; }
+}
