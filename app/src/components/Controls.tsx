@@ -1,3 +1,4 @@
+import type { KeyboardEventHandler, ReactNode } from 'react'
 import { IconButton, Select, TextField, Tooltip } from '@radix-ui/themes'
 import { Info } from 'lucide-react'
 
@@ -5,15 +6,17 @@ export function Help({ text, label }: { text: string; label: string }) {
   return <Tooltip content={text}><IconButton type="button" size="1" variant="ghost" color="gray" aria-label={label}><Info size={13} aria-hidden="true" /></IconButton></Tooltip>
 }
 
-export function DecimalField({ id, value, unit, onChange, invalid, describedBy, label }: {
-  id: string; value: string; unit: string; onChange: (value: string) => void; invalid?: boolean; describedBy?: string; label?: string
+export function DecimalField({ id, value, unit, onChange, invalid, describedBy, label, unitControl, onFocus, onBlur, onKeyDown }: {
+  id: string; value: string; unit: string; onChange: (value: string) => void; invalid?: boolean; describedBy?: string; label?: string; unitControl?: ReactNode
+  onFocus?: () => void; onBlur?: () => void; onKeyDown?: KeyboardEventHandler<HTMLInputElement>
 }) {
   return (
     <TextField.Root id={id} size="3" color="gray" variant="surface" className="decimal-field" type="text" inputMode="decimal"
       autoComplete="off" spellCheck={false} value={value} aria-invalid={invalid} aria-describedby={describedBy}
+      onFocus={onFocus} onBlur={onBlur} onKeyDown={onKeyDown}
       onChange={(event) => { const next = event.currentTarget.value; if (/^\d*\.?\d*$/.test(next)) onChange(next) }}>
       {label && <TextField.Slot side="left" className="label"><label htmlFor={id}>{label}</label></TextField.Slot>}
-      <TextField.Slot side="right" className="field-unit" aria-hidden="true">{unit}</TextField.Slot>
+      <TextField.Slot side="right" className="field-unit" aria-hidden={unitControl ? undefined : true}>{unitControl ?? unit}</TextField.Slot>
     </TextField.Root>
   )
 }

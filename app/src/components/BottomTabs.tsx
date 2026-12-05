@@ -22,11 +22,11 @@ export function BottomTabs({ app, compact }: { app: Shroud; compact: boolean }) 
     ...(compact && { book: <StopBook app={app} /> }),
   }
   return (
-    <section className="bottom-panel" id="account-tabs" aria-label="Positions and stops" data-priority={app.pos !== 0 || app.live || undefined}>
+    <section className="bottom-panel" id="account-tabs" aria-label="Positions and stops">
       <Tabs.Root value={selected} onValueChange={(value) => app.setTab(value as Tab)} className="bottom-tabs">
         <ScrollArea className="tab-strip" scrollbars="horizontal" type="scroll">
           <Tabs.List color="gray" aria-label="Account and market views">
-            <Tabs.Trigger value="positions">Positions <Text className="tab-count">{app.pos ? 1 : 0}</Text></Tabs.Trigger>
+            <Tabs.Trigger value="positions">Positions <Text className="tab-count">{app.positions.length}</Text></Tabs.Trigger>
             {compact && <Tabs.Trigger value="trades">Trades</Tabs.Trigger>}
             <Tabs.Trigger value="stop">Private stop {app.live && <span role="img" aria-label="Live" className="live-dot" />}</Tabs.Trigger>
             <Tabs.Trigger value="public">Public record</Tabs.Trigger>

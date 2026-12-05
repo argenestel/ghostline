@@ -1,9 +1,10 @@
-import { useMemo, useState, type KeyboardEvent } from 'react'
+import { useEffect, useMemo, useState, type KeyboardEvent } from 'react'
 import { Popover, Text, TextField } from '@radix-ui/themes'
 import { ChevronDown, Search } from 'lucide-react'
 import { compactUsd } from '../format'
 import { useMarketList } from '../marketApi'
-import { fmtPrice, KIND_LABEL, offeredMarkets, selectMarket, useMarket, type Kind } from '../markets'
+import { fmtPrice, fmtSizeUnit, KIND_LABEL, offeredMarkets, selectMarket, useMarket, type Kind } from '../markets'
+import type { MarketAccount } from '../hooks/useShroudEngine'
 import './MarketBar.css'
 
 const ORDER: Kind[] = ['crypto', 'stock', 'etf', 'commodity', 'fx']
@@ -25,12 +26,32 @@ function moveMarketFocus(event: KeyboardEvent<HTMLDivElement>) {
 }
 
 /** Instrument title and the market switcher (one per venue market). */
-export function MarketPicker() {
+export function MarketPicker({ accounts }: { accounts: MarketAccount[] }) {
   const current = useMarket()
   const markets = offeredMarkets()
   const [open, setOpen] = useState(false)
   const [query, setQuery] = useState('')
   const { rows } = useMarketList(open)
+  useEffect(() => {
+    const onShortcut = (event: globalThis.KeyboardEvent) => {
+      const target = event.target
+      if (!event.defaultPrevented && !event.repeat && !event.isComposing && markets.length > 1 && (event.ctrlKey || event.metaKey) && event.key.toLowerCase() === 'k'
+        && target instanceof HTMLElement && !target.isContentEditable && !target.closest('input, textarea, select, [role="dialog"]')
+        && !document.querySelector('[role="dialog"][data-state="open"], .wallet-adapter-modal')) {
+        event.preventDefault()
+        setOpen(true)
+      }
+    }
+    window.addEventListener('keydown', onShortcut)
+    return () => window.removeEventListener('keydown', onShortcut)
+  }, [markets.length])
+  const held = new Map(accounts.map(({ instrument, trader }) => [instrument.symbol, trader]))
+  const dot = (symbol: string) => {
+    const trader = held.get(symbol)
+    const lots = trader?.baseLots ?? 0
+    if (!lots && !(trader && trader.collateral > 0)) return null
+    return <span className="position-dot" role="img" aria-label={lots ? 'Open position' : 'Idle collateral'} />
+  }
   const byMarket = useMemo(() => new Map((rows ?? []).map((row) => [row.symbol, row])), [rows])
   const q = query.trim().toLowerCase()
   const shown = markets.filter((m) => !q || m.ticker.toLowerCase().includes(q) || m.name.toLowerCase().includes(q))
@@ -41,7 +62,7 @@ export function MarketPicker() {
       </span>
       <div className="instrument-title">
         <h1>{current.label}</h1>
-        <Text className="label">{current.name} · 10x</Text>
+        <Text className="label">{current.name} · 10x {dot(current.symbol)}</Text>
       </div>
     </>
   )
@@ -54,8 +75,8 @@ export function MarketPicker() {
           <ChevronDown size={16} aria-hidden="true" />
         </button>
       </Popover.Trigger>
-      <Popover.Content className="market-picker" align="start" sideOffset={8} collisionPadding={8} aria-label="Markets" onKeyDown={moveMarketFocus}>
-        <TextField.Root className="market-picker-search" size="2" color="gray" placeholder="Search markets" value={query} onChange={(event) => setQuery(event.target.value)} autoFocus aria-label="Search markets">
+      <Popover.Content className="market-picker" align="start" sideOffset={8} collisionPadding={8} aria-label="Markets" onKeyDown={moveMarketFocus} onOpenAutoFocus={(event) => { if (window.matchMedia('(pointer: coarse)').matches) event.preventDefault() }}>
+        <TextField.Root className="market-picker-search" size="2" color="gray" placeholder="Search markets" value={query} onChange={(event) => setQuery(event.target.value)} aria-label="Search markets">
           <TextField.Slot><Search size={15} /></TextField.Slot>
         </TextField.Root>
         <div className="market-picker-head" aria-hidden="true"><span>Market</span><span>Mark</span><span>24h</span><span>Volume</span></div>
@@ -75,7 +96,7 @@ export function MarketPicker() {
                       className="market-picker-row" data-active={m === current || undefined}
                       onClick={() => { setOpen(false); selectMarket(m.symbol) }}
                     >
-                      <span className="market-picker-name"><strong>{m.ticker}</strong><span>{m.name}</span></span>
+                      <span className="market-picker-name"><strong>{m.ticker} {dot(m.symbol)}</strong><span>{m.name}{!!held.get(m.symbol)?.baseLots && ` · ${fmtSizeUnit(Math.abs(held.get(m.symbol)!.baseLots), m)}`}</span></span>
                       <span>{row?.mark ? fmtPrice(row.mark, m) : row && !row.listed ? 'Not listed' : '—'}</span>
                       <span className={change === null ? 'muted' : change > 0 ? 'long' : change < 0 ? 'short' : ''}>
                         {change === null ? '—' : `${change < 0 ? '−' : '+'}${Math.abs(change).toFixed(2)}%`}

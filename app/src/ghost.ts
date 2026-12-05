@@ -151,8 +151,9 @@ export class Ghost {
     return all.map(({ publicKey, account }) => toState(publicKey, account))
   }
   /** Every execution proof on this market, newest first. */
-  async fetchAllProofs(): Promise<ProofState[]> {
+  async fetchAllProofs(acrossMarkets = false): Promise<ProofState[]> {
     const all = await this.program.account.proof.all()
+    if (acrossMarkets) return all.map(({ publicKey, account }) => toProof(publicKey, account))
     const onThisMarket = await this.venue.onThisMarket(all.map(({ account }) => account.trader))
     return all.filter(({ account }) => onThisMarket(account.trader))
       .map(({ publicKey, account }) => toProof(publicKey, account)).sort((a, b) => b.index - a.index)
@@ -163,7 +164,7 @@ export class Ghost {
    * make Shroud the close-only signer and store the ciphertext. `save` keeps the private
    * receipt; call it once the transaction lands.
    */
-  async armIxs(priceMicro: number, isTp: boolean, isLong: boolean, slippageBps: number, expectedEpoch: bigint | null): Promise<{ ixs: TransactionInstruction[]; save: () => void }> {
+  async armIxs(priceMicro: number, isTp: boolean, isLong: boolean, slippageBps: number, expectedEpoch: bigint | null): Promise<{ ixs: TransactionInstruction[]; ctHash: string; save: () => void }> {
     const mxePub = await getMXEPublicKey(this.provider, GHOSTLINE_ID)
     if (!mxePub) throw new Error('The Arcium MXE key is currently unavailable. Try again in a minute.')
     const secret = x25519.utils.randomSecretKey()
@@ -186,6 +187,7 @@ export class Ghost {
       .instruction()
     return {
       ixs: [await this.venue.delegateIx(this.delegate), create],
+      ctHash,
       save: () => saveReceipt({ stop: stop.toBase58(), price, isTp, ctHash, createdAt: Date.now() }),
     }
   }

@@ -1,6 +1,7 @@
 import { PublicKey } from '@solana/web3.js'
 
 import { isDevnet, venueAddress, shroudAddress } from './deployment'
+import { LOTS_PER_UNIT, MICRO } from './units'
 export { isDevnet, API_BASE, ARCIUM_CLUSTER_OFFSET, deploymentConfigured } from './deployment'
 
 export const CLUSTER = isDevnet ? 'devnet' : 'mainnet'
@@ -11,9 +12,11 @@ export const PAPER_PERPS_ID = venueAddress ? new PublicKey(venueAddress) : Publi
 export const GHOSTLINE_ID = shroudAddress ? new PublicKey(shroudAddress) : PublicKey.default
 export const PRIVATE_STOPS_UNAVAILABLE = isDevnet ? 'Private stops are being upgraded.' : 'Private stops are currently unavailable.'
 
-/** Units used by paper_perps. */
-export const MICRO = 1_000_000 // micro-USD per USD
-export const LOTS_PER_UNIT = 1_000 // 1 lot = 0.001 of the base asset, in every market
+export { LOTS_PER_UNIT, MICRO } from './units'
+
+export const ORDER_SOL_MIN = 0.002
+export const solFeeReason = (balance: number | null) => balance === null ? 'Checking your SOL balance.' : balance < ORDER_SOL_MIN
+  ? isDevnet ? 'Get devnet SOL to cover transaction fees.' : 'Add SOL to cover transaction fees.' : ''
 
 const explorerCluster = isDevnet ? '?cluster=devnet' : ''
 export const explorerTx = (sig: string) => `https://explorer.solana.com/tx/${sig}${explorerCluster}`

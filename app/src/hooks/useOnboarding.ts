@@ -1,9 +1,10 @@
 import { useCallback, useEffect, useRef, useState } from 'react'
 import { PACKET_DATA_SIZE, PublicKey, Transaction, type TransactionInstruction } from '@solana/web3.js'
-import { API_BASE, isDevnet } from '../config'
+import { API_BASE, isDevnet, solFeeReason } from '../config'
 import { notifications, transactionLink } from '../notifications'
+import { withdrawableCents } from '../orderMath'
 import { FAUCET_AMOUNT } from '../venue'
-import type { ShroudEngine } from './useShroudEngine'
+import type { MarketAccount, ShroudEngine } from './useShroudEngine'
 
 export const DEVNET_FAUCET = 'https://faucet.solana.com'
 // Covers register + faucet + deposit, without requiring enough SOL to open a new private stop.
@@ -69,6 +70,7 @@ export function useOnboarding(engine: ShroudEngine) {
   const [setup, setSetup] = useState<Setup>()
   const [localRegistered, setLocalRegistered] = useState('')
   const [setupWallet, setSetupWallet] = useState('')
+  const [move, setMove] = useState<{ wallet: string; phase: 'moving' | 'retry' }>()
   const activeSetup = useRef(false)
   const currentWallet = useRef(wallet)
   useEffect(() => { currentWallet.current = wallet }, [wallet])
@@ -79,7 +81,52 @@ export function useOnboarding(engine: ShroudEngine) {
     const timer = window.setTimeout(() => setSetup((value) => value === progress ? undefined : value), 0)
     return () => window.clearTimeout(timer)
   }, [awaitingCollateral, me, progress])
-  const needed = isDevnet && !!wallet && balance !== null && !me?.baseLots && (!me || me.collateral <= 0) && !awaitingCollateral
+  const funded = engine.marketAccounts.some((row) => row.walletTokens > 0 || (row.trader?.collateral ?? 0) > 0)
+  const knownTrader = engine.marketAccounts.some((row) => row.trader && (row !== engine.here || row.trader.trades > 0))
+  const needsAccount = !!wallet && balance !== null && !!engine.here && !me && !awaitingCollateral
+  const moving = move?.wallet === wallet && move.phase === 'moving'
+  const moveRetry = move?.wallet === wallet && move.phase === 'retry' && !me?.collateral
+  const openMarket = moving || moveRetry || (needsAccount && (funded || knownTrader))
+  const needed = !openMarket && isDevnet && !funded && !knownTrader && !!wallet && !!engine.here && balance !== null && !awaitingCollateral
+  // Only markets that share this market's collateral mint can fund it directly.
+  const moveOptions = engine.marketAccounts.filter((row) => row !== engine.here && (row.trader?.collateral ?? 0) > 0
+    && !(row.market && engine.market && !row.market.mint.equals(engine.market.mint)))
+  const moveReason = (row: MarketAccount) => !row.market || !engine.market ? 'Wait for the markets to load.'
+    : !row.market.mint.equals(engine.market.mint) ? `These markets use different ${isDevnet ? 'dUSDC' : 'collateral'} mints; funds cannot be moved between them.`
+    : row.trader?.baseLots && row.stale ? 'Wait for a current mark in the source market.' : ''
+  const moveCollateral = async (source: MarketAccount, usdc: number) => {
+    const destination = engine.market
+    const sourceMarket = source.market
+    if (!owner || !source.trader || !sourceMarket || !destination || solFeeReason(balance) || moveReason(source) || busy || activeSetup.current) return
+    const max = withdrawableCents(source.trader, sourceMarket.mark)
+    if (max === null || usdc <= 0 || usdc > max / 100) return
+    const label = `Move ${usdc.toLocaleString()} from ${source.instrument.label}`
+    activeSetup.current = true
+    setMove({ wallet, phase: 'moving' })
+    let registrationConfirmed = moveRetry
+    let moved = false
+    try {
+      const result = await run(label, async () => {
+        const withdraw = [source.venue.createAtaIx(sourceMarket), await source.venue.withdrawIx(usdc, sourceMarket)]
+        const deposit = await venue.depositIx(usdc, destination)
+        const transfer = [...withdraw, deposit]
+        const register = me || registrationConfirmed ? null : await venue.registerIx()
+        const full = register ? [...withdraw, register, deposit] : transfer
+        if (setupFits(owner, full)) return send(full)
+        if (!register || !setupFits(owner, transfer)) throw new Error('The collateral transfer is too large to send atomically.')
+        // Keep the same pending transaction notification until the transfer itself confirms.
+        await send([register])
+        registrationConfirmed = true
+        if (currentWallet.current !== wallet) throw new Error('Wallet changed before the collateral transfer.')
+        return send(transfer)
+      })
+      moved = !!result?.signature
+      return result
+    } finally {
+      activeSetup.current = false
+      setMove(!moved && registrationConfirmed ? { wallet, phase: 'retry' } : undefined)
+    }
+  }
   const solState = starter?.wallet === wallet ? starter : undefined
   const registered = !!me || (!!wallet && localRegistered === wallet)
   const solReady = solState?.phase === 'ready' || (balance !== null && balance >= MANUAL_SOL_MIN)
@@ -157,7 +204,7 @@ export function useOnboarding(engine: ShroudEngine) {
     }
     window.open(DEVNET_FAUCET, '_blank', 'noopener')
   }
-  return { needed, awaitingCollateral, suggestTrade: !!wallet && setupWallet === wallet && !me?.trades,
+  return { needed, openMarket, moveOptions, moveReason, moveCollateral, moving, moveRetry, dismissMove: () => setMove(undefined), awaitingCollateral, suggestTrade: !!wallet && setupWallet === wallet && !me?.trades,
     registered, progress, solReady, solState, solMessage: REFUSALS[solState?.reason ?? ''] ?? REFUSALS.unavailable,
     getStarter, startSetup, airdropOwner }
 }

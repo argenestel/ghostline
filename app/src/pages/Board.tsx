@@ -1,15 +1,16 @@
 import { useEffect, useMemo, useRef, useState } from 'react'
 import { utils } from '@anchor-lang/core'
-import { Badge, Button, Heading, Link, SegmentedControl, Skeleton, Table, Tooltip } from '@radix-ui/themes'
+import { Badge, Button, Heading, Link, SegmentedControl, Select, Skeleton, Table, Tooltip } from '@radix-ui/themes'
 import { ArrowLeft, ArrowUpRight, FileSearch, ListOrdered, Search } from 'lucide-react'
-import { explorerAddr, explorerTx, isDevnet } from '../config'
+import { explorerAddr, explorerTx, isDevnet, MICRO } from '../config'
 import { money, short } from '../format'
-import { hex, type ProofState } from '../ghost'
-import { findStopProof, proofHref, traderProofsHref, type proofRoute } from '../proofRoute'
-import { unrealized } from '../venue'
+import { Ghost, hex, type ProofState } from '../ghost'
+import { findStopProof, marketProofHref, newerProof, proofHref, type proofRoute } from '../proofRoute'
+import { unrealized, Venue, type TraderState } from '../venue'
 import type { Shroud } from '../hooks/useShroud'
+import { readonlyProvider } from '../wallet'
 import s from './Board.module.css'
-import { fmtPrice as px, fmtSizeUnit, market } from '../markets'
+import { fmtPrice as px, fmtSizeUnit, market, offeredMarkets, type Market } from '../markets'
 
 const SLOT_MS = 400
 const ago = (now: number, slot: number) => {
@@ -26,74 +27,189 @@ const tone = (value: number) => (value > 0 ? 'long' : value < 0 ? 'short' : unde
 const volumeFormat = new Intl.NumberFormat(undefined, { maximumFractionDigits: 0 })
 const volumeUsd = (value: number) => `$${volumeFormat.format(value)}`
 
+type RankBy = 'volume' | 'pnl' | 'roi' | 'fired'
+type BoardRow = { key: string; bot?: string; pnl: number; capital: number | null; volume: number; roi: number | null; trades: number; fired: number;
+  positions: { trader: TraderState; instrument: Market }[]; latestProof?: { proof: ProofState; symbol: string } }
+const mobileBoard = '(width < 600px)'
+const roiPct = (value: number) => `${value < 0 ? '−' : '+'}${Math.abs(value).toFixed(2)}%`
+const rankValue = (row: BoardRow, metric: RankBy) => ({ volume: `${volumeUsd(row.volume)} traded`, pnl: `${money(row.pnl)} PnL`,
+  roi: row.roi === null ? 'ROI unavailable' : `${roiPct(row.roi)} ROI`, fired: `${row.fired} ${row.fired === 1 ? 'stop' : 'stops'} filled` })[metric]
+
 export function LeaderboardView({ app }: { app: Shroud }) {
-  const [peopleOnly, setPeopleOnly] = useState(false)
-  const fired = useMemo(() => {
-    const counts = new Map<string, number>()
-    for (const proof of app.proofs) counts.set(proof.trader.toBase58(), (counts.get(proof.trader.toBase58()) ?? 0) + 1)
-    return counts
-  }, [app.proofs])
-  const rows = useMemo(() => app.allTraders
-    .filter((trader) => trader.trades > 0)
-    .map((trader) => {
-      const key = trader.address.toBase58()
-      return { trader, key, pnl: (trader.realizedPnl + unrealized(trader, app.mark)) / 1e6, bot: isDevnet ? app.bots.get(key) : undefined, fired: fired.get(key) ?? 0, you: !!app.owner && trader.address.equals(app.venue.trader) }
-    })
-    .filter((row) => !isDevnet || !peopleOnly || !row.bot)
-    .sort((a, b) => b.pnl - a.pnl), [app.allTraders, app.mark, app.bots, app.owner, app.venue, fired, peopleOnly])
-  const volume = rows.reduce((sum, row) => sum + row.trader.volume, 0) / 1e6
+  const [peopleOnly, setPeopleOnly] = useState(true)
+  const [metric, setRankBy] = useState<RankBy>('volume')
+  const [mobile, setMobile] = useState(() => window.matchMedia(mobileBoard).matches)
+  const rankBy = mobile && metric === 'fired' ? 'volume' : metric
+  useEffect(() => {
+    const query = window.matchMedia(mobileBoard)
+    const update = () => setMobile(query.matches)
+    query.addEventListener('change', update)
+    return () => query.removeEventListener('change', update)
+  }, [])
+  const [filter, setFilter] = useState('all')
+  const [traders, setTraders] = useState<TraderState[]>()
+  const [proofs, setProofs] = useState<ProofState[]>()
+  const [failed, setFailed] = useState(false)
+  const [proofFailed, setProofFailed] = useState(false)
+  const [capitalProxies, setCapitalProxies] = useState<Record<string, number>>({})
+  const [knownDeposits, setKnownDeposits] = useState<Record<string, number>>({})
+  const { publicMarkets, bots, botsReady, owner } = app
+  useEffect(() => {
+    const venue = new Venue(readonlyProvider)
+    const ghost = new Ghost(readonlyProvider, venue)
+    const checked = new Map<string, number>()
+    let active = true
+    let loading = false
+    const refresh = async () => {
+      if (loading || document.hidden) return
+      loading = true
+      await Promise.allSettled([
+        venue.fetchAllTraders(true).then(async (data) => {
+          if (!active) return
+          setTraders(data); setFailed(false)
+          setCapitalProxies((previous) => {
+            const next = { ...previous }
+            for (const trader of data) {
+              const key = trader.address.toBase58()
+              // Retain observed capital through withdrawals; avoid raising it with liquidation debt.
+              if (!trader.liquidations) next[key] = Math.max(previous[key] ?? 0, trader.collateral - trader.realizedPnl)
+            }
+            return next
+          })
+          // The trader account doesn't store deposits. Spread optional history lookups over refreshes.
+          const candidates = data.filter((trader) => trader.trades && Date.now() >= (checked.get(trader.address.toBase58()) ?? 0))
+            .sort((a, b) => Number(b.liquidations > 0 || b.collateral <= b.realizedPnl) - Number(a.liquidations > 0 || a.collateral <= a.realizedPnl)).slice(0, 2)
+          for (const trader of candidates) {
+            if (!active || document.hidden) break
+            const key = trader.address.toBase58()
+            checked.set(key, Date.now() + 300_000)
+            try {
+              const { deposits, complete } = await venue.recentDeposits(trader)
+              if (!active) break
+              setKnownDeposits((previous) => {
+                const next = { ...previous }
+                if (complete) next[key] = deposits
+                else delete next[key]
+                return next
+              })
+              if (deposits > 0) setCapitalProxies((previous) => ({ ...previous, [key]: Math.max(previous[key] ?? 0, deposits) }))
+            } catch { /* Recent history is optional; keep the account-based estimate. */ }
+          }
+        }, () => { if (active) setFailed(true) }),
+        ghost.fetchAllProofs(true).then((data) => { if (active) { setProofs(data); setProofFailed(false) } }, () => { if (active) setProofFailed(true) }),
+      ])
+      loading = false
+    }
+    void refresh()
+    const interval = setInterval(() => void refresh(), 30_000)
+    const visible = () => { void refresh() }
+    document.addEventListener('visibilitychange', visible)
+    return () => { active = false; clearInterval(interval); document.removeEventListener('visibilitychange', visible) }
+  }, [])
+  const rows = useMemo(() => {
+    const markets = new Map(publicMarkets.map((row) => [row.address, row]))
+    const owners = new Map<string, BoardRow>()
+    const byTrader = new Map<string, { count: number; latest: ProofState }>()
+    for (const proof of proofs ?? []) {
+      const key = proof.trader.toBase58()
+      const group = byTrader.get(key)
+      byTrader.set(key, { count: (group?.count ?? 0) + 1, latest: !group || newerProof(proof, group.latest) ? proof : group.latest })
+    }
+    const botOwners = new Map([...bots.values()].map((bot) => [bot.owner, bot.name]))
+    for (const trader of traders ?? []) {
+      const context = markets.get(trader.market.toBase58())
+      if (!context || (filter !== 'all' && context.instrument.symbol !== filter)) continue
+      const key = trader.authority.toBase58()
+      const address = trader.address.toBase58()
+      const bot = isDevnet ? (botOwners.get(key) ?? bots.get(address)?.name) : undefined
+      if (peopleOnly && bot) continue
+      const row = owners.get(key) ?? { key, bot, pnl: 0, capital: 0, volume: 0, roi: null, trades: 0, fired: 0, positions: [] }
+      row.pnl += (trader.realizedPnl + (context.market?.mark ? unrealized(trader, context.market.mark) : 0)) / MICRO
+      // An unknown contribution makes the combined ROI unknown, too.
+      const capital = knownDeposits[address] ?? (trader.liquidations ? null
+        : Math.max(trader.collateral - trader.realizedPnl, capitalProxies[address] ?? 0))
+      row.capital = row.capital === null || capital === null ? null : row.capital + capital / MICRO
+      row.volume += trader.volume / MICRO
+      row.trades += trader.trades
+      const group = byTrader.get(address)
+      if (group) {
+        row.fired += group.count
+        if (newerProof(group.latest, row.latestProof?.proof)) row.latestProof = { proof: group.latest, symbol: context.instrument.symbol }
+      }
+      if (trader.baseLots) row.positions.push({ trader, instrument: context.instrument })
+      owners.set(key, row)
+    }
+    return [...owners.values()].filter((row) => row.trades > 0).map((row) => ({ ...row, roi: row.capital !== null && row.capital > 0 ? row.pnl / row.capital * 100 : null }))
+      .sort((a, b) => (b[rankBy] ?? -Infinity) - (a[rankBy] ?? -Infinity) || b.volume - a.volume || a.key.localeCompare(b.key))
+  }, [traders, proofs, publicMarkets, bots, filter, rankBy, peopleOnly, capitalProxies, knownDeposits])
+  const loaded = !!traders && publicMarkets.length > 0 && (!peopleOnly || botsReady)
+  const volume = rows.reduce((sum, row) => sum + row.volume, 0)
+  const rank = rows.findIndex((row) => row.key === owner?.toBase58())
+  const volumeAhead = rank > 0 ? rows[rank - 1].volume - rows[rank].volume : 0
 
   return (
     <section className={s.page} aria-labelledby="board-title">
       <div className={s.head}>
         <div>
-          <Heading as="h1" size="5" id="board-title">Leaderboard · {market().label}</Heading>
-          <p className={s.lede}>{app.scanned.traders ? `${rows.length} ${rows.length === 1 ? 'trader' : 'traders'} · ${volumeUsd(volume)} traded${isDevnet ? ' on devnet' : ''}` : isDevnet ? 'Devnet traders' : 'Traders'}</p>
+          <Heading as="h1" size="5" id="board-title">Leaderboard</Heading>
+          <p className={s.lede}>{loaded ? `${rows.length} ${rows.length === 1 ? 'trader' : 'traders'} · ${volumeUsd(volume)} traded${isDevnet ? ' on devnet' : ''}` : isDevnet ? 'Devnet traders' : 'Traders'}</p>
         </div>
-        {isDevnet && <SegmentedControl.Root size="1" className={s.filter} aria-label="Who to show" value={peopleOnly ? 'people' : 'all'} onValueChange={(value) => setPeopleOnly(value === 'people')}>
-          <SegmentedControl.Item value="all">Everyone</SegmentedControl.Item>
-          <SegmentedControl.Item value="people">People only</SegmentedControl.Item>
-        </SegmentedControl.Root>}
+        <div className={s.boardControls}>
+          {isDevnet && <SegmentedControl.Root size="1" className={s.filter} aria-label="Who to show" value={peopleOnly ? 'people' : 'all'} onValueChange={(value) => setPeopleOnly(value === 'people')}>
+            <SegmentedControl.Item value="people">People only</SegmentedControl.Item><SegmentedControl.Item value="all">Everyone</SegmentedControl.Item>
+          </SegmentedControl.Root>}
+          {offeredMarkets().length > 1 && <Select.Root size="1" value={filter} onValueChange={setFilter}>
+            <Select.Trigger aria-label="Filter leaderboard by market" color="gray" variant="surface" />
+            <Select.Content color="gray" position="popper"><Select.Item value="all">All markets</Select.Item>
+              {offeredMarkets().map((m) => <Select.Item key={m.symbol} value={m.symbol}>{m.label}</Select.Item>)}
+            </Select.Content>
+          </Select.Root>}
+        </div>
       </div>
-      <Table.Root size="1" className={s.table}>
+      <div className={s.boardToolbar}>
+        <SegmentedControl.Root size="1" className={s.filter} aria-label="Rank by" value={rankBy} onValueChange={(value) => setRankBy(value as RankBy)}>
+          <SegmentedControl.Item value="volume">Volume</SegmentedControl.Item><SegmentedControl.Item value="pnl">PnL</SegmentedControl.Item>
+          <SegmentedControl.Item value="roi">ROI %</SegmentedControl.Item>{!mobile && <SegmentedControl.Item value="fired">Private stops</SegmentedControl.Item>}
+        </SegmentedControl.Root>
+        {owner && loaded && <p className={s.rankNote}>{rank < 0 ? 'You’re not ranked in this view.' : `Your rank: #${rank + 1} · ${rankValue(rows[rank], rankBy)}${rankBy === 'volume' && rank > 0 ? ` · ${volumeUsd(volumeAhead)} to tie #${rank}` : ''}`}</p>}
+      </div>
+      <Table.Root size="1" className={`${s.table} ${s.leaderboard}`}>
         <Table.Header>
           <Table.Row>
             <Table.ColumnHeaderCell justify="end" className={s.rank}>#</Table.ColumnHeaderCell><Table.ColumnHeaderCell>Trader</Table.ColumnHeaderCell>
-            <Table.ColumnHeaderCell justify="end">PnL</Table.ColumnHeaderCell><Table.ColumnHeaderCell justify="end">Volume</Table.ColumnHeaderCell>
-            <Table.ColumnHeaderCell justify="end">Trades</Table.ColumnHeaderCell><Table.ColumnHeaderCell justify="end">Position</Table.ColumnHeaderCell>
-            <Table.ColumnHeaderCell justify="end">Private stops filled</Table.ColumnHeaderCell>
+            <Table.ColumnHeaderCell justify="end" aria-sort={rankBy === 'volume' ? 'descending' : undefined}>Volume</Table.ColumnHeaderCell>
+            <Table.ColumnHeaderCell justify="end" aria-sort={rankBy === 'pnl' ? 'descending' : undefined}>PnL</Table.ColumnHeaderCell>
+            <Table.ColumnHeaderCell justify="end" aria-sort={rankBy === 'roi' ? 'descending' : undefined}>Est. ROI</Table.ColumnHeaderCell>
+            <Table.ColumnHeaderCell justify="end">Trades</Table.ColumnHeaderCell><Table.ColumnHeaderCell justify="end">Positions</Table.ColumnHeaderCell>
+            <Table.ColumnHeaderCell justify="end" aria-sort={rankBy === 'fired' ? 'descending' : undefined}>Stops filled</Table.ColumnHeaderCell>
           </Table.Row>
         </Table.Header>
         <Table.Body>
-          {app.scanned.traders && rows.map((row, index) => (
-            <Table.Row key={row.key} data-you={row.you || undefined}>
+          {loaded && rows.map((row, index) => {
+            const you = rank === index
+            const position = filter !== 'all' && row.positions.length === 1 ? row.positions[0] : null
+            const proof = row.latestProof
+            return <Table.Row key={row.key} data-you={you || undefined}>
               <Table.Cell justify="end" className={s.rank}>{index + 1}</Table.Cell>
-              <Table.RowHeaderCell>
-                <span className={s.who}>
-                  {(isDevnet && row.bot?.name) || short(row.trader.authority)}
-                  {isDevnet && row.bot && <span className={s.tag}>bot</span>}
-                  {row.you && <Badge color="gray" variant="soft">You</Badge>}
-                </span>
-              </Table.RowHeaderCell>
+              <Table.RowHeaderCell><span className={s.who}>{row.bot || short(row.key)}{row.bot && <span className={s.tag}>bot</span>}{you && <Badge color="gray" variant="soft">You</Badge>}</span></Table.RowHeaderCell>
+              <Table.Cell justify="end">{volumeUsd(row.volume)}</Table.Cell>
               <Table.Cell justify="end" data-tone={tone(row.pnl)}>{money(row.pnl)}</Table.Cell>
-              <Table.Cell justify="end">{volumeUsd(row.trader.volume / 1e6)}</Table.Cell>
-              <Table.Cell justify="end">{row.trader.trades}</Table.Cell>
-              <Table.Cell justify="end">{row.trader.baseLots ? `${row.trader.baseLots > 0 ? 'Long' : 'Short'} ${fmtSizeUnit(Math.abs(row.trader.baseLots))}` : '—'}</Table.Cell>
-              <Table.Cell justify="end" aria-busy={!app.scanned.proofs}>
-                {!app.scanned.proofs ? <Skeleton width="3ch" height="1em" aria-label="Loading proofs" />
-                  : row.fired ? <Link href={traderProofsHref(row.key)} underline="hover" className={s.proofLink}>{row.fired} {row.fired === 1 ? 'proof' : 'proofs'}</Link> : '—'}
+              <Table.Cell justify="end" data-tone={tone(row.roi ?? 0)}>{row.roi === null ? '—' : roiPct(row.roi)}</Table.Cell>
+              <Table.Cell justify="end">{row.trades}</Table.Cell>
+              <Table.Cell justify="end">{position ? `${position.trader.baseLots > 0 ? 'Long' : 'Short'} ${fmtSizeUnit(Math.abs(position.trader.baseLots), position.instrument)}` : row.positions.length || '—'}</Table.Cell>
+              <Table.Cell justify="end" aria-busy={!proofs && !proofFailed}>
+                {!proofs && !proofFailed ? <Skeleton width="3ch" height="1em" aria-label="Loading proofs" /> : proof ?
+                  <Link href={marketProofHref(proof.symbol, proof.proof.index)} underline="hover" className={s.proofLink} aria-label={`${row.fired} stops filled; open newest proof`}>{row.fired}</Link> : row.fired || '—'}
               </Table.Cell>
             </Table.Row>
-          ))}
+          })}
         </Table.Body>
       </Table.Root>
-      {!app.scanned.traders || rows.length === 0 ? (
-        <p className={s.empty} role={!app.scanned.traders ? 'status' : undefined}>
-          <ListOrdered size={20} strokeWidth={1.5} aria-hidden="true" />
-          {app.scanned.traders ? 'No trades yet.' : app.scanErrors.traders ? 'Could not reach the RPC. Retrying…' : 'Loading traders…'}
-        </p>
-      ) : null}
-      <p className={s.note}>PnL is realized plus open PnL at the current mark.{isDevnet && ' Bots are automated devnet accounts run by Shroud to keep the market active.'}</p>
+      {(!loaded || rows.length === 0) && <p className={s.empty} role="status">
+        <ListOrdered size={20} strokeWidth={1.5} aria-hidden="true" />
+        {loaded ? 'No trades in this view yet.' : failed || app.rpcErr ? 'Could not reach the RPC. Retrying…' : 'Loading traders…'}
+      </p>}
+      <p className={s.note}>PnL includes open PnL at each market’s last mark. Estimated ROI uses net funding and observed deposits; older deposits may not be available.{isDevnet && ' People only excludes registered Shroud bots.'}</p>
     </section>
   )
 }

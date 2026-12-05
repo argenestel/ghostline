@@ -1,6 +1,14 @@
 import type { ProofState } from './ghost'
 
 export const proofHref = (index: number) => `#proof/${index}`
+export const marketProofHref = (symbol: string, index: number) => {
+  const url = new URL(window.location.href)
+  url.searchParams.set('market', symbol)
+  url.hash = proofHref(index)
+  return url.href
+}
+export const newerProof = (candidate: ProofState, previous?: ProofState) => !previous || candidate.executedSlot > previous.executedSlot
+  || (candidate.executedSlot === previous.executedSlot && candidate.index > previous.index)
 export const traderProofsHref = (trader: string) => `#proofs?trader=${encodeURIComponent(trader)}`
 export const stopProofHref = (stop: string, armedSlot: number) => `#proofs?stop=${stop}&armed=${armedSlot}`
 

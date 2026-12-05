@@ -1,9 +1,10 @@
-import { BN, EventParser, Program, type AnchorProvider } from '@anchor-lang/core'
-import { PublicKey, SystemProgram } from '@solana/web3.js'
+import { BN, BorshInstructionCoder, EventParser, Program, type AnchorProvider } from '@anchor-lang/core'
+import { PublicKey, SystemProgram, TransactionInstruction } from '@solana/web3.js'
 import idl from './idl/paper_perps.json'
 import type { PaperPerps } from './idl/paper_perps'
 import { MICRO, PAPER_PERPS_ID } from './config'
 import { DEFAULT_MARKET, MARKETS, market as currentMarket } from './markets'
+import { quote } from './orderMath'
 
 /**
  * Client for the Shroud devnet venue (on-chain name paper_perps). Its interface mirrors Phoenix
@@ -15,7 +16,7 @@ export type MarketState = {
   mint: PublicKey; vault: PublicKey; totalCollateral: number; insurance: number; badDebt: number
 }
 export type TraderState = {
-  address: PublicKey; authority: PublicKey; positionAuthority: PublicKey; collateral: number; baseLots: number
+  address: PublicKey; market: PublicKey; authority: PublicKey; positionAuthority: PublicKey; collateral: number; baseLots: number
   positionEpoch: bigint
   entry: number; realizedPnl: number; sequence: number; volume: number; trades: number; liquidations: number; createdSlot: number
 }
@@ -45,13 +46,13 @@ const microBN = (usdc: number) => new BN(Math.round(usdc * MICRO))
 export class Venue {
   program: Program<PaperPerps>
   provider: AnchorProvider
-  constructor(provider: AnchorProvider) {
+  readonly market: PublicKey
+  constructor(provider: AnchorProvider, market = marketPda()) {
     this.provider = provider
+    this.market = market
     this.program = new Program<PaperPerps>({ ...idl, address: PAPER_PERPS_ID.toBase58() } as PaperPerps, provider)
   }
   get me() { return this.provider.wallet.publicKey }
-  /** Fixed at construction: the app builds a new Venue for each market. */
-  readonly market = marketPda()
   get trader() { return traderPda(this.me, 0, this.market) }
   get mint() { return mintPda(this.market) }
   get vault() { return vaultPda(this.market) }
@@ -75,15 +76,11 @@ export class Venue {
       const parser = new EventParser(this.program.programId, this.program.coder)
       for (const event of parser.parseLogs(logs)) {
         if (event.name.toLowerCase() !== 'fill') continue
-        const fill = event.data as { trader: PublicKey; lots: BN; price: BN }
-        if (fill.trader.equals(this.trader)) return { lots: n(fill.lots), price: n(fill.price) }
+        const fill = event.data as { trader: PublicKey; lots: BN; price: BN; realizedPnl: BN }
+        if (fill.trader.equals(this.trader)) return { lots: n(fill.lots), price: n(fill.price), realizedPnl: n(fill.realizedPnl) }
       }
       return undefined
     }
-  }
-  /** Wallet dUSDC balance (0 if the token account does not exist yet). */
-  async walletBalance(): Promise<number> {
-    try { return Number((await this.provider.connection.getTokenAccountBalance(this.ata)).value.amount) } catch { return 0 }
   }
   /** Decode raw account data (from one batched getMultipleAccountsInfo call). */
   decodeMarket(data: Uint8Array | null | undefined) { return data ? this.toMarket(this.program.coder.accounts.decode('market', Buffer.from(data))) : null }
@@ -124,10 +121,34 @@ export class Venue {
       return market && listed.has(market) ? market === here : isDefault
     }
   }
-  /** Every trader on this market (the leaderboard). */
-  async fetchAllTraders(): Promise<TraderState[]> {
-    const all = await this.program.account.trader.all([{ memcmp: { offset: 8 + 64, bytes: this.market.toBase58() } }])
+  async fetchAllTraders(acrossMarkets = false): Promise<TraderState[]> {
+    const all = await this.program.account.trader.all(acrossMarkets ? [] : [{ memcmp: { offset: 8 + 64, bytes: this.market.toBase58() } }])
     return all.map(({ publicKey, account }) => toTrader(publicKey, account))
+  }
+
+  /** Lifetime deposits if history reaches registration; otherwise a verified lower bound. */
+  async recentDeposits({ address: trader, createdSlot }: TraderState) {
+    const { connection } = this.provider
+    const signatures = await connection.getSignaturesForAddress(trader, { limit: 24 }, 'confirmed')
+    const successful = signatures.filter(({ err }) => !err).map(({ signature }) => signature)
+    let complete = !!successful.length && (signatures.at(-1)?.slot ?? Infinity) <= createdSlot
+    // Use small batches so an archival fallback or public RPC can serve the history.
+    let deposits = 0
+    const coder = new BorshInstructionCoder(this.program.rawIdl)
+    for (let i = 0; i < successful.length; i += 6) {
+      const transactions = await connection.getParsedTransactions(successful.slice(i, i + 6), { commitment: 'confirmed', maxSupportedTransactionVersion: 0 })
+      for (const tx of transactions) {
+        if (!tx || !tx.meta) { complete = false; continue }
+        if (tx.meta.err) continue
+        const instructions = [...tx.transaction.message.instructions, ...(tx.meta?.innerInstructions ?? []).flatMap((group) => group.instructions)]
+        for (const ix of instructions) {
+          if (!ix.programId.equals(this.program.programId) || !('data' in ix) || !ix.accounts.some((key) => key.equals(trader))) continue
+          const decoded = coder.decode(ix.data, 'base58')
+          if (decoded?.name === 'deposit') deposits += n((decoded.data as { amount: BN }).amount)
+        }
+      }
+    }
+    return { deposits, complete }
   }
 
   /** Devnet faucet (10,000 dUSDC, once per 12 h per wallet) straight into trading collateral. */
@@ -142,15 +163,24 @@ export class Venue {
     return this.program.methods.registerTrader(0)
       .accountsPartial({ market: this.market, trader: this.trader, authority: this.me, systemProgram: SystemProgram.programId }).instruction()
   }
-  private moveAccounts() {
-    return { market: this.market, trader: this.trader, authority: this.me, collateralMint: this.mint, vault: this.vault, ata: this.ata }
+  private moveAccounts(state?: MarketState) {
+    const mint = state?.mint ?? this.mint
+    return { market: this.market, trader: this.trader, authority: this.me, collateralMint: mint, vault: state?.vault ?? this.vault, ata: ataOf(this.me, mint) }
   }
-  async depositIx(usdc: number) { return this.program.methods.deposit(microBN(usdc)).accountsPartial(this.moveAccounts()).instruction() }
-  async withdrawIx(usdc: number) { return this.program.methods.withdraw(microBN(usdc)).accountsPartial(this.moveAccounts()).instruction() }
+  async depositIx(usdc: number, state?: MarketState) { return this.program.methods.deposit(microBN(usdc)).accountsPartial(this.moveAccounts(state)).instruction() }
+  async withdrawIx(usdc: number, state?: MarketState) { return this.program.methods.withdraw(microBN(usdc)).accountsPartial(this.moveAccounts(state)).instruction() }
+  /** Idempotently create the recipient ATA if it was closed or never initialized. */
+  createAtaIx(state?: MarketState) {
+    const mint = state?.mint ?? this.mint
+    return new TransactionInstruction({ programId: ATA_PROGRAM, data: Buffer.from([1]), keys: [
+      { pubkey: this.me, isSigner: true, isWritable: true }, { pubkey: ataOf(this.me, mint), isSigner: false, isWritable: true },
+      ...[this.me, mint, SystemProgram.programId, TOKEN_PROGRAM].map((pubkey) => ({ pubkey, isSigner: false, isWritable: false })),
+    ] })
+  }
 
   /** IOC market order with a price limit `limitBps` through the mark (Phoenix PlaceMarketOrder). */
   async orderIx(side: 0 | 1, lots: number, mark: number, reduceOnly = false, limitBps = 200) {
-    const limit = side === 0 ? Math.floor(mark * (1 + limitBps / 10_000)) : Math.floor(mark * (1 - limitBps / 10_000))
+    const limit = quote(mark, limitBps, side)
     return this.program.methods.placeMarketOrder(side, new BN(lots), new BN(limit), reduceOnly ? REDUCE_ONLY : 0)
       .accountsPartial({ market: this.market, trader: this.trader, signer: this.me }).instruction()
   }
@@ -175,7 +205,7 @@ export class Venue {
 // eslint-disable-next-line @typescript-eslint/no-explicit-any
 function toTrader(address: PublicKey, t: any): TraderState {
   return {
-    address, authority: t.authority, positionAuthority: t.positionAuthority, collateral: n(t.collateral), baseLots: n(t.baseLots),
+    address, market: t.market, authority: t.authority, positionAuthority: t.positionAuthority, collateral: n(t.collateral), baseLots: n(t.baseLots),
     positionEpoch: BigInt(t.positionEpoch.toString()),
     entry: n(t.entryPrice), realizedPnl: n(t.realizedPnl), sequence: n(t.sequence), volume: n(t.volumeQuote), trades: t.tradeCount,
     liquidations: t.liquidations, createdSlot: n(t.createdSlot),
@@ -186,7 +216,7 @@ function toTrader(address: PublicKey, t: any): TraderState {
 export const unrealized = (t: TraderState, mark: number) => (t.baseLots * (mark - t.entry)) / 1000
 
 /** Liquidation estimate for display: equity = maintenance margin. */
-export function liqPrice(t: TraderState, maintenanceBps: number): number | null {
+export function liqPrice(t: Pick<TraderState, 'collateral' | 'baseLots' | 'entry'>, maintenanceBps: number): number | null {
   if (t.baseLots === 0) return null
   const q = t.baseLots / 1000 // base units
   const col = t.collateral / 1e6

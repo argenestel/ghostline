@@ -1,6 +1,8 @@
 import { useSyncExternalStore } from 'react'
 import list from './markets.json'
 import { isDevnet } from './deployment'
+import { LOTS_PER_UNIT } from './units'
+export { LOTS_PER_UNIT } from './units'
 
 /**
  * Listed venue markets and the one being traded. The choice lives in `?market=` (shareable) and
@@ -76,9 +78,6 @@ export function useMarket(): Market {
   return useSyncExternalStore(subscribe, market)
 }
 export const offeredMarkets = () => OFFERED
-
-/** Venue lots per unit of the base asset (1 lot = 0.001 unit) — the same in every market. */
-export const LOTS_PER_UNIT = 1_000
 
 /** Size in base units from lots, at the market's precision. */
 export const fmtSize = (lots: number, m = market()) =>

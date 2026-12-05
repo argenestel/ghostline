@@ -10,6 +10,11 @@ import { fmtPrice as px } from '../markets'
 
 export function PrivateStopDetails({ app }: { app: Shroud }) {
   const { stop, stopFired, stopTrigger, live, delegated, busy, keeperWorking, keeperBal, keeperOn, canCheckStop, canExecuteStop, canRetireStop } = app
+  if (app.pendingStop) return <Flex className="panel-empty" direction="column" align="center" gap="3" role="status">
+    <LockKeyhole size={20} aria-hidden="true" />
+    <Badge color="cyan">{app.pendingStop.kind === 'arming' ? 'Arming…' : 'Canceling…'}</Badge>
+    {stopTrigger && <Text className="private">{stopTrigger.isTp ? 'TP' : 'SL'} {px(stopTrigger.price)}</Text>}
+  </Flex>
   if (!stop) {
     return (
       <Flex className="panel-empty" direction="column" align="center" gap="3">

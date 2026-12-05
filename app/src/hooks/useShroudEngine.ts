@@ -3,14 +3,43 @@ import { LAMPORTS_PER_SOL, SystemProgram, Transaction, type TransactionInstructi
 import { useAnchorWallet, useWallet } from '@solana/wallet-adapter-react'
 import { notifications, transactionLink } from '../notifications'
 import { connection, loadKeeperKey, makeKeeperProvider, makeWalletProvider, readonlyProvider } from '../wallet'
-import { Venue, liqPrice, type MarketState, type NativeStopState, type TraderState } from '../venue'
+import { ataOf, FAUCET_AMOUNT, marketPda, Venue, liqPrice, type MarketState, type NativeStopState, type TraderState } from '../venue'
 import { Ghost, loadReceipt, forgetReceipt, discardLegacyReceipts, fireExpired, configPda, boundCompDef, hex, type GhostStopState, type ProofState } from '../ghost'
-import { API_BASE, deploymentConfigured, isDevnet, LOTS_PER_UNIT, MICRO, units } from '../config'
+import { API_BASE, deploymentConfigured, isDevnet, LOTS_PER_UNIT, MICRO, ORDER_SOL_MIN, solFeeReason, units } from '../config'
 import { appendHistory, loadHistory, mergeHistory, saveHistory, seedHistory, seedReference } from '../history'
-import { errText, transactionError } from '../format'
+import { errText, money, transactionError } from '../format'
 import type { LogItem, Tab } from '../types'
-import { fmtPrice as px } from '../markets'
-import { market as currentMarket } from '../markets'
+import { fmtPrice as px, fmtSizeUnit } from '../markets'
+import { market as currentMarket, offeredMarkets } from '../markets'
+import { partialCloseLots, projectOrder, projectReverse, quote, type PositionAction } from '../orderMath'
+
+const listed = offeredMarkets().map((instrument) => ({ instrument, address: marketPda(instrument.symbol) }))
+type PublicMarket = { instrument: ReturnType<typeof currentMarket>; address: string; market: MarketState | null; stale: boolean }
+type StopChange = { kind: 'arming'; price: number; isTp: boolean; ctHash: string } | { kind: 'canceling' }
+type PendingPosition = { trader?: TraderState; stop?: StopChange; expires: number }
+export type MarketAccount = Omit<PublicMarket, 'address'> & { venue: Venue; ghost: Ghost; trader: TraderState | null; stop: GhostStopState | null; walletTokens: number; pending?: PendingPosition }
+const isLive = (stop: GhostStopState | null) => !!stop && LIVE.includes(stop.status)
+export const hasLiveStop = (row: MarketAccount) => row.pending?.stop ? row.pending.stop.kind === 'arming' : isLive(row.stop)
+const pendingStopAt = (pending: PendingPosition, stop: GhostStopState | null, now: number) => {
+  const change = pending.stop
+  // A confirmed arm supersedes any intermediate stop account, including a canceled one.
+  if (change?.kind === 'arming') return !stop || hex(stop.ctHash) !== change.ctHash ? change : undefined
+  return change?.kind === 'canceling' && now < pending.expires && isLive(stop) ? change : undefined
+}
+
+export const positionActionReason = (row: MarketAccount, action: PositionAction, slip: number, balance: number | null, busy: string | null) => {
+  const { trader, market } = row
+  if (busy) return 'Transaction pending.'
+  const feeReason = solFeeReason(balance)
+  if (feeReason) return feeReason
+  if (!trader?.baseLots) return 'No open position.'
+  if (!market || row.stale) return 'Wait for a current mark.'
+  if (market.halfSpreadBps > slip) return 'Slippage limit is smaller than the quoted spread.'
+  if (action === 'reverse' && !projectReverse(trader, market.mark, market.halfSpreadBps).hasMargin) return 'Insufficient initial margin to reverse after spread.'
+  return ''
+}
+export const closeLabel = (row: MarketAccount, lots: number) => `Close ${fmtSizeUnit(lots, row.instrument)} (≈${Number((100 * lots / Math.abs(row.trader?.baseLots ?? 1)).toFixed(1))}%)`
+const staleAt = (market: MarketState, slot: number) => !market.mark || slot < market.markSlot || slot - market.markSlot > market.maxStalenessSlots
 
 /** Devnet trading bots, published by the operator so the app can label them. */
 export type BotInfo = { owner: string; trader: string; name: string; strategy: string }
@@ -53,14 +82,24 @@ export function useShroudEngine() {
   const [marketObservedAt, setMarketObservedAt] = useState<number | null>(null)
   const [config, setConfig] = useState<ReturnType<Ghost['decodeConfig']>>(null)
   const [configured, setConfigured] = useState<boolean | null>(null)
-  const [polledMe, setMe] = useState<TraderState | null>(null)
-  const [polledStop, setStop] = useState<GhostStopState | null>(null)
+  const clients = useMemo(() => listed.map(({ instrument, address }) => {
+    const local = address.equals(venue.market)
+    const client = local ? venue : new Venue(provider, address)
+    return { instrument, venue: client, ghost: local ? ghost : new Ghost(provider, client, keeperProvider) }
+  }), [venue, ghost, provider, keeperProvider])
+  const [snapshot, setSnapshot] = useState<{ wallet: string; accounts: MarketAccount[] }>()
+  const [publicMarkets, setPublicMarkets] = useState<PublicMarket[]>([])
+  const [optimistic, setOptimistic] = useState<Record<string, PendingPosition>>({})
+  const ownerKey = owner?.toBase58() ?? null
+  const polledAccounts = snapshot?.wallet === ownerKey ? snapshot.accounts : []
+  const observedStop = polledAccounts.find((row) => row.venue.market.equals(venue.market))?.stop ?? null
   const [traders, setTraders] = useState<TraderState[]>([])
   const [natives, setNatives] = useState<NativeStopState[]>([])
   const [privateStops, setPrivateStops] = useState<GhostStopState[]>([])
   const [proofs, setProofs] = useState<ProofState[]>([])
   const [proofRefreshing, setProofRefreshing] = useState(false)
   const [bots, setBots] = useState<Map<string, BotInfo>>(new Map())
+  const [botsReady, setBotsReady] = useState(!isDevnet)
   const [scanned, setScanned] = useState({ traders: false, privateStops: false, natives: false, proofs: false })
   // Market-wide scans whose last attempt failed (shown as "retrying" until one succeeds).
   const [scanErrors, setScanErrors] = useState({ traders: false, privateStops: false, natives: false, proofs: false })
@@ -73,23 +112,33 @@ export function useShroudEngine() {
   const [keeperOn, setKeeperOn] = useState(true)
   const [pendingAt, setPendingAt] = useState<number | null>(null)
   const [now, setNow] = useState(Date.now)
-  const me = owner && polledMe?.authority.equals(owner) ? polledMe : null
-  const stop = owner && polledStop?.owner.equals(owner) ? polledStop : null
+  const marketAccounts = polledAccounts.map((row) => {
+    const stored = optimistic[row.venue.trader.toBase58()]
+    if (!stored) return row
+    const trader = now < stored.expires && stored.trader && (!row.trader || row.trader.sequence < stored.trader.sequence) ? stored.trader : undefined
+    const stop = pendingStopAt(stored, row.stop, now)
+    if (!trader && !stop) return row
+    return { ...row, trader: trader ?? row.trader, stop: stop?.kind === 'canceling' ? null : row.stop, pending: { trader, stop, expires: stored.expires } }
+  })
+  const positions = marketAccounts.flatMap((row) => row.trader?.baseLots ? [{ ...row, trader: row.trader }] : [])
+  const here = marketAccounts.find((row) => row.venue.market.equals(venue.market))
+  const me = here?.trader ?? null
+  const stop = here?.stop ?? null
+  const pendingStop = here?.pending?.stop
   const balance = owner && balanceOwner === owner.toBase58() ? polledBalance : null
 
   const busyRef = useRef(false)
   const keeperBusy = useRef(false)
-  const polling = useRef(false)
-  const scanning = useRef(false)
+  const refresh = useRef<(() => void) | null>(null)
   const scanTick = useRef(0)
   const scanSource = useRef(0)
   const completedScans = useRef(new Set<typeof SCAN_SOURCES[number]>())
   const proofRefreshPending = useRef(false)
-  const lastPollAt = useRef(0)
   const previousStop = useRef<GhostStopState | null>(null)
   const requested = useRef<{ key: string; at: number } | null>(null)
   const keeperRetries = useRef(new Map<string, KeeperRetry>())
   const lastMarkSlot = useRef<number | null>(null)
+  const collateralMints = useRef(new Map<string, MarketState['mint']>())
 
   const push = useCallback((text: string, sig?: string, err = false) => setLog((items) => [{ t: Date.now(), text, sig, err }, ...items].slice(0, 80)), [])
 
@@ -99,22 +148,28 @@ export function useShroudEngine() {
     let firstPoll = true
     let failures = 0
     let lastObservedStop: GhostStopState | null = null
+    let polling = false
+    let queuedPoll = false
+    let scanning = false
+    let targetedScan = false
+    let lastAppliedSlot = 0
     requested.current = null
     previousStop.current = null
     discardLegacyReceipts()
 
     const scan = async () => {
-      if (document.hidden || scanning.current) return
-      scanning.current = true
-      const refreshProofs = proofRefreshPending.current
-      proofRefreshPending.current = false
-      // First load: fetch every unfinished source at once, so no page waits behind the others.
-      // Afterwards, refresh one source per scan in turn.
-      // At most two at once (public RPCs rate-limit getProgramAccounts), the open page's data first.
-      // The current page's data first; the leaderboard needs traders and proofs (its filled-stops column).
       const hash = window.location.hash
-      const first: (typeof SCAN_SOURCES[number])[] = /^#proof/.test(hash) ? ['proofs'] : hash === '#leaderboard' ? ['traders', 'proofs'] : ['traders']
+      // The leaderboard fetches a global snapshot instead of scanning the active market twice.
+      if (disposed || document.hidden || scanning || (hash === '#leaderboard' && !targetedScan && !proofRefreshPending.current)) return
+      scanning = true
+      const refreshProofs = proofRefreshPending.current
+      const targeted = targetedScan
+      if (!refreshProofs) targetedScan = false
+      proofRefreshPending.current = false
+      // At most two at once (public RPCs rate-limit getProgramAccounts). Prioritize the open page.
+      const first: (typeof SCAN_SOURCES[number])[] = /^#proof/.test(hash) ? ['proofs'] : ['traders']
       const sources: (typeof SCAN_SOURCES[number])[] = refreshProofs ? ['proofs']
+        : targeted ? ['traders', 'privateStops']
         : completedScans.current.size < SCAN_SOURCES.length
           ? [...first, ...SCAN_SOURCES.filter((source) => !first.includes(source))].filter((source) => !completedScans.current.has(source)).slice(0, 2)
           : [SCAN_SOURCES[scanSource.current++ % SCAN_SOURCES.length]]
@@ -122,11 +177,12 @@ export function useShroudEngine() {
       try {
         // These scans are market-wide and remain valid if the selected wallet changes.
         const results = await Promise.allSettled(sources.map(async (source) => {
-          if (source === 'traders') setTraders(await venue.fetchAllTraders())
-          else if (source === 'privateStops') setPrivateStops(await ghost.fetchAllStops())
-          else if (source === 'natives') setNatives(await venue.fetchAllNativeStops())
-          else setProofs(await ghost.fetchAllProofs())
+          if (source === 'traders') { const rows = await venue.fetchAllTraders(); if (!disposed) setTraders(rows) }
+          else if (source === 'privateStops') { const rows = await ghost.fetchAllStops(); if (!disposed) setPrivateStops(rows) }
+          else if (source === 'natives') { const rows = await venue.fetchAllNativeStops(); if (!disposed) setNatives(rows) }
+          else { const rows = await ghost.fetchAllProofs(); if (!disposed) setProofs(rows) }
         }))
+        if (disposed) return
         results.forEach((result, index) => {
           const source = sources[index]
           const failed = result.status === 'rejected'
@@ -142,29 +198,47 @@ export function useShroudEngine() {
           else if (!proofRefreshPending.current) setProofRefreshing(false)
         }
       } finally {
-        scanning.current = false
-        // An execution may have arrived while this scan was already in flight.
-        if (retryRefresh) proofRefreshPending.current = true
-        else if (proofRefreshPending.current) void scan()
+        scanning = false
+        if (!disposed) {
+          // Retry failed proof scans on a later tick, without starving a queued trade refresh.
+          if (targetedScan) void scan()
+          else if (!retryRefresh && proofRefreshPending.current) void scan()
+          if (retryRefresh) proofRefreshPending.current = true
+        }
       }
     }
 
-    const poll = async () => {
-      if (document.hidden || polling.current || Date.now() - lastPollAt.current < 2450) return
-      polling.current = true
-      lastPollAt.current = Date.now()
+    const poll = async (urgent = false) => {
+      if (disposed || (!urgent && document.hidden)) return
+      if (polling) { queuedPoll ||= urgent; return }
+      polling = true
       try {
-        // The only account poll: one RPC every 2.5 seconds.
-        const walletAccounts = owner ? [venue.trader, ghost.stop, owner, ...(isDevnet && keeperKey ? [keeperKey.publicKey] : [])] : []
-        const { context, value: [ma, ca, da, ta, sa, wa, ka] } = await connection.getMultipleAccountsInfoAndContext(
-          [venue.market, configPda(), boundCompDef, ...walletAccounts], 'confirmed')
-        if (disposed) return
+        const walletAccounts = owner ? [owner, ...(isDevnet && keeperKey ? [keeperKey.publicKey] : [])] : []
+        const addresses = clients.flatMap(({ venue, ghost }) => owner
+          ? [venue.market, venue.trader, ghost.stop, ataOf(owner, collateralMints.current.get(venue.market.toBase58()) ?? venue.mint)] : [venue.market])
+        const { context, value: [ca, da, ...infos] } = await connection.getMultipleAccountsInfoAndContext(
+          [configPda(), boundCompDef, ...addresses, ...walletAccounts], { commitment: 'confirmed' })
+        if (disposed || context.slot < lastAppliedSlot) return
+        const stride = owner ? 4 : 1
+        const accounts = clients.map((client, index) => {
+          const offset = index * stride
+          const market = client.venue.decodeMarket(infos[offset]?.data)
+          const trader = owner ? client.venue.decodeTrader(client.venue.trader, infos[offset + 1]?.data) : null
+          const stop = owner ? client.ghost.decodeStop(client.ghost.stop, infos[offset + 2]?.data) : null
+          const token = owner ? infos[offset + 3]?.data : undefined
+          if (market) collateralMints.current.set(client.venue.market.toBase58(), market.mint)
+          const walletTokens = market && token && token.length >= 72 && market.mint.toBuffer().equals(token.subarray(0, 32))
+            ? Number(token.readBigUInt64LE(64)) : 0
+          return { ...client, market, trader, stop, walletTokens, stale: !market || staleAt(market, context.slot) }
+        })
+        const selected = accounts.find((row) => row.venue === venue)
+        const currentMarket = selected?.market ?? null
+        const currentStop = selected?.stop ?? null
+        const [wa, ka] = infos.slice(addresses.length)
         if (firstPoll) {
           firstPoll = false
           setPendingAt(null)
         }
-        const currentMarket = venue.decodeMarket(ma?.data)
-        const currentStop = owner ? ghost.decodeStop(ghost.stop, sa?.data) : null
         const currentConfig = ghost.decodeConfig(ca)
         const ready = !!currentConfig && ghost.isBoundCompDefFinalized(da)
         if (currentStop && !LIVE.includes(currentStop.status)) forgetReceipt(currentStop)
@@ -175,11 +249,30 @@ export function useShroudEngine() {
         }
         lastObservedStop = currentStop
         setSlot(context.slot); setMarket(currentMarket)
-        setMe(owner ? venue.decodeTrader(venue.trader, ta?.data) : null); setStop(currentStop)
+        setPublicMarkets(accounts.map(({ instrument, venue, market, stale }) => ({ instrument, address: venue.market.toBase58(), market, stale })))
+        if (owner) {
+          setSnapshot({ wallet: owner.toBase58(), accounts })
+          setOptimistic((state) => {
+            let next = state
+            const now = Date.now()
+            for (const { trader, stop, venue } of accounts) {
+              const key = venue.trader.toBase58()
+              const pending = state[key]
+              if (!pending) continue
+              const trade = now < pending.expires && pending.trader && (!trader || trader.sequence < pending.trader.sequence) ? pending.trader : undefined
+              const stopChange = pendingStopAt(pending, stop, now)
+              if (trade === pending.trader && stopChange === pending.stop) continue
+              if (next === state) next = { ...state }
+              if (!trade && !stopChange) delete next[key]
+              else next[key] = { ...pending, trader: trade, stop: stopChange }
+            }
+            return next
+          })
+        }
         setBalance(owner ? (wa?.lamports ?? 0) / LAMPORTS_PER_SOL : null)
         setBalanceOwner(owner?.toBase58() ?? null)
         setKeeperBal((ka?.lamports ?? 0) / LAMPORTS_PER_SOL)
-        setConfig(currentConfig); setConfigured(ready); setRpcErr(null); failures = 0
+        setConfig(currentConfig); setConfigured(ready)
         if (!currentMarket) {
           lastMarkSlot.current = null
           setMarketObservedAt(null)
@@ -192,17 +285,42 @@ export function useShroudEngine() {
           setHistory((points) => appendHistory(points, { t: publishedAt, price: currentMarket.mark }))
         }
 
+        lastAppliedSlot = context.slot
+        failures = 0
+        setRpcErr(null)
         const tick = scanTick.current++
         if (proofRefreshPending.current || completedScans.current.size < SCAN_SOURCES.length || tick % 5 === 0) void scan()
       } catch (error) {
         if (!disposed && ++failures >= 3) setRpcErr(errText(error))
-      } finally { polling.current = false }
+      } finally {
+        polling = false
+        if (queuedPoll) { queuedPoll = false; void poll(true) }
+      }
     }
+    const afterConfirmation = () => { targetedScan = true; void poll(true); void scan() }
+    refresh.current = afterConfirmation
+    const watched = clients.flatMap((client) => owner ? [client.venue.market, client.venue.trader, client.ghost.stop] : [client.venue.market])
+    const listeners = watched.map((address) => connection.onAccountChange(address, () => {
+      if (disposed || document.hidden) return
+      // Poll the related accounts together so position and stop epochs stay in sync.
+      void poll(true)
+    }, 'confirmed'))
     const initialPoll = setTimeout(() => void poll(), 0)
     const interval = setInterval(() => void poll(), 2500)
     const clock = setInterval(() => { if (!document.hidden) setNow(Date.now()) }, 1000)
-    return () => { disposed = true; clearTimeout(initialPoll); clearInterval(interval); clearInterval(clock) }
-  }, [venue, ghost, owner, keeperKey])
+    const visible = () => { if (!document.hidden) void poll(true) }
+    const onRouteChange = () => { void scan() }
+    document.addEventListener('visibilitychange', visible)
+    window.addEventListener('hashchange', onRouteChange)
+    return () => {
+      disposed = true
+      refresh.current = null
+      document.removeEventListener('visibilitychange', visible)
+      window.removeEventListener('hashchange', onRouteChange)
+      clearTimeout(initialPoll); clearInterval(interval); clearInterval(clock)
+      for (const id of listeners) void connection.removeAccountChangeListener(id).catch(() => undefined)
+    }
+  }, [venue, ghost, owner, keeperKey, clients])
 
   useEffect(() => {
     if (!isDevnet || !deploymentConfigured) return
@@ -211,7 +329,7 @@ export function useShroudEngine() {
     void fetch(`${API_BASE}/bots`).then((response) => response.ok ? response.json() : Promise.reject(new Error(String(response.status))))
       .catch(() => fetch('/bots.json').then((response) => response.ok ? response.json() : { bots: [] })).then((data: { bots: BotInfo[] }) => {
       if (!disposed) setBots(new Map(data.bots.map((bot) => [bot.trader, bot])))
-    }).catch(() => { /* No registry: nobody is labelled a bot. */ })
+    }).catch(() => { /* No registry: nobody is labelled a bot. */ }).finally(() => { if (!disposed) setBotsReady(true) })
     return () => { disposed = true }
   }, [])
 
@@ -225,6 +343,7 @@ export function useShroudEngine() {
 
   useEffect(() => {
     const previous = previousStop.current
+    const stop = observedStop
     previousStop.current = stop
     if (!previous) return
     const previousKey = keeperStopKey(previous)
@@ -252,7 +371,7 @@ export function useShroudEngine() {
         push(fireExpired(stop, slot) ? 'Private stop retired after the fire expired without a fill.' : 'Private stop retired.')
       }
     }
-  }, [stop, slot, push])
+  }, [observedStop, slot, push])
 
   /** Automatic keeper transactions use their own lane and do not toast. */
   const run = useCallback(async (label: string, action: () => Promise<string>, quiet = false, details?: (signature: string) => Promise<string | undefined>, keeperLane = quiet) => {
@@ -265,6 +384,7 @@ export function useShroudEngine() {
     const id = quiet ? undefined : notifications.show({ title: 'Transaction pending', message: `${label} · Approve in your wallet if prompted, then wait for confirmation.`, autoClose: false, allowClose: false })
     try {
       const signature = await action()
+      refresh.current?.()
       const confirmed = (description: string) => {
         if (id !== undefined) notifications.update({
           id, title: 'Confirmed',
@@ -273,10 +393,13 @@ export function useShroudEngine() {
         })
       }
       confirmed(label)
-      const fill = details && signature ? await details(signature).catch(() => undefined) : undefined
-      const description = fill ? `${label} · ${fill}` : label
-      if (fill && id !== undefined && notifications.isActive(id)) confirmed(description)
-      push(description, signature || undefined)
+      // Log decoding can lag confirmation; it must not hold the wallet lane or the next trade.
+      if (details && signature) void details(signature).catch(() => undefined).then((fill) => {
+        const description = fill ? `${label} · ${fill}` : label
+        if (fill && id !== undefined && notifications.isActive(id)) confirmed(description)
+        push(description, signature)
+      })
+      else push(label, signature || undefined)
       return { signature }
     } catch (error) {
       const message = transactionError(error)
@@ -287,7 +410,6 @@ export function useShroudEngine() {
       lane.current = false
       if (keeperLane) setKeeperWorking(false)
       else setBusy(null)
-      // The next regular tick reads the result. No extra account polling after actions.
     }
   }, [owner, push])
   const runKeeper = useCallback((stop: GhostStopState, action: KeeperAction, label: string, submit: () => Promise<string>, automatic = false) => {
@@ -315,20 +437,20 @@ export function useShroudEngine() {
   const send = useCallback((instructions: TransactionInstruction[]) => provider.sendAndConfirm(new Transaction().add(...instructions)), [provider])
   const privateCheck = useCallback(() => { setPendingAt(Date.now()); return ghost.check() }, [ghost])
   /** Orders and private checks need a mark newer than the market's staleness window. */
-  const markStale = !!market && (!market.mark || slot < market.markSlot || slot - market.markSlot > market.maxStalenessSlots)
+  const markStale = !!market && staleAt(market, slot)
   const mark = market?.mark ?? 0
   const pos = me?.baseLots ?? 0
   const delegated = !!me && me.positionAuthority.equals(ghost.delegate)
-  const live = !!stop && LIVE.includes(stop.status)
-  const stopMatchesPosition = !!(stop && me && pos && delegated && (pos > 0) === stop.armedIsLong && me.positionEpoch === stop.armedEpoch)
+  const live = !!here && hasLiveStop(here)
+  const stopMatchesPosition = !!pos && (pendingStop?.kind === 'arming' || !!(stop && live && me && delegated && (pos > 0) === stop.armedIsLong && me.positionEpoch === stop.armedEpoch))
   const pendingTimedOut = !!config && !!stop && stop.status === 2 && slot > stop.pendingSince + config.pendingTimeoutSlots
-  const canCheckStop = !!config && !!configured && !!stop && (stop.status === 1 || pendingTimedOut) && stopMatchesPosition &&
+  const canCheckStop = !pendingStop && !!config && !!configured && !!stop && (stop.status === 1 || pendingTimedOut) && stopMatchesPosition &&
     slot >= stop.lastCheckSlot + config.checkCooldownSlots
-  const canRetireStop = !!stop && (
+  const canRetireStop = !pendingStop && !!stop && (
     (stop.status === 3 && fireExpired(stop, slot)) ||
     (!stopMatchesPosition && (stop.status === 1 || stop.status === 3 || pendingTimedOut))
   )
-  const canExecuteStop = stop?.status === 3 && !!market && !markStale && !canRetireStop
+  const canExecuteStop = !pendingStop && stop?.status === 3 && !!market && !markStale && !canRetireStop
 
   // These rules match the on-chain pending timeout and the standalone keeper.
   useEffect(() => {
@@ -355,15 +477,16 @@ export function useShroudEngine() {
     return () => { disposed = true }
   }, [keeperOn, stop, market, markStale, keeperBal, slot, ghost, runKeeper, privateCheck, now, canRetireStop, canCheckStop, canExecuteStop, pendingTimedOut])
 
-  const receipt = live ? loadReceipt(stop) : null
+  const receipt = live && stop && !pendingStop ? loadReceipt(stop) : null
   const stopFired = !!stop && (stop.firedSlot > 0 || stop.status === 3 || stop.status === 4)
-  const stopTrigger = stopFired && stop.revealedPrice > 0
+  const stopTrigger = pendingStop?.kind === 'arming' ? { price: pendingStop.price, isTp: pendingStop.isTp, revealed: false }
+    : stopFired && stop.revealedPrice > 0
     ? { price: stop.revealedPrice, isTp: stop.revealedIsTp, revealed: true }
     : receipt ? { price: receipt.price, isTp: receipt.isTp, revealed: false } : null
   const stopBelow = receipt?.isTp ? !stop?.armedIsLong : stop?.armedIsLong
   const stopReached = !!(receipt && stopMatchesPosition && mark && (stopBelow ? mark <= receipt.price : mark >= receipt.price))
   const liq = me && market ? liqPrice(me, market.maintenanceBps) : null
-  const upnl = pos ? ((mark - (me?.entry ?? 0)) * pos) / LOTS_PER_UNIT / MICRO : 0
+  const upnl = pos && mark ? ((mark - (me?.entry ?? 0)) * pos) / LOTS_PER_UNIT / MICRO : 0
   // Scans lag. Always replace the owner's scanned row, including deletion after clearing a stop.
   const allTraders = useMemo(() => owner ? [...traders.filter((trader) => !trader.address.equals(venue.trader)), ...(me ? [me] : [])] : traders, [traders, venue, me, owner])
   const allPrivateStops = useMemo(() => owner ? [...privateStops.filter((item) => !item.address.equals(ghost.stop)), ...(stop ? [stop] : [])] : privateStops, [privateStops, ghost, stop, owner])
@@ -371,11 +494,11 @@ export function useShroudEngine() {
   const livePrivateStops = allPrivateStops.filter((item) => LIVE.includes(item.status)).length
   const liveNatives = natives.filter((native) => native.active).length
 
-  const fillDetails = async (signature: string) => {
-    const { ticker } = currentMarket()
+  const fillDetails = async (signature: string, context = here, closedLots = 0) => {
+    const instrument = context?.instrument ?? currentMarket()
     const format = async () => {
-      const fill = await venue.confirmedFill(signature)
-      return fill ? `Filled ${units(fill.lots)} ${ticker} at ${px(fill.price)}` : undefined
+      const fill = await (context?.venue ?? venue).confirmedFill(signature)
+      return fill ? `Filled ${units(fill.lots)} ${instrument.ticker} at ${px(fill.price, instrument)}${closedLots ? ` · ${money(fill.realizedPnl / MICRO)} realized` : ''}` : undefined
     }
     // A slow or temporarily unavailable history RPC must not turn a confirmed order into a failure.
     let timer: number | undefined
@@ -383,18 +506,67 @@ export function useShroudEngine() {
       return await Promise.race([format(), new Promise<undefined>((resolve) => { timer = window.setTimeout(resolve, 2_500) })])
     } finally { clearTimeout(timer) }
   }
-  const closePosition = () => run(`Closed ${units(Math.abs(pos))} ${currentMarket().ticker} ${pos > 0 ? 'long' : 'short'}`, async () => {
-    const instructions: TransactionInstruction[] = []
-    if (live) instructions.push(await ghost.cancelIx())
-    instructions.push(await venue.orderIx(pos > 0 ? 1 : 0, Math.abs(pos), mark, true))
-    const signature = await send(instructions)
-    if (stop) forgetReceipt(stop)
-    return signature
-  }, false, fillDetails)
-  const withdraw = (usdc: number) => run(`Withdrew ${usdc.toLocaleString()} ${isDevnet ? 'dUSDC' : 'USDC'}`, async () => send([await venue.withdrawIx(usdc)]))
+  const setPending = (trader: TraderState, trade?: TraderState, stop?: StopChange) => {
+    const key = trader.address.toBase58()
+    setOptimistic((state) => ({ ...state, [key]: { trader: trade ?? state[key]?.trader, stop: stop ?? state[key]?.stop, expires: Date.now() + 15_000 } }))
+  }
+  const showConfirmedPosition = (trader: TraderState, projection: ReturnType<typeof projectOrder>, stopChange?: StopChange) => {
+    const changesEpoch = projection.baseLots !== 0 && Math.sign(projection.baseLots) !== Math.sign(trader.baseLots)
+    setPending(trader, { ...trader, baseLots: projection.baseLots, entry: projection.entry, collateral: projection.collateral,
+      positionEpoch: trader.positionEpoch + (changesEpoch ? 1n : 0n), sequence: trader.sequence + 1 }, stopChange)
+  }
+  const changePosition = (row: MarketAccount, action: PositionAction, slip: number) => {
+    const { trader, stop, ghost, venue, market, instrument } = row
+    if (!trader || !market || positionActionReason(row, action, slip, balance, busy)) return
+    const size = Math.abs(trader.baseLots)
+    const reverse = action === 'reverse'
+    const side = trader.baseLots > 0 ? 1 : 0
+    const lots = action === 'reverse' ? projectReverse(trader, market.mark, market.halfSpreadBps).lots : partialCloseLots(size, action)
+    const cancel = (reverse || lots === size) && hasLiveStop(row)
+    const projected = projectOrder(trader, side, lots, quote(market.mark, market.halfSpreadBps, side), market.mark)
+    return run(reverse ? `Reverse ${instrument.label} ${side === 1 ? 'long' : 'short'}` : closeLabel(row, lots), async () => {
+      const instructions: TransactionInstruction[] = []
+      if (cancel) instructions.push(await ghost.cancelIx())
+      instructions.push(await venue.orderIx(side, lots, market.mark, !reverse, slip))
+      const signature = await send(instructions)
+      if (cancel && stop) forgetReceipt(stop)
+      showConfirmedPosition(trader, projected, cancel ? { kind: 'canceling' } : undefined)
+      return signature
+    }, false, (signature) => fillDetails(signature, row, projected.closedLots))
+  }
+  const keeperTopUp = () => isDevnet && owner && keeperKey ? SystemProgram.transfer({
+    fromPubkey: owner, toPubkey: keeperKey.publicKey, lamports: KEEPER_TOPUP * LAMPORTS_PER_SOL,
+  }) : null
+  const canTopUpKeeper = isDevnet && !!keeperKey && keeperOn && keeperBal < KEEPER_MIN && (balance ?? 0) >= KEEPER_TOPUP + ORDER_SOL_MIN
+  const replaceStop = (row: MarketAccount, price: number, isTp: boolean, slip: number, topUp = false) => {
+    const { trader, stop, ghost, instrument } = row
+    const reject = (message: string) => { notifications.show({ title: 'Could not update private stop', message, color: 'short' }); return { error: message, signature: undefined } }
+    if (!trader?.baseLots) return reject('No open position.')
+    if (!row.market || row.stale) return reject('Wait for a current mark.')
+    if (configured !== true) return reject('Private stops are unavailable.')
+    if (busyRef.current) return reject('Another transaction is pending.')
+    const feeReason = solFeeReason(balance)
+    if (feeReason) return reject(feeReason)
+    if (!Number.isSafeInteger(price) || price <= 0) return reject('Enter a valid trigger price.')
+    const below = isTp ? trader.baseLots < 0 : trader.baseLots > 0
+    if (below ? price >= row.market.mark : price <= row.market.mark) return reject(`Trigger must be ${below ? 'below' : 'above'} ${px(row.market.mark, instrument)}.`)
+    const replace = hasLiveStop(row)
+    return run(`${replace ? 'Updated' : 'Armed'} private ${isTp ? 'TP' : 'SL'} · ${instrument.label}`, async () => {
+      const armed = await ghost.armIxs(price, isTp, trader.baseLots > 0, slip, trader.positionEpoch)
+      const funding = topUp && canTopUpKeeper ? keeperTopUp() : null
+      const signature = await send([...(replace ? [await ghost.cancelIx()] : []), ...armed.ixs, ...(funding ? [funding] : [])])
+      if (replace && stop) forgetReceipt(stop)
+      armed.save()
+      setPending(trader, undefined, { kind: 'arming', price, isTp, ctHash: armed.ctHash })
+      return signature
+    })
+  }
+  const withdraw = (usdc: number) => run(`Withdrew ${usdc.toLocaleString()} ${isDevnet ? 'dUSDC' : 'USDC'}`, async () => send([venue.createAtaIx(market ?? undefined), await venue.withdrawIx(usdc, market ?? undefined)]))
+  const deposit = (usdc: number) => run(`Deposited ${usdc.toLocaleString()} ${isDevnet ? 'dUSDC' : 'USDC'}`, async () => send([...(me ? [] : [await venue.registerIx()]), await venue.depositIx(usdc, market ?? undefined)]))
+  const claim = () => isDevnet && run(`Claimed ${FAUCET_AMOUNT.toLocaleString()} dUSDC`, async () => send([...(me ? [] : [await venue.registerIx()]), ...await venue.faucetDepositIxs()]))
   const fundKeeper = () => {
-    if (!isDevnet || !owner || !keeperKey) return
-    return run(`Funded the in-tab keeper with ${KEEPER_TOPUP} SOL`, () => send([SystemProgram.transfer({ fromPubkey: owner, toPubkey: keeperKey.publicKey, lamports: KEEPER_TOPUP * LAMPORTS_PER_SOL })]))
+    const instruction = keeperTopUp()
+    if (instruction) return run(`Funded the in-tab keeper with ${KEEPER_TOPUP} SOL`, () => send([instruction]))
   }
   const checkNow = () => {
     if (!stop || !canCheckStop || markStale) return
@@ -424,11 +596,12 @@ export function useShroudEngine() {
 
   return {
     wallet, disconnect, connecting, mode, owner, venue, ghost, provider,
-    tab, setTab, balance, keeperBal, market, marketObservedAt, configured, me, stop, natives, proofs, proofRefreshing, bots, markStale,
+    tab, setTab, balance, keeperBal, market, marketObservedAt, configured, me, stop, natives, proofs, proofRefreshing, bots, botsReady, markStale,
     allTraders, allPrivateStops, scanned, scanErrors, history, rpcErr, slot, busy, keeperWorking, log, keeperOn, setKeeperOn, pendingAt, now,
     mark, live, receipt, stopFired, stopTrigger, stopReached, pos, liq, upnl, delegated, oi, livePrivateStops, liveNatives,
     canCheckStop, canExecuteStop, canRetireStop, stopMatchesPosition,
-    run, send, closePosition, withdraw, fundKeeper, fillDetails,
+    run, send, changePosition, replaceStop, withdraw, deposit, claim, fundKeeper, canTopUpKeeper, fillDetails,
+    marketAccounts, publicMarkets, here, positions, pendingStop, showConfirmedPosition,
     checkNow, executeNow, retireNow, cancelStop, revoke, clearStop, copyAddress,
   }
 }

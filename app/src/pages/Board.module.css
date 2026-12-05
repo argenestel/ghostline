@@ -36,6 +36,10 @@
 .filter :global(.rt-SegmentedControlItem[data-state='on']) { color: var(--text); }
 .filter :global(.rt-SegmentedControlIndicator)::before { box-shadow: none; inset: 2px; }
 
+.boardControls, .boardToolbar { display: flex; align-items: center; flex-wrap: wrap; gap: 8px 14px; }
+.boardToolbar { margin-bottom: 12px; }
+.rankNote { color: var(--muted); font-size: 13px; margin: 0; }
+
 .table {
   width: 100%;
   min-width: 0;
@@ -206,6 +210,14 @@
   .table :global(.rt-TableCell) { padding-inline: 8px; }
   .table .rank { width: 32px; }
   .table :global(.rt-TableRootTable) { min-width: max-content; }
+  .leaderboard :is(th, td):nth-child(n+6) { display: none; }
+  .leaderboard :global(.rt-TableRootTable) { width: 100%; min-width: 0; font-size: 12px; }
+  .leaderboard :global(.rt-TableCell) { padding-inline: 5px; }
+  .leaderboard .rank { width: 25px; }
+  .leaderboard .who { gap: 3px; }
+  .boardToolbar { gap: 6px; }
+  .boardToolbar .filter { min-width: 0; width: min(100%, 390px); }
+  .boardToolbar .filter :global(.rt-SegmentedControlItem) { padding-inline: 0; }
   .detailBody { padding-top: 20px; }
   .timeline li { padding-left: 20px; }
   .verify { padding: 14px; }

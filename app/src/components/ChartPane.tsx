@@ -13,19 +13,20 @@ import styles from './ChartPane.module.css'
 
 const TIMEFRAMES: [Timeframe, string][] = [[60, '1m'], [300, '5m'], [900, '15m'], [3600, '1h']]
 const stored = <T,>(key: string, allowed: readonly T[], fallback: T): T => {
-  const value = localStorage.getItem(key)
-  return allowed.find((option) => String(option) === value) ?? fallback
+  try {
+    const value = localStorage.getItem(key)
+    return allowed.find((option) => String(option) === value) ?? fallback
+  } catch { return fallback }
 }
 
 export function ChartPane({ app }: { app: Shroud }) {
   const [tf, setTfState] = useState<Timeframe>(() => stored('shroud.chart.tf', [60, 300, 900, 3600] as const, 60))
   const [chartStyle, setStyleState] = useState<ChartStyle>(() => stored('shroud.chart.style', ['candles', 'line'] as const, 'candles'))
-  const setTf = (value: Timeframe) => { localStorage.setItem('shroud.chart.tf', String(value)); setTfState(value) }
-  const setChartStyle = (value: ChartStyle) => { localStorage.setItem('shroud.chart.style', value); setStyleState(value) }
+  const setTf = (value: Timeframe) => { setTfState(value); try { localStorage.setItem('shroud.chart.tf', String(value)) } catch { /* storage unavailable */ } }
+  const setChartStyle = (value: ChartStyle) => { setStyleState(value); try { localStorage.setItem('shroud.chart.style', value) } catch { /* storage unavailable */ } }
   const { candles } = useCandles(tf)
-  const { mode, pos, me, liq, natives, live, stopTrigger, attachStop, orderStop, mark, marketObservedAt } = app
-  // Preview whichever stop form is open: protecting the current position, or the stop attached to the order.
-  const draft = app.onboarding.needed ? null : pos !== 0 && !live && app.protectOpen ? app.protectStop : attachStop ? orderStop : null
+  const { pos, me, liq, natives, live, stopTrigger, attachStop, orderStop, mark, marketObservedAt } = app
+  const draft = !app.onboarding.needed && !app.onboarding.openMarket && attachStop ? orderStop : null
   const { valid, price, kind } = draft ?? orderStop
   const bars = useMemo(() => {
     const indexed = isDevnet ? candles : candles?.filter((candle) => !candle.ref) ?? null
@@ -49,9 +50,9 @@ export function ChartPane({ app }: { app: Shroud }) {
       if (axisLabelVisible) labeledStops.push(trigger)
     }
     if (stopPrice) list.push({ price: stopPrice, label: `${revealed ? 'Revealed' : 'Private'} ${stopKind}`, kind: 'private' })
-    if (mode === 'wallet' && draft && valid) list.push({ price, label: `${kind === 'sl' ? 'SL' : 'TP'} preview`, kind: 'preview' })
+    if (draft && valid) list.push({ price, label: `Private ${kind === 'sl' ? 'SL' : 'TP'} preview`, kind: 'preview' })
     return list
-  }, [entry, liq, natives, mode, stopPrice, stopKind, revealed, draft, valid, price, kind, mark])
+  }, [entry, liq, natives, stopPrice, stopKind, revealed, draft, valid, price, kind, mark])
 
   return (
     <section className={styles.root} aria-label={`${market().label} chart`}>

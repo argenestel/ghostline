@@ -91,7 +91,7 @@ export function MarketBar({ app, stats, indexerOnline }: { app: Shroud; stats: M
   return (
     <section className="market-bar" aria-label="Market overview">
       <div className="instrument">
-        <MarketPicker />
+        <MarketPicker accounts={app.marketAccounts} />
       </div>
       <div className="market-mark">
         <Text className="label">Mark price</Text>

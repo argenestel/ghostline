@@ -58,6 +58,7 @@ export function Chart(props: ChartProps) {
     const fontFamily = computedStyle.fontFamily
     const lastPriceAnimation = window.matchMedia('(prefers-reduced-motion: reduce)').matches
       ? LastPriceAnimationMode.Disabled : LastPriceAnimationMode.OnDataUpdate
+    const priceFormatter = (value: number) => '$' + value.toLocaleString('en-US', { minimumFractionDigits: market().priceDecimals, maximumFractionDigits: market().priceDecimals })
     const instance = createChart(container, {
       width: container.clientWidth,
       height: container.clientHeight,
@@ -76,7 +77,17 @@ export function Chart(props: ChartProps) {
       crosshair: { mode: CrosshairMode.Normal, vertLine: crosshairLine, horzLine: crosshairLine },
       // lightweight-charts formats UTC; show the viewer's local time like the trade feed does.
       localization: {
-        priceFormatter: (value: number) => '$' + value.toLocaleString('en-US', { minimumFractionDigits: market().priceDecimals, maximumFractionDigits: market().priceDecimals }),
+        priceFormatter,
+        tickmarksPriceFormatter: (ticks: number[]) => {
+          const { levels, bars } = latest.current
+          const last = bars.at(-1)
+          const labels = levels.filter((level) => level.axisLabelVisible !== false).map((level) => level.price / MICRO)
+          if (last && 'c' in last) labels.push(last.c / MICRO)
+          return ticks.map((tick, i) => {
+            const spacing = Math.abs(tick - (ticks[i + 1] ?? ticks[i - 1] ?? tick))
+            return labels.some((price) => Math.abs(tick - price) <= spacing / 2) ? '' : priceFormatter(tick)
+          })
+        },
         timeFormatter: (time: number) => new Date(time * 1000).toLocaleString(undefined, { month: 'short', day: 'numeric', hour: '2-digit', minute: '2-digit', hour12: false }),
       },
       handleScroll: { mouseWheel: true, pressedMouseMove: true, horzTouchDrag: true, vertTouchDrag: false },

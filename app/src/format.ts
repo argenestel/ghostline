@@ -7,7 +7,7 @@ export const short = (key: PublicKey | string) => {
   const value = typeof key === 'string' ? key : key.toBase58()
   return `${value.slice(0, 4)}…${value.slice(-4)}`
 }
-export const dollars = (value: number) => '$' + value.toLocaleString('en-US', { minimumFractionDigits: 2, maximumFractionDigits: 2 })
+export const dollars = (value: number) => (value < 0 ? '−$' : '$') + Math.abs(value).toLocaleString('en-US', { minimumFractionDigits: 2, maximumFractionDigits: 2 })
 export const money = (value: number) => (value < 0 ? '−' : '+') + dollars(Math.abs(value))
 export const ago = (time: number) => {
   const seconds = Math.max(0, Math.round((Date.now() - time) / 1000))
