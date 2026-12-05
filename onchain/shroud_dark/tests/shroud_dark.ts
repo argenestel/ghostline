@@ -79,11 +79,17 @@ describe("Shroud Dark: hidden positions", () => {
     const started = Date.now();
     await program.methods
       .withdraw(offset, randomNonce(), new anchor.BN(amount.toString()))
-      .accountsPartial({ owner, config, account, vault, destination: ownerTokens, ...queueAccounts(program.programId, clusterOffset, offset, "dark_withdraw") })
+      .accountsPartial({ owner, config, account, destination: ownerTokens, ...queueAccounts(program.programId, clusterOffset, offset, "dark_withdraw") })
       .remainingAccounts(remaining)
       .rpc(options);
     await finish(offset, "withdraw", started);
-    return view();
+    const v = await view();
+    if (v.status === "withdrawn") {
+      // A second withdrawal waits for the claim.
+      await expectError(withdraw(1n), "UnclaimedPayout");
+      await program.methods.claim().accountsPartial({ config, account, vault, destination: ownerTokens }).rpc(options);
+    }
+    return v;
   }
 
   const tokens = async () => BigInt((await provider.connection.getTokenAccountBalance(ownerTokens, "confirmed")).value.amount);

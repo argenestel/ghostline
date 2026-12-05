@@ -1,7 +1,8 @@
 // Shroud Dark keeper: runs `dark_check` (Arcium MPC) on funded dark accounts so hidden stops, take-profits and
 // liquidations fire without the owner online. Checks reveal nothing, so the keeper cannot tell which accounts hold a
 // position: it checks every active account, oldest update first, within an hourly budget. It also clears
-// computations left pending past the program's timeout. Everything it calls is permissionless.
+// computations left pending past the program's timeout and pays out approved withdrawals the owner has not claimed.
+// Everything it calls is permissionless.
 import * as anchor from "@anchor-lang/core";
 import {
   getArciumSignerAccAddress,
@@ -88,7 +89,8 @@ export async function darkKeeper(opts: {
         .map((pubkey) => ({ pubkey, isSigner: false, isWritable: false }));
       const [slot, rows] = await Promise.all([
         provider.connection.getSlot("confirmed"),
-        program.account.darkAccount.all(),
+        // Only the current layout (an account from an older program version would not decode).
+        program.account.darkAccount.all([{ dataSize: program.account.darkAccount.size }]),
       ]);
       const accounts: DarkSummary[] = rows.map(({ publicKey, account }) => ({
         address: publicKey,
@@ -98,6 +100,16 @@ export async function darkKeeper(opts: {
         pendingSince: account.pendingSince.toNumber(),
         lastUpdateSlot: account.lastUpdateSlot.toNumber(),
       }));
+      for (const { publicKey, account } of rows.filter((r) => r.account.payout.gtn(0) && r.account.pending === 0)) {
+        try {
+          await program.methods.claim()
+            .accountsPartial({ config, account: publicKey, vault: settings.vault, destination: account.payoutDestination })
+            .rpc({ commitment: "confirmed" });
+          log("dark", "paid out a claim", publicKey.toBase58().slice(0, 8));
+        } catch (e) {
+          log("dark", "claim failed", publicKey.toBase58().slice(0, 8), errText(e));
+        }
+      }
       const due = pickDue(accounts, slot, settings.checkCooldownSlots.toNumber(), settings.pendingTimeoutSlots.toNumber(), budget.available());
       for (const account of due.clear) {
         try {

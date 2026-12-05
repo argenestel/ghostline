@@ -255,9 +255,12 @@ pub mod shroud_dark {
         Ok(())
     }
 
-    /// Withdraws `amount` to the owner's token account if the circuit allows it.
+    /// Asks the circuit to release `amount` to the owner's token account. If it allows it, the callback records the
+    /// payout and `claim` transfers it (the callback itself cannot carry the token accounts: Arcium callbacks are
+    /// limited to one transaction).
     pub fn withdraw(ctx: Context<Withdraw>, computation_offset: u64, view_nonce: u128, amount: u64) -> Result<()> {
         require!(amount > 0, ErrorCode::InvalidAmount);
+        require!(ctx.accounts.account.payout == 0, ErrorCode::UnclaimedPayout);
         let now = Clock::get()?.slot;
         let key = ctx.accounts.account.key();
         let prices = read_prices(&ctx.accounts.config, ctx.remaining_accounts, now)?;
@@ -268,13 +271,7 @@ pub mod shroud_dark {
         account.pending_destination = destination;
         let args = state_args(account, key).x25519_pubkey(account.x25519).plaintext_u128(view_nonce);
         let args = price_args(args, &prices, account.pending_credit, !account.initialized).plaintext_u64(amount).build();
-        let callback = [
-            CallbackAccount { pubkey: key, is_writable: true },
-            CallbackAccount { pubkey: ctx.accounts.config.key(), is_writable: false },
-            CallbackAccount { pubkey: ctx.accounts.vault.key(), is_writable: true },
-            CallbackAccount { pubkey: destination, is_writable: true },
-            CallbackAccount { pubkey: ctx.accounts.token_program.key(), is_writable: false },
-        ];
+        let callback = [CallbackAccount { pubkey: key, is_writable: true }];
         queue_computation(
             ctx.accounts,
             computation_offset,
@@ -355,21 +352,35 @@ pub mod shroud_dark {
         };
         let amount = account.pending_amount;
         let destination = account.pending_destination;
-        let key = account.key();
         account.store(state, view);
         if ok {
-            require_keys_eq!(ctx.accounts.destination.key(), destination, ErrorCode::WrongDestination);
-            let config = &ctx.accounts.config;
-            token::transfer(
-                CpiContext::new_with_signer(
-                    ctx.accounts.token_program.key(),
-                    Transfer { from: ctx.accounts.vault.to_account_info(), to: ctx.accounts.destination.to_account_info(), authority: config.to_account_info() },
-                    &[&[CONFIG_SEED, &[config.bump]]],
-                ),
-                amount,
-            )?;
-            emit!(DarkWithdrawal { account: key, amount });
+            account.payout = amount;
+            account.payout_destination = destination;
         }
+        Ok(())
+    }
+
+    /// Pays an approved withdrawal from the vault to the destination the owner named. Anyone may send it.
+    pub fn claim(ctx: Context<Claim>) -> Result<()> {
+        let amount = ctx.accounts.account.payout;
+        require!(amount > 0, ErrorCode::NothingToClaim);
+        let config = &ctx.accounts.config;
+        token::transfer(
+            CpiContext::new_with_signer(
+                ctx.accounts.token_program.key(),
+                Transfer {
+                    from: ctx.accounts.vault.to_account_info(),
+                    to: ctx.accounts.destination.to_account_info(),
+                    authority: config.to_account_info(),
+                },
+                &[&[CONFIG_SEED, &[config.bump]]],
+            ),
+            amount,
+        )?;
+        let account = &mut ctx.accounts.account;
+        account.payout = 0;
+        account.payout_destination = Pubkey::default();
+        emit!(DarkWithdrawal { account: account.key(), amount });
         Ok(())
     }
 }
@@ -415,6 +426,9 @@ pub struct DarkAccount {
     pub updates: u64,
     pub last_update_slot: u64,
     pub bump: u8,
+    /// A withdrawal the circuit approved, waiting for `claim`.
+    pub payout: u64,
+    pub payout_destination: Pubkey,
 }
 
 impl DarkAccount {
@@ -642,15 +656,12 @@ pub struct Check<'info> {
 pub struct Withdraw<'info> {
     #[account(mut)]
     pub owner: Signer<'info>,
-    #[account(seeds = [CONFIG_SEED], bump = config.bump, has_one = vault)]
+    #[account(seeds = [CONFIG_SEED], bump = config.bump)]
     pub config: Box<Account<'info, DarkConfig>>,
     #[account(mut, has_one = owner @ ErrorCode::Unauthorized)]
     pub account: Box<Account<'info, DarkAccount>>,
-    #[account(mut)]
-    pub vault: Box<Account<'info, TokenAccount>>,
-    #[account(mut, token::mint = config.mint, token::authority = owner)]
+    #[account(token::mint = config.mint, token::authority = owner)]
     pub destination: Box<Account<'info, TokenAccount>>,
-    pub token_program: Program<'info, Token>,
     #[account(mut, seeds = [&SIGN_PDA_SEED], bump = sign_pda_account.bump, address = derive_sign_pda!())]
     pub sign_pda_account: Account<'info, ArciumSignerAccount>,
     #[account(address = derive_mxe_pda!())]
@@ -731,11 +742,17 @@ pub struct DarkWithdrawCallback<'info> {
     pub instructions_sysvar: UncheckedAccount<'info>,
     #[account(mut)]
     pub account: Box<Account<'info, DarkAccount>>,
+}
+
+#[derive(Accounts)]
+pub struct Claim<'info> {
     #[account(seeds = [CONFIG_SEED], bump = config.bump, has_one = vault)]
     pub config: Box<Account<'info, DarkConfig>>,
     #[account(mut)]
+    pub account: Box<Account<'info, DarkAccount>>,
+    #[account(mut)]
     pub vault: Box<Account<'info, TokenAccount>>,
-    #[account(mut, token::mint = config.mint)]
+    #[account(mut, address = account.payout_destination @ ErrorCode::WrongDestination)]
     pub destination: Box<Account<'info, TokenAccount>>,
     pub token_program: Program<'info, Token>,
 }
@@ -819,4 +836,8 @@ pub enum ErrorCode {
     WrongDestination,
     #[msg("Math overflow")]
     MathOverflow,
+    #[msg("Claim the approved withdrawal first")]
+    UnclaimedPayout,
+    #[msg("No approved withdrawal to claim")]
+    NothingToClaim,
 }

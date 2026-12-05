@@ -61,7 +61,10 @@ take-profits and liquidations both automatic and invisible.
   computation that does not finish within a timeout can be cleared and retried.
 - Deposits are transferred to the vault immediately and added to `uncredited`; the next successful computation of any
   kind credits them. A failed computation never loses a deposit.
-- Withdrawals move tokens only in the callback, only when the circuit says `ok`.
+- A withdrawal's callback records an approved payout only when the circuit says `ok`; `claim` (anyone may send it,
+  the app sends it right away and the keeper cranks leftovers) moves the tokens to the destination named in the
+  request. The payout is not in the callback itself because an Arcium callback must fit in one transaction, and the
+  encrypted state plus view leave no room for the token accounts.
 
 ## What still leaks
 
@@ -72,6 +75,30 @@ take-profits and liquidations both automatic and invisible.
 
 Not yet built (later batches): aggregate open-interest and solvency proofs published per epoch, batching to blur
 timing, cross-margin across markets in one account.
+
+## Devnet
+
+| | |
+|---|---|
+| Program (MXE on Arcium cluster 456) | `G8rNPJTYXfRUmwxJAPnJ39yhfpsaaA6TmLDDHPF6Ez19` |
+| Config | `4fme9tobYZd1r1K3JH44EPeDgUMJTqty7fu1S4dEj2ez` |
+| Markets (index order) | SOL-PERP, BTC, ETH, NVDA, TSLA, SPY, GOLD, EURUSD (the paper_perps markets, `app/src/markets.json` order) |
+| Circuits | served from the app at `/circuits/*.arcis`, hash-pinned in the program |
+
+Deploy (SBPF v3, see `onchain/DEVNET.md`), then from `onchain/shroud_dark`:
+
+```sh
+arcium deploy --skip-deploy --cluster-offset 456 --recovery-set-size 4 --keypair-path ~/.config/solana/id.json \
+  --program-keypair target/deploy/shroud_dark-keypair.json --program-name shroud_dark -u "$RPC_URL"
+RPC_URL=... yarn ts-node -T scripts/setup.ts   # comp defs (off-chain circuits), config, 10M dUSDC house vault
+RPC_URL=... yarn ts-node -T scripts/smoke.ts   # whole flow with a throwaway wallet
+```
+
+Measured on devnet (2026-12-05): each computation (open trade, set triggers, check with a stop firing, withdraw)
+finishes in 5 to 7 s from sending the transaction (about 2.5 s to land, 3 to 4 s of MPC and callback). The full
+smoke flow costs about 0.013 SOL, mostly rent for the dark account and token account.
+
+The operator's opt-in `dark` role is the keeper (`onchain/ghostline_mxe/scripts/dark-keeper.ts`).
 
 ## Batches
 
