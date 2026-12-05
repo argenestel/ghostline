@@ -5,15 +5,16 @@ Ordered by impact on volume. `[x]` done, `[~]` in progress, `[ ]` to do.
 
 ## P0: Stay up (no volume while the venue is down)
 - [x] Production frontend on Vercel (root dir `app`, auto-deploys `main`, production public)
-- [x] Operator on the Pi as a user service, published by Tailscale Funnel; Vercel `/api` points at it
+- [x] Operator in Docker (`onchain/ghostline_mxe/deploy/docker/up.sh`): isolated container plus a Tailscale Funnel sidecar at `shroud-api.tail1be00b.ts.net`; Vercel `/api` points at it (the Pi went offline on 2026-12-05)
+- [ ] Move the operator containers to an always-on host (today they run on a laptop)
 - [x] Keeper, oracle and funder topped up from the deployer (2026-12-05)
-- [ ] Keeper bot-check budget 90 → 6 per hour (bots only; people's stops stay uncapped) (~104 → ~8 SOL/month). Blocked: Pi SSH resets connections
-- [ ] Operator auto-tops-up keeper and oracle from the funder (it already does this for bots)
+- [x] Keeper bot-check budget 90 → 6 per hour (bots only; people's stops stay uncapped) (~104 → ~8 SOL/month)
+- [x] Operator auto-tops-up keeper and oracle from the funder (it already does this for bots)
 - [ ] Alerts: uptime of `/api/health`, stale mark, and low balances (keeper, oracle, funder) to a channel the owner reads
 - [ ] In-app banner when the price feed, keeper or indexer is degraded (no external status page)
 
 ## P1: First trade in under a minute
-- [~] Starter SOL: the operator drips a small, one-time amount of devnet SOL to new wallets (per-wallet, per-IP and daily caps), so nobody is sent to faucet.solana.com
+- [x] Starter SOL: the operator drips a small, one-time amount of devnet SOL to new wallets (per-wallet, per-IP and daily caps), so nobody is sent to faucet.solana.com
 - [~] One "Get started" flow in the ticket's main button: connect → starter SOL → create account + claim dUSDC + deposit, as few signatures as possible
 - [~] Clear toasts for every action: pending, confirmed (fill price, size, explorer link), failed (plain reason and next step)
 - [ ] Pre-connect preview: ticket math against a $10,000 preview balance and the cyan private-stop line on the chart, instead of dashes
