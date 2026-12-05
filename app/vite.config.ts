@@ -44,6 +44,6 @@ export default defineConfig(({ mode }) => {
     },
     plugins: [anchorDefaultForArcium(), socialImageUrls(env.VITE_SITE_URL), react(), nodePolyfills({ include: ['buffer', 'crypto', 'stream', 'util', 'events', 'vm'], globals: { Buffer: true, process: true } })],
     optimizeDeps: { exclude: ['@arcium-hq/client'] },
-    server: isDevnet ? { proxy: { '/api': { target: env.SHROUD_API || 'https://ubuntu.tail1be00b.ts.net:8443', changeOrigin: true } } } : undefined,
+    server: isDevnet ? { proxy: { '/api': { target: env.SHROUD_API || 'https://shroud-api.tail1be00b.ts.net', changeOrigin: true } } } : undefined,
   }
 })

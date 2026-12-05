@@ -39,7 +39,7 @@ export function proxyStarter(method, path) {
         'content-type': 'application/json', 'x-shroud-starter-proxy': token, 'x-forwarded-for': ip,
         'x-shroud-starter-deadline': String(deadline),
       }
-      const url = new URL(path, process.env.SHROUD_API || 'https://ubuntu.tail1be00b.ts.net:8443')
+      const url = new URL(path, process.env.SHROUD_API || 'https://shroud-api.tail1be00b.ts.net')
       if (method === 'GET') url.search = new URL(req.url, 'http://local').search
       const disconnected = new AbortController()
       const abort = () => disconnected.abort()
