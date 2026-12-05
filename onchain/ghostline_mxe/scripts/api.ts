@@ -30,7 +30,7 @@ export type MarkRec = { t: number; price: number; m?: string };
 type LiqRec = { t: number; sig: string; trader: string; badDebt: number; m?: string };
 
 /** Written by the other operator roles so /api/stats can report whether the devnet services are alive. */
-export const health = { relayer: 0, keeper: 0, bots: 0, botCount: 0, keeperChecks: 0 };
+export const health = { relayer: 0, keeper: 0, bots: 0, botCount: 0, keeperChecks: 0, dark: 0, darkChecks: 0 };
 
 const DAY = 86_400_000;
 const PAUSED_AFTER_MS = 10 * 60_000;

@@ -1,0 +1,85 @@
+# Shroud Dark: perps with fully hidden positions
+
+Goal: a perps venue where nobody (other traders, keepers, the operator, Arcium node operators acting alone) can see a
+trader's market, side, size, entry, leverage, liquidation price, stops, take-profits or PnL. Privacy comparable to a
+centralized exchange's internal ledger, with no party holding the ledger's key.
+
+Devnet only. Program `shroud_dark` (new Arcium MXE, separate from `ghostline_mxe` so the live private stops are not
+touched). Prices come from the existing `paper_perps` market accounts (oracle mark, posted by the relayer).
+
+## Model
+
+- **Pool-priced, like GMX or Jupiter Perps.** Every fill is at the market's oracle mark plus or minus its half-spread,
+  against the house vault. No order book, so there are no public orders or fills to hide.
+- **One collateral token for every market** (a dark-venue dUSDC mint with its own devnet faucet). Deposits all go to one
+  vault, so a deposit does not reveal which market it is for.
+- **A dark account** (`["dark", owner, index]`) holds one isolated position. Its market is *inside* the encryption: the
+  circuits receive all 8 marks and select one with an encrypted index, so the account does not reveal which market it
+  trades. A trader opens more accounts for more simultaneous positions.
+
+## What is stored
+
+Per dark account, on-chain:
+
+| Field | Who can read it |
+|---|---|
+| `state`: collateral, market, side, size (lots), entry, stop, take-profit | MXE only (`Enc<Mxe>`); used as the next computation's input |
+| `view`: the same fields plus the last result code and fill price | The owner only (`Enc<Shared>`, the owner's x25519 key) |
+| `uncredited`: deposits not yet credited | Public (token transfers are public anyway) |
+| owner, index, x25519 public key, pending computation | Public |
+
+The owner's x25519 key is derived in the browser from a wallet signature of a fixed message, so the same wallet
+decrypts its view on any device without storing a secret.
+
+## Circuits
+
+All three take the stored state, a `Shared` viewer (the owner's key), the 8 marks, 8 "market open" flags (mark is
+fresh), the 8 half-spreads and the deposits to credit. All three first **settle**: credit deposits, then fire a crossed
+stop or take-profit, then liquidate below maintenance margin, all at the mark, inside MPC.
+
+| Circuit | Extra input | Output | Revealed |
+|---|---|---|---|
+| `dark_execute` | `Enc<Shared, Order>`: kind (trade / set triggers / close), market, side, lots, stop, take | new state, new view | nothing |
+| `dark_check` | none (keeper) | new state, new view | nothing |
+| `dark_withdraw` | amount (public: it becomes a token transfer) | new state, new view, ok | `ok` |
+
+Rejections (insufficient margin, closed market, wrong market for this account, size cap) leave the state unchanged
+and are reported only in the owner's view.
+
+Margin: 10% initial (10x), 5% maintenance, 1% liquidation penalty to the house, per-position notional cap. Prices are
+micro-USD, size is in lots of 0.001 unit, as in `paper_perps`.
+
+## Keeper
+
+The keeper runs `dark_check` on every funded dark account on a schedule (and sooner after large mark moves). It cannot
+tell which accounts have positions, so it checks all of them; the checks reveal nothing. This is what makes stops,
+take-profits and liquidations both automatic and invisible.
+
+## Concurrency and failure
+
+- One pending computation per dark account. While pending, new requests for that account are refused; a pending
+  computation that does not finish within a timeout can be cleared and retried.
+- Deposits are transferred to the vault immediately and added to `uncredited`; the next successful computation of any
+  kind credits them. A failed computation never loses a deposit.
+- Withdrawals move tokens only in the callback, only when the circuit says `ok`.
+
+## What still leaks
+
+- Deposit and withdrawal amounts and times (like deposits to a centralized exchange).
+- That a wallet sent a dark transaction, and which kind (trade, check, withdraw), and when.
+- The number of dark accounts a wallet has.
+- The vault's token balance.
+
+Not yet built (later batches): aggregate open-interest and solvency proofs published per epoch, batching to blur
+timing, cross-margin across markets in one account.
+
+## Batches
+
+1. Circuits with unit tests (Arcis `eval`, no network).
+2. Program: config, faucet, vault, dark accounts, queue + callbacks, locking, timeouts; localnet end-to-end with
+   `arcium test`.
+3. Devnet: deploy as a new MXE on cluster 456, circuits hosted off-chain (hash-pinned), keeper in the operator,
+   latency and cost measured.
+4. App: `#dark` terminal: key derivation, deposit, encrypted orders, decrypted position, triggers, "what the chain
+   sees" panel.
+5. Review, hardening, E2E.

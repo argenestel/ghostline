@@ -9,12 +9,15 @@
 //             against the venue so devnet shows what a live market looks like. They are listed at
 //             /api/bots and marked "Bot" in the app. Their volume and PnL are real on-chain fills.
 //  - api:     indexer + HTTP API for candles, trades, stats and starter SOL (see api.ts).
+//  - dark:    Shroud Dark keeper (opt-in): MPC checks of dark accounts so hidden stops and liquidations fire
+//             (see dark-keeper.ts). Uses the keeper wallet.
 //
 // Usage (from onchain/ghostline_mxe):
 //   RPC_URL=<dedicated devnet RPC> yarn ts-node scripts/operator.ts
 // Env: ADMIN_KEYPAIR (funds starter grants, service wallets and bots), ORACLE_KEYPAIR, KEEPER_KEYPAIR, BOTS (default 16), CLUSTER_OFFSET (456),
 //      ROLES (comma list of relayer,keeper,bots,api; default all), PORT (8787), DATA_DIR (../data),
-//      KEYS_DIR (../../../.keys), BOT_CHECKS_PER_HOUR (90; MPC checks spent on bot stops, ~0.0018 SOL each).
+//      KEYS_DIR (../../../.keys), BOT_CHECKS_PER_HOUR (90; MPC checks spent on bot stops, ~0.0018 SOL each),
+//      DARK_CHECKS_PER_HOUR (30; MPC checks spent on dark accounts).
 import * as anchor from "@anchor-lang/core";
 import { getMXEPublicKey } from "@arcium-hq/client";
 import { Keypair, PublicKey, Transaction } from "@solana/web3.js";
@@ -46,6 +49,7 @@ import {
   USDC,
 } from "./client";
 import { connectionWithFallback } from "./rpc";
+import { darkKeeper } from "./dark-keeper";
 import { Funding, fundingConfig, SPL_TOKEN_ACCOUNT_SIZE } from "./funding";
 
 const RPC_URL = process.env.RPC_URL || "https://api.devnet.solana.com";
@@ -603,7 +607,7 @@ process.on("uncaughtException", (e) => log("operator", "uncaught", errText(e)));
 async function main() {
   const tasks: Promise<void>[] = [];
   const oracle = ROLES.has("relayer") ? loadKeypair(process.env.ORACLE_KEYPAIR || join(KEYS, "oracle.json")) : undefined;
-  const keeperKey = ROLES.has("keeper") ? loadKeypair(process.env.KEEPER_KEYPAIR || join(KEYS, "keeper.json")) : undefined;
+  const keeperKey = ROLES.has("keeper") || ROLES.has("dark") ? loadKeypair(process.env.KEEPER_KEYPAIR || join(KEYS, "keeper.json")) : undefined;
   const api = ROLES.has("api");
   const runBots = ROLES.has("bots");
   if (api || runBots || keeperKey || oracle) {
@@ -627,7 +631,14 @@ async function main() {
     if (runBots) tasks.push(bots(admin, Number(process.env.BOTS ?? "16"), funding));
   }
   if (oracle) tasks.push(relayer(oracle));
-  if (keeperKey) tasks.push(keeper(keeperKey));
+  if (keeperKey && ROLES.has("keeper")) tasks.push(keeper(keeperKey));
+  if (keeperKey && ROLES.has("dark")) {
+    tasks.push(darkKeeper({
+      provider: provider(keeperKey), keeper: keeperKey, clusterOffset: CLUSTER_OFFSET,
+      checksPerHour: Number(process.env.DARK_CHECKS_PER_HOUR ?? 30), intervalMs: 20_000 * PACE,
+      log, errText, onCheck: () => { health.darkChecks++; }, onPoll: () => { health.dark = Date.now(); },
+    }));
+  }
   log("operator", `rpc ${new URL(RPC_URL).host}${process.env.RPC_FALLBACK_URL ? ` (fallback ${new URL(process.env.RPC_FALLBACK_URL).host})` : ""}; roles ${[...ROLES].join(",")}`);
   await Promise.all(tasks);
 }
