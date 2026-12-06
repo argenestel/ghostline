@@ -3,6 +3,9 @@ import './Panels.css'
 import { Badge, ScrollArea, Tabs, Text } from '@radix-ui/themes'
 import { TradeHistory } from './TradeHistory'
 import type { Shroud } from '../hooks/useShroud'
+import type { Dark } from '../hooks/useDark'
+import { HiddenPositions } from './dark/HiddenPositions'
+import { hiddenCount } from './dark/helpers'
 import type { Tab } from '../types'
 import { Positions } from './Positions'
 import { PrivateStopDetails } from './PrivateStopDetails'
@@ -10,11 +13,13 @@ import { PublicRecords } from './PublicRecords'
 import { StopBook } from './StopBook'
 import { Trades } from './Trades'
 
-export function BottomTabs({ app, compact }: { app: Shroud; compact: boolean }) {
+export function BottomTabs({ app, dark, compact }: { app: Shroud; dark: Dark; compact: boolean }) {
+  const hidden = hiddenCount(dark)
   const selected = !compact && (app.tab === 'book' || app.tab === 'trades') ? 'positions' : app.tab
   const wallet = app.owner?.toBase58()
   const panels: Partial<Record<Tab, ReactNode>> = {
     positions: <Positions app={app} />,
+    ...(dark.configured && { hidden: <HiddenPositions dark={dark} /> }),
     stop: <PrivateStopDetails app={app} />,
     public: <PublicRecords app={app} />,
     history: <TradeHistory key={wallet} wallet={wallet} />,
@@ -26,6 +31,7 @@ export function BottomTabs({ app, compact }: { app: Shroud; compact: boolean }) 
         <ScrollArea className="tab-strip" scrollbars="horizontal" type="scroll">
           <Tabs.List size="1" color="gray" aria-label="Account and market views">
             <Tabs.Trigger value="positions">Positions <Text className="tab-count">{app.positions.length}</Text></Tabs.Trigger>
+            {dark.configured && <Tabs.Trigger value="hidden">Hidden {hidden > 0 && <Text className="tab-count">{hidden}</Text>}</Tabs.Trigger>}
             {compact && <Tabs.Trigger value="trades">Trades</Tabs.Trigger>}
             <Tabs.Trigger value="stop">Private stop {app.live && <span role="img" aria-label="Live" className="live-dot" />}</Tabs.Trigger>
             <Tabs.Trigger value="public">Public record</Tabs.Trigger>

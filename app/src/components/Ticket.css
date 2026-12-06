@@ -110,6 +110,8 @@
 :is(.ticket, .alerts-popover) .decimal-field {
   --text-field-height: 36px;
   --text-field-border-width: 0px;
+  /* The field border shows focus; the inner focus ring would draw a seam at the unit slot. */
+  --text-field-focus-color: transparent;
   min-width: 0;
   background: var(--ground);
   border: 1px solid var(--rule);

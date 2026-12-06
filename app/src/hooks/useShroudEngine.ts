@@ -14,6 +14,7 @@ import { fmtPrice as px, fmtSizeUnit } from '../markets'
 import { market as currentMarket, offeredMarkets } from '../markets'
 import { partialCloseLots, projectOrder, projectReverse, quote, type PositionAction } from '../orderMath'
 import { trackFills, trackWalletStep } from '../analytics'
+import { tradeMode } from '../tradeMode'
 import { addPendingFill } from '../pendingFills'
 import { submitReferral } from '../growth'
 import { useOneClick } from './useOneClick'
@@ -122,7 +123,7 @@ export function useShroudEngine() {
   const [now, setNow] = useState(Date.now)
   const utcDay = new Date(now).toISOString().slice(0, 10)
   useEffect(() => {
-    if (ownerKey && deploymentConfigured) trackWalletStep('connect', currentMarket().symbol, ownerKey, utcDay)
+    if (ownerKey && deploymentConfigured) trackWalletStep('connect', tradeMode() === 'hidden' ? undefined : currentMarket().symbol, ownerKey, utcDay)
     if (ownerKey && deploymentConfigured) submitReferral(ownerKey)
   }, [ownerKey, utcDay])
   useEffect(() => {

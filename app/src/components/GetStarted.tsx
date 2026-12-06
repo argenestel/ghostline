@@ -4,6 +4,7 @@ import { ArrowRight, Check, ExternalLink, LoaderCircle } from 'lucide-react'
 import { DEVNET_FAUCET } from '../hooks/useOnboarding'
 import type { Shroud } from '../hooks/useShroud'
 import { useMobileLayout } from '../hooks/useMobileLayout'
+import { ModeSwitch } from './dark/parts'
 
 export function GetStarted({ app }: { app: Shroud }) {
   const mobile = useMobileLayout()
@@ -25,12 +26,14 @@ export function GetStarted({ app }: { app: Shroud }) {
       <Heading as="h2" size="3" id="ticket-heading" className="ticket-heading">Get started</Heading>
       {!mobile ? (
         <div className="onboarding-content">
+          <ModeSwitch />
           <Text size="2" className="muted">Set up your first trade with test funds. No real money needed.</Text>
           <Steps app={app} />
         </div>
       ) : (
         <Dialog.Root open={!dismissed} onOpenChange={changeOpen}>
           <div className="onboarding-content">
+            <ModeSwitch />
             <Dialog.Trigger><Button color="cyan" variant="soft">Continue setup <ArrowRight size={15} /></Button></Dialog.Trigger>
           </div>
           <Dialog.Content className="onboarding-sheet"

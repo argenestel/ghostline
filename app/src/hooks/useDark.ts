@@ -46,8 +46,12 @@ function storedKey(owner: PublicKey | null) {
 
 const venue = new Program<PaperPerps>(venueIdl as PaperPerps, readonlyProvider)
 
-/** Shroud Dark state for the connected wallet: its dark accounts, decrypted views, prices, balances and actions. */
-export function useDark() {
+/**
+ * Shroud Dark state for the connected wallet: its dark accounts, decrypted views, prices, balances and actions.
+ * `active` while hidden mode is on: prices load even without a wallet and polls run faster; otherwise only a
+ * connected wallet's accounts are read (for the positions list), at a slower pace.
+ */
+export function useDark(active = true) {
   const wallet = useAnchorWallet()
   const { signMessage } = useWallet()
   const owner = wallet?.publicKey ?? null
@@ -77,7 +81,7 @@ export function useDark() {
 
   const pending = slots?.some((slot) => slot.state && slot.state.pending !== 0) ?? false
   useEffect(() => {
-    if (!darkConfigured) return
+    if (!darkConfigured || (!active && !owner)) return
     let live = true
     if (awaiting.current.owner !== ownerKey) awaiting.current = { owner: ownerKey, byIndex: new Map() }
     const load = async () => {
@@ -127,10 +131,10 @@ export function useDark() {
       }
     }
     void load()
-    const timer = setInterval(load, pending || awaiting.current.byIndex.size ? 2_500 : 10_000)
+    const timer = setInterval(load, pending || awaiting.current.byIndex.size ? 2_500 : active ? 10_000 : 20_000)
     return () => { live = false; clearInterval(timer) }
     // eslint-disable-next-line react-hooks/exhaustive-deps
-  }, [ownerKey, provider, secret, pending, tick, settings])
+  }, [ownerKey, provider, secret, pending, tick, settings, active])
 
   /** Toasts the result of a computation this browser queued, once its callback lands. */
   function announce(slot: DarkSlot) {
@@ -164,9 +168,18 @@ export function useDark() {
     return false
   }
 
+  // Set synchronously, before React commits `busy`, so a double click cannot send twice.
+  const running = useRef(false)
+
   async function run<T>(label: string, action: () => Promise<T>, index?: number) {
+    if (running.current) return null
+    running.current = true
     setBusy(label)
     try {
+      // The update count before sending: our callback advances it past this. Read before each attempt, because a
+      // keeper check that finished in between advances it too.
+      const before = async () => index === undefined ? 0 : (await fetchState(index))?.updates.toNumber() ?? 0
+      let updates = await before()
       let result: T
       try {
         result = await action()
@@ -175,12 +188,11 @@ export function useDark() {
         if (index === undefined || !/Another computation for this account is pending|\bPending\b/.test(errText(e))) throw e
         setBusy(`${label}: waiting for a keeper check to finish`)
         if (!await waitIdle(index)) throw e
+        updates = await before()
         result = await action()
       }
       if (index !== undefined) {
-        // Our request now holds the account, so this count is the one our callback will advance.
-        const state = await fetchState(index)
-        awaiting.current.byIndex.set(index, { updates: state?.updates.toNumber() ?? 0, label })
+        awaiting.current.byIndex.set(index, { updates, label })
       } else {
         notifications.show({ title: label, message: 'Confirmed', color: 'long' })
       }
@@ -190,6 +202,7 @@ export function useDark() {
       notifications.show({ title: label, message: errText(e), color: 'short', autoClose: 8000 })
       return null
     } finally {
+      running.current = false
       setBusy(null)
     }
   }
@@ -228,6 +241,10 @@ export function useDark() {
         for (const key of Object.keys(sessionStorage)) if (key.startsWith(KEY_PREFIX)) sessionStorage.removeItem(key)
       } catch { /* storage unavailable */ }
       setSecret(null)
+      // Drop everything decrypted with the key, so nothing (positions, chart lines, counts) outlives the lock.
+      setLoaded(null)
+      awaiting.current.byIndex.clear()
+      generation.current++
     },
     open: (index: number) => client && secret ? run('Open dark account', () => client.open(index, secret)) : null,
     faucet: (amount: bigint) => client ? run('Test dUSDC', () => client.faucet(amount)) : null,

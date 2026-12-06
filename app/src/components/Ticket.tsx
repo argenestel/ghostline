@@ -7,6 +7,10 @@ import { dollars } from '../format'
 import { stopStatusLabel } from '../ghost'
 import { LEVERAGE_CHIPS, SIZE_PRESETS, SLIPPAGE_OPTIONS } from '../hooks/useOrderTicket'
 import type { Shroud } from '../hooks/useShroud'
+import type { Dark } from '../hooks/useDark'
+import { useTradeMode } from '../tradeMode'
+import { HiddenTicket } from './dark/HiddenTicket'
+import { ModeSwitch } from './dark/parts'
 import { Choice, DecimalField, Help, Tip } from './Controls'
 import { Funding, useConnectWallet } from './Header'
 import { GetStarted } from './GetStarted'
@@ -16,8 +20,9 @@ import { OpenMarketAccount } from './OpenMarketAccount'
 import { InlineStopEditor, StopFields } from './PrivateStopEditor'
 import './Ticket.css'
 
-export function Ticket({ app }: { app: Shroud }) {
+export function Ticket({ app, dark }: { app: Shroud; dark: Dark }) {
   const connectWallet = useConnectWallet()
+  const mode = useTradeMode()
   const [shortcuts, setShortcuts] = useState(false)
   const { side, setSide, size, setSize, attach, setAttach, attachStop, orderStop, fill, notional, equity, marginUsed,
     liqAfter, immediateLiquidation, leverage, setLeverage, live, stop, pos, submitReason, busy, needsWallet, suggested } = app
@@ -57,9 +62,12 @@ export function Ticket({ app }: { app: Shroud }) {
       else return
       event.preventDefault()
     }
-    if (!app.onboarding.needed && !app.onboarding.openMarket) window.addEventListener('keydown', keydown)
+    if (mode === 'standard' && !app.onboarding.needed && !app.onboarding.openMarket) window.addEventListener('keydown', keydown)
     return () => window.removeEventListener('keydown', keydown)
-  }, [app, setSide, submitReason])
+  }, [app, setSide, submitReason, mode])
+
+  // Keyed by wallet: an account picked for one wallet never carries over to another.
+  if (mode === 'hidden') return <HiddenTicket key={app.owner?.toBase58()} app={app} dark={dark} />
 
   if (app.onboarding.needed) return <GetStarted key={app.owner?.toBase58()} app={app} />
   if (app.onboarding.openMarket) return <OpenMarketAccount key={app.owner?.toBase58()} app={app} />
@@ -86,6 +94,7 @@ export function Ticket({ app }: { app: Shroud }) {
           </Dialog.Root>
         </Heading>
         <div className="ticket-content">
+          <ModeSwitch />
           {suggested && <Text className="suggested-trade" size="1">Suggested first trade. Review the size and private stop before submitting.</Text>}
           {app.onboarding.awaitingCollateral && app.needsCollateral && <Text className="muted" size="1" role="status">Setup confirmed. Waiting for your collateral balance to refresh…</Text>}
           <SegmentedControl.Root className="trade-side" data-side={tradeSide} aria-label="Order side" value={String(side)} onValueChange={(next) => setSide(next === '0' ? 0 : 1)} size="2" radius="small">

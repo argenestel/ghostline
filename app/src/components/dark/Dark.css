@@ -1,51 +1,50 @@
-.dark { display: grid; gap: 16px; align-content: start; max-width: 1440px; width: 100%; margin: 0 auto; }
-.dark-intro { display: grid; gap: 6px; max-width: 760px; }
-.dark-intro p { margin: 0; }
-.dark-gate {
-  display: grid; justify-items: start; gap: 10px; max-width: 520px; padding: 24px;
-  border: 1px solid var(--rule); border-radius: var(--radius); background: var(--panel);
-}
-.dark-gate p { margin: 0; }
-.dark-grid { display: grid; grid-template-columns: 240px minmax(0, 1fr) 320px; gap: 16px; align-items: start; }
-@media (width < 1100px) { .dark-grid { grid-template-columns: minmax(0, 1fr); } }
+/* Hidden mode (Shroud Dark) inside the trade terminal: the order ticket, the Hidden tab, and their dialogs. */
+.ticket .mode-switch { width: 100%; height: 30px; flex: none; }
+.mode-switch :is(.rt-SegmentedControlItemLabelActive, .rt-SegmentedControlItemLabelInactive) { display: inline-flex; align-items: center; gap: 5px; }
+.ticket .mode-switch .rt-SegmentedControlItem[data-state='on'][value='hidden'],
+.mode-switch .rt-SegmentedControlItem[value='hidden'][data-state='on'] { color: var(--private); }
+.onboarding-content > .mode-switch { margin-bottom: 2px; }
+
+.hidden-ticket .ticket-heading .rt-Badge { gap: 4px; }
+.dark-field { display: grid; gap: 5px; }
+.dark-field .rt-SelectTrigger { width: 100%; }
+.dark-triggers { display: grid; grid-template-columns: repeat(2, minmax(0, 1fr)); gap: 8px; }
+.dark-gate { display: grid; justify-items: start; gap: 8px; padding: 14px; border: 1px solid var(--rule); border-radius: var(--radius); background: var(--ground); }
+.dark-gate p, .dark-gate h3 { margin: 0; }
+.dark-gate > svg { color: var(--private); }
+.dark-pending { min-height: 24px; }
+.hidden-position { display: grid; gap: 6px; padding: 8px 10px; border: 1px solid var(--cyan-a6); border-radius: var(--radius); background: var(--cyan-a2); }
+.hidden-footer > .rt-Button { display: inline-flex; gap: 6px; }
 
 .dark-label { display: block; color: var(--muted); text-transform: uppercase; letter-spacing: 0.04em; font-size: 11px; }
-.dark-accounts { display: grid; gap: 6px; }
-.dark-account {
-  display: grid; grid-template-columns: auto 1fr auto; gap: 8px; align-items: center; min-height: 40px; padding: 8px 10px;
-  text-align: left; font: inherit; font-size: 13px; color: var(--text); background: var(--panel);
-  border: 1px solid var(--rule); border-radius: var(--radius); cursor: pointer;
-}
-.dark-account:hover { border-color: var(--rule-strong); }
-.dark-account[aria-current] { border-color: var(--private); }
-.dark-account:focus-visible { outline: 2px solid var(--focus-8); outline-offset: 1px; }
-.dark-account-index { color: var(--muted); font-variant-numeric: tabular-nums; }
-.dark-wallet { margin-top: 8px; }
-
-.dark-main { display: grid; gap: 12px; min-width: 0; }
-.dark-card { display: grid; gap: 10px; padding: 16px; border: 1px solid var(--rule); border-radius: var(--radius); background: var(--panel); }
-.dark-card[aria-busy] { border-color: var(--private); }
-.dark-empty { justify-items: start; }
-.dark-stats { display: grid; grid-template-columns: repeat(auto-fill, minmax(130px, 1fr)); gap: 10px 16px; margin: 0; }
+.dark-stats { display: grid; grid-template-columns: repeat(auto-fill, minmax(84px, 1fr)); gap: 4px 10px; margin: 0; }
+.hidden-position .dark-stats { grid-template-columns: repeat(3, minmax(0, 1fr)); }
+.hidden-position .dark-stats dt { font-size: 11px; }
 .dark-stats dt, .dark-public dt { font-size: 12px; color: var(--muted); }
-.dark-stats dd { margin: 2px 0 0; font-size: 14px; font-variant-numeric: tabular-nums; }
-.dark-stats dd[data-tone='long'], .dark-pnl[data-tone='long'] { color: var(--long); }
-.dark-stats dd[data-tone='short'], .dark-pnl[data-tone='short'], .dark-last[data-tone='short'] { color: var(--short); }
-.dark-pnl { font-variant-numeric: tabular-nums; font-size: 12px; }
-.dark-last { margin: 0; }
-.dark-field { display: grid; gap: 4px; }
-.dark-ticket .rt-SegmentedControlRoot { min-width: 160px; }
+.dark-stats dd { margin: 1px 0 0; font-size: 13px; font-variant-numeric: tabular-nums; }
+.dark-stats dd[data-tone='long'] { color: var(--long); }
+.dark-stats dd[data-tone='short'] { color: var(--short); }
+.dark-warn { color: var(--amber-11); }
+.link-button { padding: 0; font: inherit; color: var(--private); background: none; border: 0; text-decoration: underline; text-underline-offset: 2px; cursor: pointer; }
+.link-button:focus-visible { outline: 2px solid var(--focus-8); outline-offset: 1px; }
 
-.dark-chain { display: grid; gap: 10px; padding: 16px; border: 1px dashed var(--rule-strong); border-radius: var(--radius); }
+.dark-funds { display: grid; gap: 10px; margin-top: 12px; }
+.dark-actions { display: flex; gap: 8px; flex-wrap: wrap; align-items: center; }
+.dark-chain { display: grid; gap: 10px; margin-top: 12px; }
 .dark-public { display: grid; gap: 6px; margin: 0; }
 .dark-public > div { display: flex; justify-content: space-between; gap: 12px; }
 .dark-public dd { margin: 0; font-size: 13px; text-align: right; }
 .dark-hidden { color: var(--private); font-family: var(--shroud-mono); }
 .dark-cipher { margin: 0; padding: 0; list-style: none; font-family: var(--shroud-mono); font-size: 11px; color: var(--muted); display: grid; gap: 2px; overflow-wrap: anywhere; }
-.dark-status { margin: 0; min-height: 18px; }
-.dark-warn { color: var(--amber-11); }
-/* 44 px touch targets on coarse pointers. */
+.hidden-positions .position-summary strong { display: inline-flex; align-items: center; gap: 5px; color: var(--private); }
+
+/* The order form spans the ticket's scroll area and pinned footer without adding a layout box. */
+.hidden-form { display: contents; }
+.hidden-footer #hidden-reason:empty { display: none; }
+
+/* 44 px touch targets on coarse pointers (inline links keep their line height). */
 @media (pointer: coarse) {
-  .dark-account { min-height: 44px; }
-  .dark .rt-Button, .dark-public a { min-height: 44px; display: inline-flex; align-items: center; }
+  .hidden-ticket .rt-Button, .dark-dialog .rt-Button, .hidden-positions .rt-Button { min-height: 44px; }
+  .ticket .mode-switch { height: 44px; }
 }
+.m-positions .hidden-positions { border-top: 1px solid var(--rule); margin-top: 8px; }

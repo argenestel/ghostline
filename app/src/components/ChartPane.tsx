@@ -35,7 +35,8 @@ const stored = <T,>(key: string, allowed: readonly T[], fallback: T): T => {
   } catch { return fallback }
 }
 
-export function ChartPane({ app, feedDegraded }: { app: Shroud; feedDegraded?: boolean }) {
+/** `hidden`: the terminal trades in hidden mode; `extra`: the wallet's own decrypted hidden position levels for this market. */
+export function ChartPane({ app, feedDegraded, hidden = false, extra }: { app: Shroud; feedDegraded?: boolean; hidden?: boolean; extra?: readonly Level[] }) {
   const [tf, setTfState] = useState<Timeframe>(() => stored('shroud.chart.tf', TIMEFRAMES.map(([timeframe]) => timeframe), 60))
   const [chartStyle, setStyleState] = useState<ChartStyle>(() => stored('shroud.chart.style', ['candles', 'line'] as const, 'candles'))
   const [showPublicStops, setShowPublicStops] = useState(false)
@@ -94,11 +95,13 @@ export function ChartPane({ app, feedDegraded }: { app: Shroud; feedDegraded?: b
       }
     }
     if (chartStopPrice) list.push({ price: chartStopPrice, label: `${revealed ? 'Revealed' : 'Private'} ${stopKind}`, kind: 'private', draggable: !!armedKey })
-    if (draftPrice && draftPrice > 0 && Number.isSafeInteger(draftPrice)) {
+    if (extra) list.push(...extra)
+    // The standard ticket's stop draft is not an order in hidden mode.
+    if (!hidden && draftPrice && draftPrice > 0 && Number.isSafeInteger(draftPrice)) {
       list.push({ price: draftPrice, label: `Private ${draftKind === 'sl' ? 'SL' : 'TP'} preview`, kind: 'preview', draggable: true })
     }
     return list
-  }, [entry, liq, natives, showPublicStops, venue.trader, chartStopPrice, stopKind, revealed, armedKey, draftPrice, draftKind])
+  }, [entry, liq, natives, showPublicStops, venue.trader, chartStopPrice, stopKind, revealed, armedKey, draftPrice, draftKind, extra, hidden])
 
   const dropStop = (kind: Level['kind'], price: number) => {
     const value = (price / MICRO).toFixed(market().priceDecimals)
@@ -146,6 +149,8 @@ export function ChartPane({ app, feedDegraded }: { app: Shroud; feedDegraded?: b
         {levels.some((level) => level.kind === 'exposed') && <span className={styles.publicKey}>Public stops</span>}
         {!!stopPrice && <span className={styles.privateKey}>{revealed ? 'Revealed trigger' : 'Your private stop'}</span>}
         {levels.some((level) => level.kind === 'preview') && <span className={styles.privateKey}>Private stop preview</span>}
+        {extra?.map((level) => <span key={level.label} className={level.kind === 'entry' ? styles.entryKey : level.kind === 'liq' ? styles.liquidationKey : styles.privateKey}
+          title="Your hidden position, decrypted in this browser. Not visible on-chain.">{level.label} {fmtPrice(level.price)}</span>)}
         <Link className={styles.attribution} color="gray" href="https://www.tradingview.com/" target="_blank" rel="noreferrer">Lightweight Charts™ © TradingView, Inc.</Link>
       </div>
     </section>

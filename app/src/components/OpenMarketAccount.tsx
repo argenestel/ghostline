@@ -7,6 +7,7 @@ import { market } from '../markets'
 import { withdrawableCents } from '../orderMath'
 import { DecimalField } from './Controls'
 import { Funding } from './Header'
+import { ModeSwitch } from './dark/parts'
 
 const amountFor = (value: string) => /^\d*\.?\d{0,6}$/.test(value) && Number.isSafeInteger(Math.round(Number(value) * MICRO)) ? Number(value) : 0
 
@@ -23,6 +24,7 @@ export function OpenMarketAccount({ app }: { app: Shroud }) {
   return <aside className="ticket new-market-panel" aria-labelledby="new-market-title">
     <Heading as="h2" size="3" id="new-market-title" className="ticket-heading">Open a {instrument.label} account</Heading>
     <div className="onboarding-content">
+      <ModeSwitch />
       <Text size="2" className="muted">Collateral is isolated per market. Fund this account to start trading.</Text>
       {moveRetry && <Text size="1" className="muted" role="status">The account is open, but collateral was not moved. Retry the move or continue to the order ticket.</Text>}
       {feeReason && <Text size="1" color="amber">{feeReason}</Text>}

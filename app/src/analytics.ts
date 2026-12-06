@@ -32,7 +32,8 @@ function trackVisit() {
 
 // A connected/funded wallet is counted once per UTC day, including sessions that span midnight.
 // The server dedupes wallets across tabs and sessions. Keep wallet keys only in memory here.
-export function trackWalletStep(name: 'connect' | 'starter' | 'funded', market: string, wallet: string, day = new Date().toISOString().slice(0, 10)) {
+/** `market` is omitted in hidden mode, where the market a wallet looks at could hint at its hidden position. */
+export function trackWalletStep(name: 'connect' | 'starter' | 'funded', market: string | undefined, wallet: string, day = new Date().toISOString().slice(0, 10)) {
   if (!isDevnet) return
   if (day !== walletStepDay) {
     walletStepDay = day

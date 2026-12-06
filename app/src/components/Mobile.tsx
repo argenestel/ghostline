@@ -2,6 +2,7 @@ import { useEffect, useRef, useState, type PointerEvent as ReactPointerEvent, ty
 import { Dialog, IconButton, Text } from '@radix-ui/themes'
 import { ArrowDownRight, ArrowUpRight, ChartCandlestick, ChevronLeft, ChevronRight, Ellipsis, EyeOff, Layers2, ListOrdered, ReceiptText, ShieldCheck, SquarePen, X } from 'lucide-react'
 import type { Shroud } from '../hooks/useShroud'
+import type { Dark } from '../hooks/useDark'
 import type { MarketStats } from '../marketApi'
 import { fmtPrice as px } from '../markets'
 import { Logo } from './Logo'
@@ -47,20 +48,23 @@ export function MobileTabBar({ tab, positions }: { tab: MobileTab; positions: nu
 }
 
 /** Long / Short above the tab bar; each opens the order ticket as a bottom sheet, set to that side. */
-export function TradeBar({ app, onTrade }: { app: Shroud; onTrade: (side: 0 | 1) => void }) {
+export function TradeBar({ app, hidden, onTrade }: { app: Shroud; hidden: boolean; onTrade: (side: 0 | 1) => void }) {
   const ready = !!app.mark
-  return <div className="m-tradebar" role="group" aria-label="Place an order">
+  // In hidden mode the buttons open the hidden ticket; the icon says so.
+  const Long = hidden ? EyeOff : ArrowUpRight
+  const Short = hidden ? EyeOff : ArrowDownRight
+  return <div className="m-tradebar" role="group" aria-label={hidden ? 'Place a hidden order' : 'Place an order'}>
     <button type="button" className="m-long" onClick={() => onTrade(0)}>
-      <ArrowUpRight size={17} aria-hidden="true" /> Long {ready && app.ask ? <span>{px(app.ask)}</span> : null}
+      <Long size={17} aria-hidden="true" /> Long {ready && app.ask ? <span>{px(app.ask)}</span> : null}
     </button>
     <button type="button" className="m-short" onClick={() => onTrade(1)}>
-      <ArrowDownRight size={17} aria-hidden="true" /> Short {ready && app.bid ? <span>{px(app.bid)}</span> : null}
+      <Short size={17} aria-hidden="true" /> Short {ready && app.bid ? <span>{px(app.bid)}</span> : null}
     </button>
   </div>
 }
 
 /** The order ticket in a bottom sheet: focus stays inside, Esc or a swipe down on the handle closes it. */
-export function TicketSheet({ app, open, onOpenChange }: { app: Shroud; open: boolean; onOpenChange: (open: boolean) => void }) {
+export function TicketSheet({ app, dark, open, onOpenChange }: { app: Shroud; dark: Dark; open: boolean; onOpenChange: (open: boolean) => void }) {
   const [drag, setDrag] = useState(0)
   const start = useRef<number | null>(null)
   const dragged = useRef(0)
@@ -93,13 +97,13 @@ export function TicketSheet({ app, open, onOpenChange }: { app: Shroud; open: bo
         <span aria-hidden="true" />
       </div>
       <Dialog.Close><IconButton className="m-sheet-close" size="2" variant="ghost" color="gray" aria-label="Close order ticket"><X size={18} /></IconButton></Dialog.Close>
-      <Ticket app={app} />
+      <Ticket app={app} dark={dark} />
     </Dialog.Content>
   </Dialog.Root>
 }
 
 const MORE_LINKS: [string, string, string, ReactNode][] = [
-  ['#dark', 'Dark', 'Perps where every position is encrypted', <EyeOff key="i" size={18} />],
+  ['#dark', 'Hidden mode', 'Trade with every position encrypted', <EyeOff key="i" size={18} />],
   ['#leaderboard', 'Leaderboard', 'Top traders by volume and PnL', <ListOrdered key="i" size={18} />],
   ['#proofs', 'Proofs', 'Zero-leak proofs of filled private stops', <ShieldCheck key="i" size={18} />],
   ['#trade/history', 'Trade history', 'Your fills across markets', <ReceiptText key="i" size={18} />],

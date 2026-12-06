@@ -62,6 +62,7 @@ Later:
 - [x] Program on devnet (new MXE, cluster 456): accounts, faucet, shared vault, one pending computation per account with timeout, keeper cooldown, withdraw approved in MPC then `claim` (callback size limit)
 - [x] Keeper: operator `dark` role, oldest-first checks within an hourly budget, ~5 min per account, clears stale pending, cranks claims
 - [x] App `#dark`: wallet-signature viewing key, accounts, encrypted orders, triggers, close, deposit, withdraw + claim, decrypted position (PnL, liquidation, leverage, free collateral), "what the chain sees"; retries an order once when a keeper check holds the account
+- [x] Hidden mode inside the trade terminal (replaces the separate `#dark` page, which now redirects): Standard / Hidden switch on the order ticket, auto-picked hidden account per market, post-order leverage and liquidation, Hidden tab in the bottom panel and phone Positions, decrypted levels on the chart in hidden mode only, own side state (nothing hidden goes to storage, URLs or analytics)
 - [x] `pnpm e2e:dark` on devnet; devnet smoke script (`onchain/shroud_dark/scripts/smoke.ts`); 5–7 s per computation
 - [ ] Localnet `arcium test` (blocked: host ufw drops Docker bridge → validator; needs `ufw allow from 172.20.0.0/16 to any port 8899:8900`)
 - [ ] Session key so orders do not need a wallet prompt each time (owner-delegated signer)

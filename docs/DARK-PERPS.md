@@ -116,6 +116,9 @@ The operator's opt-in `dark` role is the keeper (`onchain/ghostline_mxe/scripts/
    `arcium test`.
 3. Devnet: deploy as a new MXE on cluster 456, circuits hosted off-chain (hash-pinned), keeper in the operator,
    latency and cost measured.
-4. App: `#dark` terminal: key derivation, deposit, encrypted orders, decrypted position, triggers, "what the chain
-   sees" panel.
+4. App: key derivation, deposit, encrypted orders, decrypted position, triggers, "what the chain sees" panel. It now
+   lives in the trade terminal as hidden mode (Standard / Hidden switch on the order ticket, a Hidden tab with
+   every hidden account); `#dark` redirects there. In the browser, hidden state stays in memory: the order side, the
+   account picked and the decrypted views are never written to storage, URLs or analytics, and locking the viewing key
+   clears them. Decrypted levels are drawn on the chart only in hidden mode.
 5. Review, hardening, E2E.

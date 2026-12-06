@@ -1,5 +1,5 @@
-import { lazy, Suspense, useEffect, useState, useSyncExternalStore } from 'react'
-import { Callout, Link, Spinner } from '@radix-ui/themes'
+import { useEffect, useMemo, useRef, useState, useSyncExternalStore } from 'react'
+import { Callout, Link } from '@radix-ui/themes'
 import { useShroud } from './hooks/useShroud'
 import { ProofsView } from './pages/Board'
 import { LeaderboardView } from './pages/Season'
@@ -28,17 +28,28 @@ import { PublicRecords } from './components/PublicRecords'
 import { StopBook } from './components/StopBook'
 import { Trades } from './components/Trades'
 import { TradeHistory } from './components/TradeHistory'
+import { HiddenPositions } from './components/dark/HiddenPositions'
+import { hiddenCount, hiddenLevels } from './components/dark/helpers'
+import { useDark, type Dark } from './hooks/useDark'
+import { darkConfigured } from './dark'
+import { setHiddenSide, setTradeMode, useTradeMode, type TradeMode } from './tradeMode'
 
-const DarkView = lazy(() => import('./components/dark/DarkView'))
-const dark = <Suspense fallback={<Spinner />}><DarkView /></Suspense>
+const views = ['Trade', 'Leaderboard', 'Proofs'] as const
 
-const views = ['Trade', 'Dark', 'Leaderboard', 'Proofs'] as const
+/** `#dark` (the old Dark page) opens the trade terminal with the ticket in hidden mode. */
+function redirectDark() {
+  if (window.location.hash !== '#dark' || !darkConfigured) return
+  setTradeMode('hidden')
+  const phone = window.matchMedia('(width < 820px)').matches
+  window.history.replaceState(window.history.state, '', phone ? '#trade/ticket' : '#trade')
+}
+redirectDark()
 
 function getRoute() {
   const hash = window.location.hash
   const proof = proofRoute(hash)
   const trader = traderRoute(hash)
-  const view = hash === '#funnel' ? 'Funnel' : hash === '#dark' ? 'Dark' : proof ? 'Proofs' : hash === '#leaderboard' ? 'Leaderboard' : trader ? 'Trader' : 'Trade'
+  const view = hash === '#funnel' ? 'Funnel' : proof ? 'Proofs' : hash === '#leaderboard' ? 'Leaderboard' : trader ? 'Trader' : 'Trade'
   return { view, proof, hash, trader } as const
 }
 
@@ -53,12 +64,31 @@ const isCompact = () => window.matchMedia(marketColumnQuery).matches
 /** Remounts everything per market, so no state (venue accounts, stops, history, polls) crosses markets. */
 export default function App() {
   const market = useMarket()
-  return <Terminal key={market.symbol} />
+  // Hidden accounts span markets, so their state (and any computation in flight) lives above the per-market remount.
+  const mode = useTradeMode()
+  const dark = useDark(mode === 'hidden')
+  return <Terminal key={market.symbol} dark={dark} mode={mode} />
 }
 
-function Terminal() {
+function Terminal({ dark, mode }: { dark: Dark; mode: TradeMode }) {
   const app = useShroud()
   useAlerts(app)
+  const { slots: darkSlots, markets: darkMarkets } = dark
+  // Drawn only in hidden mode: a standard-mode screen (or screen share) shows no hidden levels.
+  const hiddenLines = useMemo(() => mode === 'hidden' ? hiddenLevels(dark, market()) : undefined,
+    // eslint-disable-next-line react-hooks/exhaustive-deps -- only the slots and market list feed the levels
+    [darkSlots, darkMarkets, mode])
+  // Switching to hidden mode with no standard position shows the Hidden tab (on a switch, not on every mount).
+  const { setTab, tab: openTab } = app
+  const standardPositions = app.positions.length
+  const shownMode = useRef(mode)
+  useEffect(() => {
+    if (shownMode.current === mode) return
+    shownMode.current = mode
+    if (mode === 'hidden' && openTab === 'positions' && !standardPositions) setTab('hidden')
+    if (mode === 'standard' && openTab === 'hidden') setTab('positions')
+    // eslint-disable-next-line react-hooks/exhaustive-deps -- on a mode switch only
+  }, [mode])
   const compact = useSyncExternalStore(subscribeToMarketColumn, isCompact)
   const { data, error } = useMarketStats()
   const { data: health } = useHealth(deploymentConfigured)
@@ -81,6 +111,7 @@ function Terminal() {
   useEffect(() => {
     const onHash = () => {
       if (window.location.hash === '#main') return
+      redirectDark()
       setRoute(getRoute())
       setSheet(false)
       window.scrollTo(0, 0)
@@ -105,24 +136,28 @@ function Terminal() {
         {view === 'Trade' && <DegradedBanner app={app} problems={degraded} indexerOffline={error} />}
         <Notices app={app} />
         <main id="main" tabIndex={-1} className="m-view" data-tab={tab}>
-          {view === 'Dark' ? <><MoreBack title="Dark" /><div className="m-page">{dark}</div></>
-            : view === 'Leaderboard' ? <><MoreBack title="Leaderboard" /><div className="m-page"><LeaderboardView app={app} /></div></>
+          {view === 'Leaderboard' ? <><MoreBack title="Leaderboard" /><div className="m-page"><LeaderboardView app={app} /></div></>
             : view === 'Trader' && trader ? <><MoreBack title="Trader" /><div className="m-page"><TraderProfile key={trader} app={app} wallet={trader} /></div></>
             : view === 'Proofs' ? <>{proof?.kind === 'list' && <MoreBack title="Proofs" />}<div className="m-page"><ProofsView app={app} route={proof} /></div></>
-            : tab === 'chart' ? <><ChartPane app={app} feedDegraded={feedDegraded} /><MarketBar app={app} stats={stats} indexerOnline={indexerOnline} heading={false} /></>
-            : tab === 'trade' ? <Ticket app={app} />
-            : tab === 'positions' ? <div className="m-positions"><Positions app={app} />{(app.live || app.stop) && <PrivateStopDetails app={app} />}</div>
+            : tab === 'chart' ? <><ChartPane app={app} feedDegraded={feedDegraded} hidden={mode === 'hidden'} extra={hiddenLines} /><MarketBar app={app} stats={stats} indexerOnline={indexerOnline} heading={false} /></>
+            : tab === 'trade' ? <Ticket app={app} dark={dark} />
+            : tab === 'positions' ? <div className="m-positions"><Positions app={app} />{(app.live || app.stop) && <PrivateStopDetails app={app} />}{dark.configured && <HiddenPositions dark={dark} />}</div>
             : panel ? <><MoreBack title="" panel={panel} /><div className={`m-panel m-panel-${panel}`}>{panels[panel]}</div></>
             : <MoreMenu />}
         </main>
-        {trading && <TradeBar app={app} onTrade={(side) => {
+        {trading && <TradeBar app={app} hidden={mode === 'hidden'} onTrade={(side) => {
+          if (mode === 'hidden') {
+            setHiddenSide(side)
+            setSheet(true)
+            return
+          }
           app.setSide(side)
           // Account setup has its own full-screen flow: show it in the Trade view rather than inside a sheet.
           if (app.onboarding.needed || app.onboarding.openMarket) window.location.hash = '#trade/ticket'
           else setSheet(true)
         }} />}
-        <MobileTabBar tab={tab} positions={app.positions.length} />
-        {trading && <TicketSheet app={app} open={sheet} onOpenChange={setSheet} />}
+        <MobileTabBar tab={tab} positions={app.positions.length + hiddenCount(dark)} />
+        {trading && <TicketSheet app={app} dark={dark} open={sheet} onOpenChange={setSheet} />}
         <ShareHost />
       </div>
     )
@@ -142,15 +177,15 @@ function Terminal() {
           <MarketBar app={app} stats={stats} indexerOnline={indexerOnline} />
           <Notices app={app} />
           <main id="main" tabIndex={-1} className="terminal" data-active-position={!!app.positions.length || app.live || undefined}>
-            <ChartPane app={app} feedDegraded={feedDegraded} />
+            <ChartPane app={app} feedDegraded={feedDegraded} hidden={mode === 'hidden'} extra={hiddenLines} />
             {!compact && <div className="desktop-book"><MarketColumn app={app} /></div>}
-            <Ticket app={app} />
-            <BottomTabs app={app} compact={compact} />
+            <Ticket app={app} dark={dark} />
+            <BottomTabs app={app} dark={dark} compact={compact} />
           </main>
         </>
       ) : (
         <main id="main" tabIndex={-1} className="secondary-view">
-          {view === 'Dark' ? dark : view === 'Leaderboard' ? <LeaderboardView app={app} /> : view === 'Trader' && trader ? <TraderProfile key={trader} app={app} wallet={trader} /> : <ProofsView app={app} route={proof} />}
+          {view === 'Leaderboard' ? <LeaderboardView app={app} /> : view === 'Trader' && trader ? <TraderProfile key={trader} app={app} wallet={trader} /> : <ProofsView app={app} route={proof} />}
         </main>
       )}
       <ShareHost />

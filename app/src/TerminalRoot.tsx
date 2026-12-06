@@ -37,7 +37,8 @@ export default function TerminalRoot() {
       </ConnectionProvider>
       {createPortal(
         <Theme asChild hasBackground={false}>
-          <div className="toast-portal"><Toaster theme="dark" position={mobile ? 'top-center' : 'bottom-right'} /></div>
+          <div className="toast-portal">{/* Desktop toasts sit top right, below the header, so they never cover the order ticket's submit button. */}
+          <Toaster theme="dark" position={mobile ? 'top-center' : 'top-right'} offset={mobile ? undefined : { top: 112, right: 16 }} /></div>
         </Theme>, document.body,
       )}
     </Theme>
