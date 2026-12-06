@@ -96,7 +96,12 @@ export function useDark(active = true) {
     if (!darkConfigured || (!active && !owner)) return
     let live = true
     if (awaiting.current.owner !== ownerKey) awaiting.current = { owner: ownerKey, byIndex: new Map() }
+    // One poll at a time: on a slow or rate-limited RPC a poll can outlast the interval, and if each new poll
+    // superseded the one in flight, none would ever land.
+    let inFlight = false
     const load = async () => {
+      if (inFlight) return
+      inFlight = true
       const request = ++generation.current
       try {
         const program = darkProgram(provider)
@@ -149,6 +154,8 @@ export function useDark(active = true) {
         for (const item of next) announce(item)
       } catch (e) {
         if (live && request === generation.current) setError(errText(e))
+      } finally {
+        inFlight = false
       }
     }
     void load()
