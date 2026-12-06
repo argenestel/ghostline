@@ -6,11 +6,13 @@ import { withdrawableCents } from '../orderMath'
 import { FAUCET_AMOUNT } from '../venue'
 import { trackWalletStep } from '../analytics'
 import { market as currentMarket } from '../markets'
+import { DARK_OPEN_SOL_MIN } from '../darkSession'
 import type { MarketAccount, ShroudEngine } from './useShroudEngine'
 
 export const DEVNET_FAUCET = 'https://faucet.solana.com'
-// Covers register + faucet + deposit, without requiring enough SOL to open a new private stop.
-const MANUAL_SOL_MIN = 0.006
+// Below this the wallet still needs SOL: it covers register + faucet + deposit on a standard market, and equally opening
+// a hidden account (its rent, the dUSDC token account, a first encrypted order), so neither path stalls between gates.
+const MANUAL_SOL_MIN = DARK_OPEN_SOL_MIN
 const REFUSALS: Record<string, string> = {
   already_claimed: 'This wallet already received its one-time starter SOL.',
   rate_limited: 'This internet connection has used its three grants for today.',

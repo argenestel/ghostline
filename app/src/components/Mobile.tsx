@@ -51,15 +51,14 @@ export function MobileTabBar({ tab, positions, hidden = false }: { tab: MobileTa
 /** Long / Short above the tab bar; each opens the order ticket as a bottom sheet, set to that side. */
 export function TradeBar({ app, hidden, onTrade }: { app: Shroud; hidden: boolean; onTrade: (side: 0 | 1) => void }) {
   const ready = !!app.mark
-  // In hidden mode the buttons open the hidden ticket; the icon says so.
-  const Long = hidden ? EyeOff : ArrowUpRight
-  const Short = hidden ? EyeOff : ArrowDownRight
-  return <div className="m-tradebar" role="group" aria-label={hidden ? 'Place a hidden order' : 'Place an order'}>
+  // In hidden mode the buttons open the hidden ticket; a visible tag says so (an icon alone reads as "hide").
+  const tag = hidden ? <em className="m-hidden-tag"><EyeOff size={11} aria-hidden="true" />Hidden</em> : null
+  return <div className="m-tradebar" role="group" aria-label={hidden ? 'Place a hidden order' : 'Place an order'} data-mode={hidden ? 'hidden' : undefined}>
     <button type="button" className="m-long" onClick={() => onTrade(0)}>
-      <Long size={17} aria-hidden="true" /> Long {ready && app.ask ? <span>{px(app.ask)}</span> : null}
+      {tag ?? <ArrowUpRight size={17} aria-hidden="true" />} Long {ready && app.ask ? <span>{px(app.ask)}</span> : null}
     </button>
     <button type="button" className="m-short" onClick={() => onTrade(1)}>
-      <Short size={17} aria-hidden="true" /> Short {ready && app.bid ? <span>{px(app.bid)}</span> : null}
+      {tag ?? <ArrowDownRight size={17} aria-hidden="true" />} Short {ready && app.bid ? <span>{px(app.bid)}</span> : null}
     </button>
   </div>
 }

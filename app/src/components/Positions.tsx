@@ -1,5 +1,5 @@
 import { useEffect, useState } from 'react'
-import { Badge, Button, Flex, IconButton, Table, Text, Tooltip } from '@radix-ui/themes'
+import { Button, Flex, IconButton, Table, Text, Tooltip } from '@radix-ui/themes'
 import { Layers2, Share2 } from 'lucide-react'
 import { isDevnet, MICRO } from '../config'
 import { fmtPrice as px, fmtSizeUnit, market as currentMarket, selectMarket } from '../markets'
@@ -81,11 +81,13 @@ export function Positions({ app }: { app: Shroud }) {
             <Table.Cell justify="end" data-label="PnL / ROE" className={tone}><span>{mark ? money(pnl) : '—'}</span><small className={tone}>{mark && entryMargin ? `${pnl < 0 ? '−' : '+'}${(Math.abs(pnl) / entryMargin * 100).toFixed(2)}%` : '—'}</small></Table.Cell>
             <Table.Cell justify="end" data-label="Liquidation" className={liq ? 'liquidation' : 'muted'}>{liq ? px(liq, instrument) : market ? 'None' : '—'}</Table.Cell>
             <Table.Cell data-label="Private stop" onClick={(event) => event.stopPropagation()}>
-              {changes.length ? <Badge color="cyan">{changes.some((change) => change?.kind === 'arming') ? 'Arming…' : 'Canceling…'}</Badge> : <PrivateStopEditor app={app} row={row}>
+              {/* The editor stays mounted while a change confirms, so an open popover (and its draft) survives a cancel made in it. */}
+              <PrivateStopEditor app={app} row={row}>
                 <Button size="1" type="button" color="cyan" variant="soft" aria-label={`${active ? 'Edit' : 'Add'} private stop · ${instrument.label}`}>
-                  {legs.length ? summary : active ? 'Replace ended stop' : 'Add TP / SL'}
+                  {changes.length ? changes.some((change) => change?.kind === 'arming') ? 'Arming…' : 'Canceling…'
+                    : legs.length ? summary : active ? 'Replace ended stop' : 'Add TP / SL'}
                 </Button>
-              </PrivateStopEditor>}
+              </PrivateStopEditor>
             </Table.Cell>
             <Table.Cell onClick={(event) => event.stopPropagation()}>
               <PositionActions key={`${trader.address}:${trader.sequence}:${active}`} app={app} row={row} share={isDevnet && mark ? {

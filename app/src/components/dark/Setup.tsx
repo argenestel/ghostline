@@ -2,6 +2,7 @@ import { Check, LoaderCircle } from 'lucide-react'
 import { isDevnet } from '../../config'
 import type { Dark } from '../../hooks/useDark'
 import type { Shroud } from '../../hooks/useShroud'
+import { DARK_ACCOUNT_RENT_SOL, DARK_OPEN_SOL_MIN } from '../../darkSession'
 import { hasPosition, tokens } from './helpers'
 
 type Step = { title: string; detail: string; done: boolean; loading?: boolean }
@@ -28,7 +29,8 @@ export function HiddenSetup({ app, dark }: { app: Shroud; dark: Dark }) {
     { title: 'Unlock your viewing key', detail: 'Sign a message: free, not a transaction.', done: !!dark.secret },
     {
       title: 'Open a hidden account', done: opened, loading: solLoading,
-      detail: solLoading ? 'Requesting starter SOL for fees. No signature needed.' : 'One encrypted position per account. Rent ≈ 0.006 SOL.',
+      detail: solLoading ? 'Requesting starter SOL for fees (limited per wallet and per day). No signature needed.'
+        : `One encrypted position per account. Rent ≈ ${DARK_ACCOUNT_RENT_SOL} SOL; keep ≈ ${DARK_OPEN_SOL_MIN} SOL for it, the dUSDC account and a first order.`,
     },
     ...(isDevnet ? [{ title: 'Get test dUSDC', detail: 'Free test dollars from the devnet faucet.', done: wallet > 0n }] : []),
     { title: 'Deposit', detail: `Move ${isDevnet ? 'dUSDC' : 'USDC'} into the hidden account${wallet > 0n ? ` (wallet ${tokens(wallet)})` : ''}. The amount is public.`, done: false },
@@ -41,9 +43,10 @@ export function HiddenSetup({ app, dark }: { app: Shroud; dark: Dark }) {
       <ol>
         {steps.map((step, index) => (
           <li key={step.title} data-done={step.done || undefined} aria-current={index === active ? 'step' : undefined}>
-            <span className="hidden-setup-icon" aria-label={step.done ? 'Complete' : undefined}>
-              {step.done ? <Check size={11} /> : step.loading && index === active ? <LoaderCircle className="onboarding-spin" size={11} /> : index + 1}
-            </span>
+            {step.done ? <span className="hidden-setup-icon" role="img" aria-label="Complete"><Check size={11} aria-hidden="true" /></span>
+              : step.loading && index === active ? <span className="hidden-setup-icon" role="img" aria-label="In progress"><LoaderCircle className="onboarding-spin" size={11} aria-hidden="true" /></span>
+              // The list numbers the steps for assistive technology already.
+              : <span className="hidden-setup-icon" aria-hidden="true">{index + 1}</span>}
             <span className="hidden-setup-title">{step.title}</span>
             {index === active && <span className="hidden-setup-detail">{step.detail}</span>}
           </li>

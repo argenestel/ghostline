@@ -1,7 +1,7 @@
 import type { ReactNode } from 'react'
 import './Panels.css'
 import { Badge, ScrollArea, Tabs, Text } from '@radix-ui/themes'
-import { EyeOff } from 'lucide-react'
+import { EyeOff, LockKeyhole } from 'lucide-react'
 import { TradeHistory } from './TradeHistory'
 import type { Shroud } from '../hooks/useShroud'
 import type { Dark } from '../hooks/useDark'
@@ -16,6 +16,8 @@ import { Trades } from './Trades'
 
 export function BottomTabs({ app, dark, compact }: { app: Shroud; dark: Dark; compact: boolean }) {
   const hidden = hiddenCount(dark)
+  // Counted like Positions (0 included) once known; a connected wallet's hidden positions are unknown until unlocked.
+  const hiddenKnown = !dark.owner || (!!dark.secret && !!dark.slots)
   const selected = !compact && (app.tab === 'book' || app.tab === 'trades') ? 'positions' : app.tab
   const wallet = app.owner?.toBase58()
   const panels: Partial<Record<Tab, ReactNode>> = {
@@ -31,7 +33,9 @@ export function BottomTabs({ app, dark, compact }: { app: Shroud; dark: Dark; co
       <Tabs.Root value={selected} onValueChange={(value) => app.setTab(value as Tab)} className="bottom-tabs">
         <ScrollArea className="tab-strip" scrollbars="horizontal" type="scroll">
           <Tabs.List size="1" color="gray" aria-label="Account and market views">
-            {dark.configured && <Tabs.Trigger value="hidden" className="tab-hidden"><EyeOff size={12} aria-hidden="true" />Hidden {hidden > 0 && <Text className="tab-count">{hidden}</Text>}</Tabs.Trigger>}
+            {dark.configured && <Tabs.Trigger value="hidden" className="tab-hidden"><EyeOff size={12} aria-hidden="true" />Hidden {hiddenKnown
+              ? <Text className="tab-count">{hidden}</Text>
+              : <Text className="tab-count" role="img" aria-label="locked"><LockKeyhole size={10} aria-hidden="true" /></Text>}</Tabs.Trigger>}
             <Tabs.Trigger value="positions">Positions <Text className="tab-count">{app.positions.length}</Text></Tabs.Trigger>
             {compact && <Tabs.Trigger value="trades">Trades</Tabs.Trigger>}
             <Tabs.Trigger value="stop">Private stop {app.live && <span role="img" aria-label="Live" className="live-dot" />}</Tabs.Trigger>

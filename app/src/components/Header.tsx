@@ -192,8 +192,9 @@ export function Notices({ app }: { app: Shroud }) {
   )
 }
 
-export function Funding({ app }: { app: Shroud }) {
-  if (!isDevnet || app.needsWallet || app.balance === null || app.balance >= 0.005) return null
+/** Ways to get devnet SOL, while the wallet holds less than `min` (what the next step needs). */
+export function Funding({ app, min = 0.005 }: { app: Shroud; min?: number }) {
+  if (!isDevnet || app.needsWallet || app.balance === null || app.balance >= min) return null
   return (
     <Flex justify="between" align="center" gap="2" className="funding" role="group" aria-label="Fund devnet wallet">
       <Tooltip content="Wallet balance. SOL covers transaction fees.">

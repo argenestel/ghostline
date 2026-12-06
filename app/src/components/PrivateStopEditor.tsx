@@ -4,7 +4,7 @@ import { MICRO, solFeeReason } from '../config'
 import { money } from '../format'
 import { stopStatusLabel } from '../ghost'
 import { usePositionStopDraft, type StopLegsDraft } from '../hooks/useOrderTicket'
-import { hasLiveStop, KEEPER_TOPUP, type MarketAccount } from '../hooks/useShroudEngine'
+import { hasCurrentStop, KEEPER_TOPUP, type MarketAccount } from '../hooks/useShroudEngine'
 import type { Shroud } from '../hooks/useShroud'
 import { fmtPrice as px } from '../markets'
 import { breakevenTrigger } from '../orderMath'
@@ -102,7 +102,8 @@ function EditorWithLocalDraft({ app, row, onDone }: EditorProps) {
 function Editor({ app, row, onDone, draft }: EditorProps & { draft: PositionDraft }) {
   const { trader, market, instrument } = row
   const [topUp, setTopUp] = useState(false)
-  const live = hasLiveStop(row)
+  // Only legs armed for this position count: a stale one is listed below and canceled with the update.
+  const live = hasCurrentStop(row)
   const breakeven = trader?.entry && market ? (breakevenTrigger(trader.entry, trader.baseLots > 0, market.halfSpreadBps, instrument.priceDecimals) / MICRO).toFixed(instrument.priceDecimals) : undefined
   const reason = app.busy ? 'Transaction pending.' : app.configured !== true ? (app.configured === null ? 'Checking private stop availability…' : 'Private stops are unavailable.')
     : row.stale ? 'Wait for a current mark.' : solFeeReason(app.balance) || draft.validation
@@ -112,16 +113,27 @@ function Editor({ app, row, onDone, draft }: EditorProps & { draft: PositionDraf
     const result = await app.armStops(row, draft.edits, draft.slip, topUp && app.canTopUpKeeper && arming)
     if (result?.signature) { draft.markSaved(); onDone?.() }
   }
+  // Legs the price rows can't show: fired ones (waiting for the close), unreadable ones, and stale ones.
+  const others = [
+    ...draft.fired.map((leg) => ({ leg, name: `${kindLabel(leg.kind!)} (leg ${leg.slot + 1})`,
+      text: `Fired at ${px(leg.trigger!.price, instrument)} (${leg.stop ? stopStatusLabel(leg.stop, app.slot).toLowerCase() : 'fired'}): the keeper closes the position at the next execution.` })),
+    ...draft.unreadable.map((leg) => ({ leg, name: `Leg ${leg.slot + 1}`,
+      text: `Encrypted stop (${leg.stop ? stopStatusLabel(leg.stop, app.slot).toLowerCase() : 'arming'}): this browser has no copy of its level.` })),
+    ...draft.stale.map((leg) => ({ leg, name: `Leg ${leg.slot + 1}`,
+      text: 'Armed for an earlier position: it can never execute and is canceled with your next update.' })),
+  ]
   return (
     <>
       {onDone && <Heading size="3">{live ? 'Edit private stop' : 'Add private stop'}</Heading>}
-      {draft.unreadable.map((leg) => leg.stop && (
-        <Flex key={leg.slot} justify="between" align="center" gap="2" className="stop-leg-unreadable">
-          <Text size="1" className="muted">Encrypted stop ({stopStatusLabel(leg.stop, app.slot).toLowerCase()}): this browser has no copy of its level.</Text>
-          <Button type="button" size="1" variant="ghost" color="gray" disabled={!!app.busy} onClick={() => void app.cancelStop(leg.stop!)}>Cancel</Button>
+      {others.map(({ leg, name, text }) => leg.stop && (
+        <Flex key={leg.slot} justify="between" align="center" gap="2" className="stop-leg-unreadable" data-slot={leg.slot}>
+          <Text size="1" className="muted"><strong>{name}</strong> · {text}</Text>
+          <Button type="button" size="1" variant="ghost" color="gray" disabled={!!app.busy} aria-label={`Cancel ${name.toLowerCase()} · ${instrument.label}`}
+            onClick={() => void app.cancelStop(leg.stop!)}>Cancel</Button>
         </Flex>
       ))}
       <StopFields draft={draft} referenceLabel="mark" breakeven={breakeven} />
+      {draft.slipChanged && <Text size="1" className="muted">The new slippage re-arms each leg this browser can read at its current level.</Text>}
       {app.canTopUpKeeper && arming && <Text as="label" size="1" className="reduce-only muted"><Checkbox size="1" color="gray" checked={topUp} onCheckedChange={(value) => setTopUp(value === true)} /> Add {KEEPER_TOPUP} SOL to in-tab keeper</Text>}
       <Button type="button" data-stop-submit color="cyan" size="1" disabled={!!reason || unchanged} onClick={() => void submit()}>
         {app.busy ? 'Transaction pending…' : live ? 'Update private stop' : 'Arm private stop'}

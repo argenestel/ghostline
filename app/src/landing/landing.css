@@ -63,6 +63,11 @@
 /* Hidden trading leads: an eyebrow, the encrypted fields, then the primary action and the Standard alternative. */
 .sl-eyebrow { display: inline-flex; align-items: center; gap: 7px; margin-bottom: 16px; color: var(--shroud-private); font: 560 .8125rem/1.3 var(--shroud-font); letter-spacing: .01em; }
 .sl-hero-deck { max-width: 430px; }
+/* What stays public, right under the claim it qualifies. */
+.sl-hero-deck:has(+ .sl-hero-note) { margin-bottom: 10px; }
+.sl-hero-note { max-width: 430px; margin: 0 0 24px; color: var(--shroud-muted); font-size: .8125rem; line-height: 1.45; }
+.sl-hero-note a { color: var(--sl-copy); text-decoration: underline; text-underline-offset: 2px; white-space: nowrap; }
+.shroud-landing .sl-hero-note a:hover { color: var(--shroud-private); }
 .sl-sealed { display: grid; gap: 7px; margin-bottom: 26px; }
 .sl-sealed-label { color: var(--shroud-muted); font-size: .75rem; }
 .sl-sealed ul { display: flex; flex-wrap: wrap; gap: 6px; }
@@ -223,6 +228,7 @@
   .sl-nav-layout .sl-brand { font-size: 22px; }
   .sl-hero h1 { font-size: clamp(43px, 10.5vw, 72px); }
   .sl-hero-deck { max-width: 340px; margin-block: 18px 22px; }
+  .sl-hero-note { max-width: 340px; margin-bottom: 20px; }
   .sl-bar-inner { grid-template-columns: minmax(0, 1fr) auto; gap: 7px 8px; padding-block: 10px; }
   .sl-ticker { padding: 0; border: none; grid-column: 1; grid-row: 2; }
   .sl-ticker-label { grid-column: 1; grid-row: 1; }

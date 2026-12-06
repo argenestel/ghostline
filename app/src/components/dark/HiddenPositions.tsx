@@ -5,7 +5,7 @@ import { isDevnet } from '../../config'
 import { fmtPrice, market as currentMarket, MARKETS, selectMarket } from '../../markets'
 import { ORDER, PENDING_KIND } from '../../dark'
 import { equity, leverage, liquidationPrice, notional, pnl } from '../../darkMath'
-import { requestHiddenAccount, setTradeMode } from '../../tradeMode'
+import { requestHiddenAccount, setTradeMode, useTradeMode } from '../../tradeMode'
 import type { Dark, DarkSlot } from '../../hooks/useDark'
 import { ChainView, FundsDialog } from './parts'
 import { FAUCET, hasPosition, priceOf, signedUsd, slotLabel, tokens, units, usd } from './helpers'
@@ -18,6 +18,17 @@ function tradeFrom(slot: DarkSlot) {
   if (hasPosition(view) && MARKETS[view.market]) selectMarket(MARKETS[view.market].symbol)
   // On a phone the ticket is its own view.
   if (window.matchMedia('(width < 820px)').matches) window.location.hash = '#trade/ticket'
+}
+
+/** Brings the hidden order ticket into view (its own view on a phone) and focuses `selector` in it. */
+function focusTicket(selector: string) {
+  setTradeMode('hidden')
+  if (window.matchMedia('(width < 820px)').matches) window.location.hash = '#trade/ticket'
+  window.setTimeout(() => {
+    const target = document.querySelector<HTMLElement>(selector)
+    target?.scrollIntoView({ block: 'nearest' })
+    target?.focus()
+  }, 60)
 }
 
 /** What an account holds now: equity at the mark (with deposits not yet credited), or null if unknown. */
@@ -47,6 +58,8 @@ export function HiddenPositions({ dark }: { dark: Dark }) {
       <EyeOff size={20} aria-hidden="true" />{title}<small>{detail}</small>{action}
     </Text>
   )
+  // With the ticket already in hidden mode, a "switch to hidden" button would do nothing: point at the next step instead.
+  const hiddenMode = useTradeMode() === 'hidden'
   const tradeHidden = <Button type="button" size="1" mt="2" variant="soft" onClick={() => setTradeMode('hidden')}><EyeOff size={13} aria-hidden="true" />Trade hidden</Button>
   if (!dark.configured) return empty('Hidden mode is not available here', 'The hidden venue is not deployed on this network.')
   if (!dark.owner) return empty('No hidden positions', 'Connect a wallet to see your hidden positions.')
@@ -55,9 +68,19 @@ export function HiddenPositions({ dark }: { dark: Dark }) {
       dark.canSign ? <Button type="button" size="1" mt="2" onClick={dark.unlock}>Sign to unlock</Button> : undefined)
   }
   if (!dark.slots) return empty('Loading hidden positions…', '')
-  if (!opened.length) return empty('No hidden accounts yet', 'Switch the order ticket to Hidden to open one.', tradeHidden)
+  if (!opened.length) {
+    return hiddenMode
+      ? empty('No hidden accounts yet', 'Open one in the order ticket.',
+        <Button type="button" size="1" mt="2" variant="soft" onClick={() => focusTicket('.hidden-ticket .dark-gate .rt-Button')}>Go to the order ticket</Button>)
+      : empty('No hidden accounts yet', 'Switch the order ticket to Hidden to open one.', tradeHidden)
+  }
   if (!shown.length) {
-    return empty('No hidden positions', `${opened.length} empty hidden account${opened.length === 1 ? '' : 's'}. Deposit and trade from the order ticket in Hidden mode.`, tradeHidden)
+    const count = `${opened.length} empty hidden account${opened.length === 1 ? '' : 's'}.`
+    const target = opened.find((slot) => !slot.foreignKey)
+    return hiddenMode
+      ? empty('No hidden positions', `${count} Deposit ${isDevnet ? 'dUSDC' : 'USDC'}, then trade from the order ticket.`,
+        target && <FundsDialog dark={dark} slot={target} trigger={<Button type="button" size="1" mt="2" variant="soft">Deposit to account #{target.index + 1}</Button>} />)
+      : empty('No hidden positions', `${count} Deposit and trade from the order ticket in Hidden mode.`, tradeHidden)
   }
   let total = 0n
   let upnl = 0n

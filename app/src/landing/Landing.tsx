@@ -98,7 +98,8 @@ function HiddenTransparency() {
           <p>Privacy rests on Arcium MPC: it holds as long as at least one MPC node is honest. Devnet only, with test funds.</p>
           <HiddenLink>Open a hidden position</HiddenLink>
         </div>
-        <table className="sl-exposure" aria-labelledby="exposure-title">
+        <table className="sl-exposure">
+          <caption className="sl-sr-only">What the chain shows for a public account and a hidden account, field by field</caption>
           <thead><tr><th scope="col">Field · example</th><th scope="col">Public account</th><th scope="col">Hidden account</th></tr></thead>
           <tbody>
             {exposure.map(([field, open, hidden]) => (
@@ -208,7 +209,7 @@ export default function Landing() {
           <div className="sl-wrap sl-final-inner">
             <div>
               <h2 id="final-title">Open your first hidden position</h2>
-              <p>Connect a devnet wallet to receive starter SOL for fees, then claim test dUSDC in the terminal. Test funds only.</p>
+              <p>Connect a devnet wallet to receive about 0.04 SOL of starter SOL for fees (one grant per wallet, while the daily allowance lasts; otherwise use the devnet faucet), then claim test dUSDC in the terminal. Test funds only.</p>
             </div>
             <HiddenLink>Get test funds and trade hidden</HiddenLink>
           </div>

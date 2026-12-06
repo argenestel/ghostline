@@ -179,7 +179,7 @@ async function keeper(keeperKp: Keypair) {
   const venue = getPaperPerpsProgram(p);
   const marketAddresses = MARKETS.map((m) => getMarketAddress(venue.programId, m.symbol));
   const config = getConfigAddress(ghost.programId);
-  const settings = await ghost.account.config.fetch(config);
+  let settings = await ghost.account.config.fetch(config);
   const inflight = new Set<string>();
   const heartbeat = new Map<string, number>();
   const stopRetries = new Map<string, { action: string; delayMs: number; retryAt: number }>();
@@ -230,6 +230,8 @@ async function keeper(keeperKp: Keypair) {
   for (;;) {
     tick++;
     try {
+      // Cooldown and timeouts can be changed by the admin: refresh them about every 5 minutes.
+      if (tick % 100 === 0) settings = await ghost.account.config.fetch(config);
       const [marketAccounts, stops, slotNum] = await Promise.all([
         venue.account.market.fetchMultiple(marketAddresses),
         getGhostStops(ghost),
@@ -304,14 +306,23 @@ async function keeper(keeperKp: Keypair) {
           // Proofs share a counter, so serialize this keeper's writes to it.
           if (executing) continue;
           const execution = run(key, "execute", async () => {
-            const cfg = await ghost.account.config.fetch(config);
-            return ghost.methods.executeFired()
-              .accountsPartial({
-                payer: keeperKp.publicKey, config, market, trader: s.trader, stop: publicKey,
-                delegate, proof: getProofAddress(ghost.programId, cfg.proofCount),
-                venueProgram: venue.programId,
-              })
-              .rpc(OPTS);
+            // Another keeper (or a browser) can take the same proof index first: retry once with a fresh count.
+            for (let attempt = 0; ; attempt++) {
+              const cfg = await ghost.account.config.fetch(config);
+              try {
+                return await ghost.methods.executeFired()
+                  .accountsPartial({
+                    payer: keeperKp.publicKey, config, market, trader: s.trader, stop: publicKey,
+                    delegate, proof: getProofAddress(ghost.programId, cfg.proofCount),
+                    venueProgram: venue.programId,
+                  })
+                  .rpc(OPTS);
+              } catch (e) {
+                const now = await ghost.account.ghostStop.fetchNullable(publicKey);
+                if (now && now.status !== FIRED) return null; // someone else executed or retired it
+                if (attempt > 0 || !/already in use|custom program error: 0x0\b/i.test(errText(e))) throw e;
+              }
+            }
           }, true);
           if (execution) {
             executing = true;
@@ -324,7 +335,9 @@ async function keeper(keeperKp: Keypair) {
         const mark = m.markPrice.toNumber();
         const low = s.lowCheckedMark.toNumber(), high = s.highCheckedMark.toNumber();
         const beyondBps = s.checks === 0 ? Infinity : Math.max(0, (low - mark) / low, (mark - high) / high) * 10_000;
-        const last = heartbeat.get(key) ?? 0;
+        // After a restart, age the heartbeat from the last on-chain check (~400 ms a slot), so every armed stop isn't
+        // checked at once.
+        const last = heartbeat.get(key) ?? Date.now() - Math.max(0, slot.sub(s.lastCheckSlot).toNumber()) * 400;
         const since = Date.now() - last;
         // A check only matters once the mark leaves the range already proven safe. Small new extremes wait up to a
         // minute (each check costs ~0.0018 SOL), so a trigger can be confirmed up to ~8 bps late; heartbeat is a backstop.
@@ -633,11 +646,12 @@ async function main() {
       const venue = getPaperPerpsProgram(provider(admin));
       const ghost = getGhostlineProgram(provider(admin));
       // Standard setup (trader, faucet claim, token accounts, a private stop) plus the hidden path, which new visitors
-      // see first: a hidden account, its dUSDC token account and about four encrypted orders (~0.0013 SOL each).
+      // see first: a hidden account, its dUSDC token account and a few encrypted orders (budgeted at ~0.003 SOL each).
       const darkAccountSize = getDarkProgram(provider(admin)).account.darkAccount.size;
+      const stopSize = ghost.account.ghostStop.size; // two slots: take-profit and stop-loss
       await funding.init([venue.account.trader.size, venue.account.faucetClaim.size,
-        SPL_TOKEN_ACCOUNT_SIZE, SPL_TOKEN_ACCOUNT_SIZE, ghost.account.ghostStop.size, 0, // 0: the wallet minimum
-        darkAccountSize, SPL_TOKEN_ACCOUNT_SIZE], 4 * 1_300_000);
+        SPL_TOKEN_ACCOUNT_SIZE, SPL_TOKEN_ACCOUNT_SIZE, stopSize, stopSize, 0, // 0: the wallet minimum
+        darkAccountSize, SPL_TOKEN_ACCOUNT_SIZE], 3 * 3_000_000);
       tasks.push(startApi(connection, { port: Number(process.env.PORT ?? 8787), dataDir: DATA_DIR, pace: PACE, funding }));
     }
     tasks.push((async () => {

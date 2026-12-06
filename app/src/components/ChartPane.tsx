@@ -1,6 +1,6 @@
 import { Component, lazy, Suspense, useEffect, useMemo, useState, type ReactNode } from 'react'
 import { IconButton, Link, Popover, SegmentedControl, Tooltip } from '@radix-ui/themes'
-import { ChartCandlestick, ChartLine, ChartNoAxesColumnIncreasing, Eye, EyeOff } from 'lucide-react'
+import { ChartCandlestick, ChartLine, ChartNoAxesColumnIncreasing, Eye, EyeOff, GripHorizontal } from 'lucide-react'
 import type { ChartStyle } from '../Chart'
 
 // The charting library is its own chunk, so the ticket and market bar paint before it loads.
@@ -63,7 +63,9 @@ export function ChartPane({ app, feedDegraded, hidden = false, extra }: { app: S
   const entry = pos ? me?.entry : null
   // Live legs of the position with a level this browser knows (or one revealed by firing).
   const shown = legs.filter((leg) => leg.live && leg.matches && leg.trigger && leg.kind)
-  const editable = ticketReady && !stopPending ? shown.filter((leg) => !leg.trigger?.revealed && leg.stop && (leg.stop.status === 1 || leg.stop.status === 2)) : []
+  // The editable leg doesn't depend on a change confirming elsewhere: that would orphan an open edit and drop its draft.
+  // A new drag waits until the change lands; an open edit keeps its handle (the popover's anchor).
+  const editable = ticketReady ? shown.filter((leg) => !leg.trigger?.revealed && leg.stop && (leg.stop.status === 1 || leg.stop.status === 2)) : []
   const dragLeg = editable.find((leg) => leg.kind === 'sl') ?? editable[0]
   const dragKind = dragLeg?.kind ?? null
   const armedKey = dragLeg?.stop ? `${venue.trader.toBase58()}:${dragLeg.stop.createdSlot}:${dragLeg.slot}` : null
@@ -86,11 +88,14 @@ export function ChartPane({ app, feedDegraded, hidden = false, extra }: { app: S
   const draftLeg = dragKind ? positionStop.legs[dragKind] : null
   // While editing, the dragged line follows the trigger being typed or picked; it falls back to the dropped price when invalid.
   const lines = shown.map((leg) => ({
+    slot: leg.slot,
     price: activeEdit && leg === dragLeg ? (draftLeg?.valid ? draftLeg.price : activeEdit.droppedPrice ?? leg.trigger!.price) : leg.trigger!.price,
     label: `${leg.trigger!.revealed ? 'Revealed' : 'Private'} ${leg.kind === 'tp' ? 'TP' : 'SL'}`,
-    draggable: leg === dragLeg,
+    revealed: leg.trigger!.revealed,
+    kind: leg.kind!,
+    draggable: leg === dragLeg && (!stopPending || !!activeEdit),
   }))
-  const linesKey = lines.map((line) => `${line.price}:${line.label}:${line.draggable}`).join('|')
+  const linesKey = lines.map((line) => `${line.slot}:${line.price}:${line.label}:${line.draggable}`).join('|')
   const previewKey = previews.map((leg) => `${leg.kind}:${leg.price}`).join('|')
   const levels = useMemo(() => {
     const list: Level[] = []
@@ -104,7 +109,7 @@ export function ChartPane({ app, feedDegraded, hidden = false, extra }: { app: S
       }
     }
     // The draggable line goes first: the chart edits the first draggable level.
-    for (const line of [...lines].sort((a, b) => Number(b.draggable) - Number(a.draggable))) list.push({ ...line, kind: 'private' })
+    for (const line of [...lines].sort((a, b) => Number(b.draggable) - Number(a.draggable))) list.push({ price: line.price, label: line.label, draggable: line.draggable, kind: 'private' })
     if (extra) list.push(...extra)
     // The standard ticket's stop draft is not an order in hidden mode.
     if (!hidden) {
@@ -117,7 +122,7 @@ export function ChartPane({ app, feedDegraded, hidden = false, extra }: { app: S
   const dropStop = (kind: Level['kind'], price: number) => {
     const value = (price / MICRO).toFixed(market().priceDecimals)
     if (kind === 'preview' && previewKind) draft?.setText(previewKind, value)
-    if (kind === 'private' && armedKey && dragKind) {
+    if (kind === 'private' && armedKey && dragKind && (!stopPending || activeEdit)) {
       const snapshot = activeEdit ? activeEdit.snapshot : positionStop.snapshot()
       positionStop.setText(dragKind, value)
       setEditingStop({ key: armedKey, droppedPrice: price, snapshot })
@@ -158,7 +163,11 @@ export function ChartPane({ app, feedDegraded, hidden = false, extra }: { app: S
         {!!entry && <span className={styles.entryKey}>Entry {fmtPrice(entry)}</span>}
         {!!liq && <span className={styles.liquidationKey}>Liquidation {fmtPrice(liq)}</span>}
         {levels.some((level) => level.kind === 'exposed') && <span className={styles.publicKey}>Public stops</span>}
-        {lines.map((line) => <span key={line.label} className={styles.privateKey}>{line.label.startsWith('Revealed') ? `Revealed ${line.label.slice(9)}` : `Your private ${line.label.slice(8)}`}</span>)}
+        {/* The chart has one handle: it moves the stop-loss when there is one, else the take-profit. */}
+        {lines.map((line) => <span key={line.slot} className={styles.privateKey}
+          title={line.draggable ? 'Drag its handle on the chart to edit' : line.revealed ? 'Fired: the level is public now' : 'Edit it from Positions or the order ticket'}>
+          {line.revealed ? 'Revealed' : 'Your private'} {line.kind === 'tp' ? 'TP' : 'SL'} {fmtPrice(line.price)}{line.draggable && <GripHorizontal size={12} aria-label="draggable" />}
+        </span>)}
         {levels.some((level) => level.kind === 'preview') && <span className={styles.privateKey}>Private stop preview</span>}
         {extra?.map((level) => <span key={level.label} className={level.kind === 'entry' ? styles.entryKey : level.kind === 'liq' ? styles.liquidationKey : styles.privateKey}
           title="Your hidden position, decrypted in this browser. Not visible on-chain.">{level.label} {fmtPrice(level.price)}</span>)}

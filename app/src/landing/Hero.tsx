@@ -44,7 +44,8 @@ export function Hero({ quotes }: { quotes: Map<string, Quote> }) {
           <div className="sl-hero-copy">
             <p className="sl-eyebrow"><EyeOff size={14} aria-hidden="true" />Hidden perps on Solana</p>
             <h1 id="hero-title">Positions only<br /> you can see</h1>
-            <p className="sl-hero-deck">Your market, side, size, stops and PnL are encrypted with Arcium MPC. Nobody can hunt your liquidation or copy your trade.</p>
+            <p className="sl-hero-deck">Your market, side, size, stops and PnL are encrypted with Arcium MPC. Nobody can see your position to hunt your liquidation or copy your trade.</p>
+            <p className="sl-hero-note">Your wallet, deposit and withdrawal amounts, and when you send orders stay public. <a href="#transparency">What the chain sees</a></p>
             <div className="sl-sealed" role="group" aria-label="Encrypted on-chain">
               <span className="sl-sealed-label">Encrypted on-chain</span>
               <ul>{ENCRYPTED_FIELDS.map((field) => <li key={field}>{field}</li>)}</ul>

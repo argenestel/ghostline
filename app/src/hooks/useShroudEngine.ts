@@ -5,7 +5,7 @@ import { notifications, transactionLink } from '../notifications'
 import { connection, loadKeeperKey, makeKeeperProvider, makeWalletProvider, readonlyProvider } from '../wallet'
 import { ataOf, FAUCET_AMOUNT, marketPda, Venue, liqPrice, type MarketState, type NativeStopState, type TraderState } from '../venue'
 import { Ghost, loadReceipt, forgetReceipt, discardLegacyReceipts, fireExpired, configPda, boundCompDef, hex, type GhostStopState, type ProofState } from '../ghost'
-import { assignSlots, buildLegs, kindLabel, kindShort, legOf, LIVE, pendingStopsAt, sameChanges, SLOTS, stopMatches, type StopChanges, type StopKind, type StopLeg } from '../stopLegs'
+import { buildLegs, isCurrentLeg, kindLabel, kindShort, LIVE, pendingStopsAt, planStopUpdate, sameChanges, SLOTS, stopMatches, type LegEdit, type StopChanges, type StopLeg } from '../stopLegs'
 import { loadArcium } from '../arcium'
 import { API_BASE, deploymentConfigured, isDevnet, LOTS_PER_UNIT, MICRO, ORDER_SOL_MIN, solFeeReason, units } from '../config'
 import { appendHistory, loadHistory, mergeHistory, saveHistory, seedHistory, seedReference } from '../history'
@@ -31,13 +31,14 @@ export type MarketAccount = Omit<PublicMarket, 'address'> & {
   venue: Venue; ghost: Ghost; trader: TraderState | null; stops: (GhostStopState | null)[]; legs: StopLeg[]; walletTokens: number; pending?: PendingPosition
 }
 export const hasLiveStop = (row: MarketAccount) => row.legs.some((leg) => leg.live)
+/** Whether a leg protects the row's current position (an arm in flight, or a live stop armed for it). */
+export const hasCurrentStop = (row: MarketAccount) => row.legs.some((leg) => isCurrentLeg(leg, row.trader, row.ghost.delegate))
 const changesAt = (pending: PendingPosition, stops: readonly (GhostStopState | null)[], now: number) =>
   now >= pending.expires ? undefined : pendingStopsAt(pending.stops, stops)
 /** The stop to summarize when one is needed: the first live leg, else the latest account. */
 export const primaryStop = (legs: readonly StopLeg[]) => legs.find((leg) => leg.live && leg.stop)?.stop
   ?? legs.map((leg) => leg.stop).filter((stop) => !!stop).sort((a, b) => b.createdSlot - a.createdSlot)[0] ?? null
-/** A request to arm `price` as a take-profit or stop-loss; a null price removes that leg. */
-export type LegEdit = { kind: StopKind; price: number | null }
+export type { LegEdit }
 /** A leg of the selected market's private stop and what anyone may do with it now. */
 export type LegState = StopLeg & { matches: boolean; pendingTimedOut: boolean; canCheck: boolean; canRetire: boolean; canExecute: boolean; fired: boolean }
 /** Instructions that cancel every live leg of `row`, the pending changes they make, and the receipt cleanup to run once they land. */
@@ -177,7 +178,8 @@ export function useShroudEngine() {
   const completedScans = useRef(new Set<typeof SCAN_SOURCES[number]>())
   const proofRefreshPending = useRef(false)
   const previousStops = useRef<(GhostStopState | null)[] | null>(null)
-  const requested = useRef<{ key: string; at: number } | null>(null)
+  /** The last automatic keeper request per stop and action, so the two legs' requests don't reset each other's dedup. */
+  const requested = useRef(new Map<string, { request: string; at: number }>())
   const keeperRetries = useRef(new Map<string, KeeperRetry>())
   const lastMarkSlot = useRef<number | null>(null)
   const collateralMints = useRef(new Map<string, MarketState['mint']>())
@@ -193,7 +195,7 @@ export function useShroudEngine() {
     let scanning = false
     let targetedScan = false
     let lastAppliedSlot = 0
-    requested.current = null
+    requested.current.clear()
     previousStops.current = null
     discardLegacyReceipts()
 
@@ -462,11 +464,13 @@ export function useShroudEngine() {
     const key = `${keeperStopKey(stop)}:${action}`
     const requestKey = `${key}:${stop.status}:${stop.checks}`
     const at = Date.now()
+    const last = requested.current.get(key)
     if (automatic && (
       at < (keeperRetries.current.get(key)?.retryAt ?? 0) ||
-      (requested.current?.key === requestKey && at - requested.current.at < KEEPER_RETRY_MIN_MS)
+      (last?.request === requestKey && at - last.at < KEEPER_RETRY_MIN_MS)
     )) return
-    requested.current = { key: requestKey, at }
+    for (const [item, { at: since }] of requested.current) if (at - since >= KEEPER_RETRY_MIN_MS) requested.current.delete(item)
+    requested.current.set(key, { request: requestKey, at })
     return run(label, async () => {
       try {
         const signature = await submit()
@@ -616,14 +620,9 @@ export function useShroudEngine() {
       const below = kind === 'tp' ? !long : long
       if (below ? price >= row.market.mark : price <= row.market.mark) return reject(`${kindLabel(kind)} must be ${below ? 'below' : 'above'} ${px(row.market.mark, instrument)}.`)
     }
-    const removed = edits.flatMap(({ kind, price }) => price === null ? [legOf(rowLegs, kind)].filter((leg) => !!leg) : [])
-    if (!arms.length && !removed.length) return reject('Nothing to update.')
-    // Slots canceled in this transaction are free for the new legs.
-    const remaining = rowLegs.map((leg) => removed.includes(leg) ? { ...leg, live: false } : leg)
-    const slots = assignSlots(remaining, arms.map(({ kind }) => kind))
-    if (!slots) return reject('Both stop slots hold stops this browser cannot read. Cancel one first.')
-    const replaced = arms.flatMap(({ kind }) => remaining.filter((leg) => leg.slot === slots[kind] && leg.live))
-    const canceled = [...removed, ...replaced]
+    const plan = planStopUpdate(rowLegs, trader, ghost.delegate, edits)
+    if (plan.error !== undefined) return reject(plan.error)
+    const { slots, removed, replaced, canceled } = plan
     const label = [
       arms.length ? `${replaced.length ? 'Updated' : 'Armed'} private ${arms.map(({ kind }) => kindShort(kind)).join(' + ')}` : '',
       removed.length ? `${arms.length ? 'removed' : 'Removed private'} ${removed.map((leg) => kindShort(leg.kind!)).join(' + ')}` : '',
@@ -638,7 +637,7 @@ export function useShroudEngine() {
       for (const leg of canceled) if (leg.stop) forgetReceipt(leg.stop)
       armed?.save()
       const changes: StopChanges = {}
-      for (const leg of removed) changes[leg.slot] = { kind: 'canceling' }
+      for (const leg of canceled) changes[leg.slot] = { kind: 'canceling' }
       for (const leg of armed?.armed ?? []) changes[leg.slot] = { kind: 'arming', price: leg.price, isTp: leg.isTp, ctHash: leg.ctHash }
       setPending(trader, undefined, changes)
       return signature
@@ -669,12 +668,16 @@ export function useShroudEngine() {
     const retire = () => ghost.retire(stop)
     return isDevnet ? runKeeper(stop, 'retire', label, retire) : run(label, retire)
   }
-  /** Cancel one leg. The other leg and Shroud's close permission stay as they are. */
+  /**
+   * Cancel one leg, in any market. The other leg and Shroud's close permission stay as they are. Canceling a leg that
+   * has meanwhile ended is a no-op on chain.
+   */
   const cancelStop = (stop: GhostStopState) => {
-    const leg = legOfStop(stop)
-    return run(`Canceled private ${leg?.kind ? kindShort(leg.kind) : 'stop'}`, async () => {
-      const signature = await ghost.cancel(stop)
-      if (me && leg) setPending(me, undefined, { [leg.slot]: { kind: 'canceling' } })
+    const row = marketAccounts.find((item) => item.legs.some((leg) => leg.stop?.address.equals(stop.address)))
+    const leg = row?.legs.find((item) => item.stop?.address.equals(stop.address))
+    return run(`Canceled private ${leg?.kind ? kindShort(leg.kind) : 'stop'}${row ? ` · ${row.instrument.label}` : ''}`, async () => {
+      const signature = await (row?.ghost ?? ghost).cancel(stop)
+      if (row?.trader && leg) setPending(row.trader, undefined, { [leg.slot]: { kind: 'canceling' } })
       return signature
     })
   }

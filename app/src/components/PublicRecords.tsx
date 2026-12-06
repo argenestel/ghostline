@@ -19,7 +19,8 @@ export function PublicRecords({ app }: { app: Shroud }) {
   }
   const records = app.allTraders.filter((trader) => trader.baseLots || publicStops.has(trader.address.toBase58()) || privateStops.has(trader.address.toBase58()))
   const ownTrader = app.owner ? app.venue.trader : null
-  const ownStop = app.live && !app.stop?.revealedPrice ? app.stop : null
+  // What a watcher can infer from each of this wallet's live, unrevealed legs (their checked bounds are public).
+  const ownLegs = app.legs.filter((leg) => leg.live && !leg.pending && leg.stop && !leg.stop.revealedPrice)
   return (
     <>
       <Text as="p" className="public-record-note muted">Position sizes and entries are public. Private triggers stay encrypted until they fire.</Text>
@@ -58,7 +59,9 @@ export function PublicRecords({ app }: { app: Shroud }) {
           })}</Table.Body>
         </Table.Root>
       ) : <Text as="div" className="panel-empty"><List size={20} aria-hidden="true" />{app.scanned.traders ? 'No public records yet' : app.scanErrors.traders ? 'Could not reach the RPC. Retrying…' : 'Loading public records…'}</Text>}
-      {ownStop && <dl className="public-inference"><dt className="label">Public inference</dt><dd>{publicStopInference(ownStop)}</dd></dl>}
+      {ownLegs.length > 0 && <dl className="public-inference"><dt className="label">Public inference</dt>
+        {ownLegs.map((leg) => <dd key={leg.slot}>{ownLegs.length > 1 && `Leg ${leg.slot + 1}: `}{publicStopInference(leg.stop!)}</dd>)}
+      </dl>}
     </>
   )
 }

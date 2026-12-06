@@ -11,7 +11,9 @@ import {
 import type { Dark, DarkSlot } from '../../hooks/useDark'
 import type { Shroud } from '../../hooks/useShroud'
 import { hiddenSizeUnit, requestHiddenAccount, setHiddenSide, setHiddenSizeUnit, useHiddenTicket } from '../../tradeMode'
-import { DARK_SESSION_TOP_UP_SOL } from '../../darkSession'
+import {
+  DARK_ACCOUNT_RENT_SOL, DARK_OPEN_SOL_MIN, DARK_ORDER_SOL, DARK_SESSION_ORDERS, DARK_SESSION_TOP_UP_SOL, DARK_TOKEN_ACCOUNT_SOL,
+} from '../../darkSession'
 import { DecimalField, Help } from '../Controls'
 import { Funding, useConnectWallet } from '../Header'
 import { scrollEdges } from '../scrollEdges'
@@ -29,8 +31,6 @@ const LEVERAGES = [1, 2, 5, 10] as const
 
 /** A price field: blank is "none" (0), anything else must be a positive price with up to 6 decimals. */
 const parsePrice = (text: string) => !text ? 0n : parseScaled(text, 6) || null
-/** SOL to open a hidden account: its rent plus the first computation's fees. */
-const OPEN_SOL_MIN = 0.008
 const ABOUT = 'Hidden mode trades from separate hidden accounts (one position each, funded in dUSDC). Market, side, size, '
   + 'entry, stop, take-profit and PnL are encrypted in your browser and settled inside Arcium MPC at the oracle mark ± the '
   + 'spread, about 6 s per order. 10% initial and 5% maintenance margin. Only your viewing key can read them.'
@@ -166,9 +166,12 @@ function AccountOrder({ app, dark, slot, index, onPick }: { app: Shroud; dark: D
   const orderStop = closing || cleared.stop ? 0n : stopIn || (inherit ? here.stop : 0n)
   const orderTake = closing || cleared.take ? 0n : takeIn || (inherit ? here.take : 0n)
   const resultLong = triggersOnly ? here.isLong : reducing && !flipping ? here.isLong : buy
+  // Only levels typed into this order are checked against the mark. A blank field keeps the position's level, which may
+  // already be crossed (the next check closes the position there): Triggers says so and offers to clear or replace it,
+  // without blocking an order that does not touch it.
   const problems = {
-    stop: closing || stopIn === null ? '' : triggerProblem(resultLong, mark, orderStop ?? 0n, 0n, m),
-    take: closing || takeIn === null ? '' : triggerProblem(resultLong, mark, 0n, orderTake ?? 0n, m),
+    stop: closing || !stopIn ? '' : triggerProblem(resultLong, mark, stopIn, 0n, m),
+    take: closing || !takeIn ? '' : triggerProblem(resultLong, mark, 0n, takeIn, m),
   }
   const problem = problems.stop || problems.take
   const buyingPower = mark ? free * LOTS * BPS / (mark * (IM_BPS + spread)) : 0n
@@ -196,6 +199,8 @@ function AccountOrder({ app, dark, slot, index, onPick }: { app: Shroud; dark: D
   const needsFunds = empty && !!dark.tokens && dark.tokens > 0n
   const needsFaucet = empty && isDevnet && dark.tokens === 0n
   const canClear = !!here && !stop && !take && !cleared.stop && !cleared.take && (here.stop > 0n || here.take > 0n)
+  // Opening an account takes its rent, then the dUSDC token account and the first order's fees.
+  const shortSol = app.balance !== null && app.balance < DARK_OPEN_SOL_MIN
 
   const reason = !state ? '' : slot.foreignKey ? 'Opened with another viewing key'
     : elsewhere ? `Holds a ${MARKETS[elsewhere.market]?.label} position`
@@ -271,13 +276,14 @@ function AccountOrder({ app, dark, slot, index, onPick }: { app: Shroud; dark: D
 
         {!state ? <div className="dark-gate">
           <Text size="2">Account #{slot.index + 1} is not opened yet. Each hidden account holds one position.</Text>
-          <Button type="button" size="2" color="cyan" variant="solid" highContrast disabled={!!dark.busy || (app.balance !== null && app.balance < OPEN_SOL_MIN)} onClick={() => dark.open(slot.index)}>Open hidden account</Button>
-          <Text size="1" className={app.balance !== null && app.balance < OPEN_SOL_MIN ? 'dark-warn' : 'muted'}>
-            {app.balance !== null && app.balance < OPEN_SOL_MIN
-              ? `Needs ≈ ${OPEN_SOL_MIN} SOL in your wallet (account rent and the first fees).`
-              : 'Rent ≈ 0.006 SOL. The account stores only ciphertext.'}
+          <Button type="button" size="2" color="cyan" variant="solid" highContrast disabled={!!dark.busy || shortSol} onClick={() => dark.open(slot.index)}>Open hidden account</Button>
+          <Text size="1" className={shortSol ? 'dark-warn' : 'muted'}>
+            {shortSol
+              ? `Needs ≈ ${DARK_OPEN_SOL_MIN} SOL in your wallet: ≈ ${DARK_ACCOUNT_RENT_SOL} SOL account rent, ≈ ${DARK_TOKEN_ACCOUNT_SOL} SOL for a dUSDC token account and ≈ ${DARK_ORDER_SOL} SOL for the first encrypted order.`
+              : `Rent ≈ ${DARK_ACCOUNT_RENT_SOL} SOL; each encrypted order ≈ ${DARK_ORDER_SOL} SOL. The account stores only ciphertext.`}
           </Text>
-          {isDevnet && <Funding app={app} />}
+          {isDevnet && shortSol && <StarterSol app={app} />}
+          {isDevnet && <Funding app={app} min={DARK_OPEN_SOL_MIN} />}
         </div> : slot.foreignKey ? <Callout.Root color="amber" size="1"><Callout.Text>
           This account was opened with another viewing key, so this browser cannot decrypt it. Pick another account.
         </Callout.Text></Callout.Root> : <>
@@ -371,8 +377,8 @@ function AccountOrder({ app, dark, slot, index, onPick }: { app: Shroud; dark: D
           <Text className="ticket-number">{slot.unreadable ? '—' : usd((here && mark ? equity(here, mark) : view?.collateral ?? 0n) + uncredited)}</Text>
           <FundsDialog dark={dark} slot={slot} trigger={<Button type="button" size="1" variant="soft" color="gray">Deposit / withdraw</Button>} />
         </Flex>}
-        {isDevnet && lowSol && <Funding app={app} />}
-        {state && !slot.foreignKey && <dl className="ticket-metrics order-summary" aria-label="Order summary">
+        {isDevnet && lowSol && <Funding app={app} min={DARK_SOL_MIN} />}
+        {state && !slot.foreignKey && <dl className="ticket-metrics order-summary" aria-label="Order summary" data-empty={!lots || undefined}>
           <div><dt>Est. fill price</dt><dd>{fill === null ? '—' : fmtPrice(fill, m)}</dd></div>
           <div><dt>Order value</dt><dd>{lots && fill ? usd(notional(lots, fill)) : '—'}</dd></div>
           <div><dt>Liquidation <Help label="About liquidation" text="Estimated mark where the position falls below 5% maintenance margin. MPC checks it privately." /></dt>
@@ -432,6 +438,22 @@ function HiddenPosition({ dark, slot, view, canClear }: { dark: Dark; slot: Dark
   )
 }
 
+/** Starter SOL for a devnet wallet too short to open a hidden account: its status, or a way to request it. */
+function StarterSol({ app }: { app: Shroud }) {
+  const sol = app.onboarding.solState
+  if (sol?.phase === 'loading') return <Text size="1" className="muted" role="status">Requesting starter SOL. No signature needed.</Text>
+  if (sol?.phase === 'error') {
+    return <Text size="1" className="muted" role="status">{app.onboarding.solMessage}{sol.reason !== 'grant_pending' && ' Use the devnet faucet instead.'}</Text>
+  }
+  if (sol?.phase === 'ready') {
+    return sol.amount ? <Text size="1" className="muted" role="status">Starter SOL sent: {sol.amount} SOL.</Text> : null
+  }
+  return <Flex align="center" gap="2" wrap="wrap">
+    <Button type="button" size="1" variant="soft" color="cyan" onClick={app.onboarding.getStarter}>Request starter SOL</Button>
+    <Text size="1" className="muted">One grant per wallet, limited per day. No signature needed.</Text>
+  </Flex>
+}
+
 const timeLeft = (hours: number) => hours >= 1 ? `${Math.floor(hours)}h left` : `${Math.max(1, Math.ceil(hours * 60))}m left`
 
 /** One-click hidden orders: a session key in this browser sends orders without a wallet prompt. */
@@ -459,7 +481,7 @@ function HiddenOneClick({ dark, balance }: { dark: Dark; balance: number | null 
     <Flex justify="between" align="center" gap="2">
       <Flex align="center" gap="1">
         <Text as="label" size="1" htmlFor="hidden-one-click" className="label">One-click hidden orders</Text>
-        <Help label="About one-click hidden orders" text={`One wallet approval lets a key kept in this browser send hidden orders (trades, stop / take-profit changes, closes) for 24 hours without a wallet prompt. It moves ${DARK_SESSION_TOP_UP_SOL} SOL to the key for Arcium fees (about 10 orders); turning it off returns what is left. The key cannot deposit, withdraw or read your positions, and it cannot resend old orders.`} />
+        <Help label="About one-click hidden orders" text={`One wallet approval lets a key kept in this browser send hidden orders (trades, stop / take-profit changes, closes) for 24 hours without a wallet prompt. It moves ${DARK_SESSION_TOP_UP_SOL} SOL to the key for Arcium fees: at least ${DARK_SESSION_ORDERS} orders at up to ${DARK_ORDER_SOL} SOL each. Turning it off returns what is left. The key cannot deposit, withdraw or read your positions, and it cannot resend old orders.`} />
       </Flex>
       <Switch id="hidden-one-click" size="1" checked={false} disabled={busy || short} title={short ? needs : undefined} onCheckedChange={(on) => { if (on) void one.enable() }} />
     </Flex>

@@ -106,14 +106,27 @@ export class Funding {
       this.log(`Starter amount: ${this.amount / SOL} SOL (override)`);
       return;
     }
+    this.quote = { accountSizes, extraLamports };
+    if (!await this.requote()) this.log(`Starter rent quote unavailable; using ${STARTER_FALLBACK / SOL} SOL until it is`);
+  }
+
+  private quote: { accountSizes: number[]; extraLamports: number } | null = null;
+  private quoted = false;
+  private requoteAfter = 0;
+
+  /** Prices the starter grant from current rent. Retried (at most once a minute) on later starter requests until it works. */
+  private async requote() {
+    if (this.quoted || !this.quote || Date.now() < this.requoteAfter) return this.quoted;
+    this.requoteAfter = Date.now() + 60_000;
+    const { accountSizes, extraLamports } = this.quote;
     try {
       const rent = await Promise.all(accountSizes.map((size) => this.connection.getMinimumBalanceForRentExemption(size, "confirmed")));
       if (rent.some((n) => !Number.isSafeInteger(n) || n <= 0)) throw new Error("Invalid rent quote");
       this.amount = Math.ceil((rent.reduce((sum, n) => sum + n, 0) + 50 * 5_000 + extraLamports) * 1.25);
-    } catch {
-      this.log(`Starter rent quote unavailable; using ${STARTER_FALLBACK / SOL} SOL`);
-    }
-    this.log(`Starter amount: ${this.amount / SOL} SOL`);
+      this.quoted = true;
+      this.log(`Starter amount: ${this.amount / SOL} SOL`);
+    } catch { /* keep the fallback */ }
+    return this.quoted;
   }
 
   private save(next: Ledger) {
@@ -279,6 +292,7 @@ export class Funding {
   async starter(wallet: PublicKey, clientIp: string, claim: boolean, request?: RequestWindow) {
     const result = (data: { reason?: Reason; signature?: string } = {}) => ({ eligible: !data.reason, amountSol: this.amount / SOL, ...data });
     if (this.closed) return result({ reason: "unavailable" });
+    await this.requote();
     if (expired(request) || (claim && this.queued >= 8)) return result({ reason: "starter_busy" });
     const check = async () => {
       if (expired(request)) return result({ reason: "starter_busy" });

@@ -1,7 +1,7 @@
 import { useEffect, useState } from 'react'
 import { isDevnet, LOTS_PER_UNIT, MICRO, PRIVATE_STOPS_UNAVAILABLE, solFeeReason, units } from '../config'
 import { liqPrice } from '../venue'
-import { KINDS, kindLabel, type StopChanges, type StopKind, type StopLeg } from '../stopLegs'
+import { currentLegs, isStaleLeg, KINDS, kindLabel, savedLegs, type StopChanges, type StopKind } from '../stopLegs'
 import type { StopSlot } from '../ghost'
 import { liveCancels, type MarketAccount, type ShroudEngine } from './useShroudEngine'
 import { fmtPrice as px, market as currentMarket, type Market } from '../markets'
@@ -131,25 +131,43 @@ function withPreferences(draft: ReturnType<typeof useStopLegs>, { setStopPreset,
   } }
 }
 
-/** The saved level of each live leg this browser can read (an arm in flight counts). */
-export function savedLegs(legs: readonly StopLeg[]): InitialLegs {
-  const live = legs.filter((leg) => leg.live)
-  if (!live.length) return null
-  const saved: Partial<Record<StopKind, number>> = {}
-  for (const leg of live) if (leg.kind && leg.trigger && !leg.trigger.revealed) saved[leg.kind] = leg.trigger.price
-  return saved
-}
-
+/**
+ * The draft for a position's private stop. Only legs armed for this position count: a stale leg (from an earlier
+ * position) is never pre-filled, and is canceled with the next update. Changing only the slippage re-arms the legs
+ * this browser can read at their saved levels.
+ */
 export function usePositionStopDraft(row: MarketAccount | undefined, preferences: StopPreferences) {
   const { trader, market, instrument = currentMarket() } = row ?? {}
-  const legs = row?.legs ?? []
+  const legs = row ? currentLegs(row.legs, row.trader, row.ghost.delegate) : []
+  const scope = trader ? `${trader.address}:${trader.positionEpoch}` : undefined
+  const saved = savedLegs(legs)
+  // The slippage the readable, settled legs were armed with (one value unless they were armed separately).
+  const settled = [...new Set(legs.filter((leg) => leg.live && !leg.pending && leg.kind && leg.trigger && !leg.trigger.revealed && leg.stop)
+    .map((leg) => leg.stop!.slippageBps))]
+  const savedSlip = settled.length === 1 ? settled[0] : null
+  const [slipEdit, setSlipEdit] = useState<{ scope?: string; value: number } | null>(null)
+  const picked = slipEdit && slipEdit.scope === scope ? slipEdit.value : null
+  const slip = picked ?? savedSlip ?? preferences.stopSlippage
   const draft = useStopLegs({ lots: trader?.baseLots ?? 0, reference: market?.mark ?? 0, entry: trader?.entry ?? 0,
-    liquidation: trader && market ? liqPrice(trader, market.maintenanceBps) : null, preset: preferences.stopPreset, slip: preferences.stopSlippage,
-    instrument, initial: savedLegs(legs), halfSpreadBps: market?.halfSpreadBps,
-    scope: trader ? `${trader.address}:${trader.positionEpoch}` : undefined })
-  /** Live legs whose level this browser has no copy of (armed elsewhere, or browser storage was cleared). */
-  const unreadable = legs.filter((leg) => leg.live && !leg.kind)
-  return { ...withPreferences(draft, preferences), unreadable }
+    liquidation: trader && market ? liqPrice(trader, market.maintenanceBps) : null, preset: preferences.stopPreset, slip,
+    instrument, initial: saved, halfSpreadBps: market?.halfSpreadBps, scope })
+  const slipChanged = picked !== null && settled.some((value) => value !== picked)
+  // A new slippage applies to every readable leg: unchanged ones are re-armed at their saved level.
+  const edits = slipChanged
+    ? [...draft.edits, ...draft.list.filter((item) => !item.changed && item.on && item.saved !== null).map(({ kind, price }) => ({ kind, price }))]
+    : draft.edits
+  return {
+    ...withPreferences(draft, preferences), edits, slipChanged,
+    setSlip: (value: number) => { setSlipEdit({ scope, value }); preferences.setStopSlippage(value) },
+    reset: () => { draft.reset(); setSlipEdit(null) },
+    markSaved: () => { draft.markSaved(); setSlipEdit(null) },
+    /** Live legs on this position whose level this browser has no copy of (armed elsewhere, or browser storage was cleared). */
+    unreadable: legs.filter((leg) => leg.live && !leg.kind),
+    /** Legs that fired (their level is public now) and still wait for the reduce-only close. */
+    fired: legs.filter((leg) => leg.live && leg.trigger?.revealed),
+    /** Live legs armed for an earlier position: they can never execute. */
+    stale: row ? row.legs.filter((leg) => isStaleLeg(leg, row.trader, row.ghost.delegate)) : [],
+  }
 }
 
 export function useOrderTicket(engine: ShroudEngine, setupComplete: boolean) {

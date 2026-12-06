@@ -7,10 +7,20 @@ import IDL from './idl/shroud_dark.json'
  * deposit, withdraw or claim, and it cannot read positions (that needs the viewing key).
  */
 export const DARK_SESSION_TTL_SLOTS = 216_000 // about 24 h at 400 ms slots
-/** SOL moved to the key per top-up: each hidden order costs it about 0.003 SOL in Arcium fees. */
+/** SOL one encrypted hidden order costs, at most (Arcium computation and fees; measured 0.0013–0.003 on devnet). */
+export const DARK_ORDER_SOL = 0.003
+/** A hidden account's rent (it stores only ciphertext). */
+export const DARK_ACCOUNT_RENT_SOL = 0.0023
+/** The wallet's dUSDC token account's rent, paid once if the wallet has none. */
+export const DARK_TOKEN_ACCOUNT_SOL = 0.002
+/** SOL the wallet needs to open a hidden account and use it: its rent, the dUSDC token account and a first order. */
+export const DARK_OPEN_SOL_MIN = 0.008
+/** SOL moved to the key per top-up, for Arcium fees. */
 export const DARK_SESSION_TOP_UP_SOL = 0.03
 /** Below this the key cannot pay for another order. */
 export const DARK_SESSION_MIN_SOL = 0.004
+/** Orders one top-up pays for at the most an order costs: the key sends while it holds DARK_SESSION_MIN_SOL. */
+export const DARK_SESSION_ORDERS = Math.floor((DARK_SESSION_TOP_UP_SOL - DARK_SESSION_MIN_SOL) / DARK_ORDER_SOL + 1e-9) + 1
 /** Below this the ticket offers a top-up. */
 export const DARK_SESSION_LOW_SOL = 0.01
 /** Orders one session may send (the program allows up to 1,000). */

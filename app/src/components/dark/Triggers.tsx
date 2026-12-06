@@ -64,6 +64,31 @@ export function Triggers(props: Props) {
   const level = (kind: TriggerKind) => cleared[kind] ? 0n : parsed[kind] || (!text[kind] && current ? current[kind] : 0n)
   const stopLevel = level('stop')
   const liqFirst = !!liq && !!stopLevel && (isLong ? stopLevel <= liq : stopLevel >= liq)
+  // A level the position keeps (blank field) that the mark has already crossed: the next check, which also runs before
+  // any order, closes the position there. Not an input error, so it never blocks the order.
+  const crossed = (kind: TriggerKind) => {
+    const existing = current?.[kind] ?? 0n
+    if (!existing || !mark || text[kind] || cleared[kind] || disabled) return false
+    return (kind === 'stop') === isLong ? mark <= existing : mark >= existing
+  }
+  const replace = (kind: TriggerKind) => {
+    setShown(true)
+    requestAnimationFrame(() => document.getElementById(`dark-${kind}`)?.focus())
+  }
+  const crossedNotes = (['stop', 'take'] as const).filter(crossed).map((kind) => {
+    const label = kind === 'stop' ? 'Stop-loss' : 'Take-profit'
+    return (
+      <Flex key={kind} justify="between" align="center" gap="2" className="trigger-crossed" role="status">
+        <Text size="1" className="dark-warn">{label} {fmtPrice(current![kind], m)} is crossed: the next check closes the position there.</Text>
+        <Flex gap="2" align="center" flexShrink="0">
+          <Button type="button" size="1" variant="ghost" color="gray" aria-label={`Clear the crossed ${label.toLowerCase()}`}
+            onClick={() => { setText(kind, ''); setCleared(kind, true) }}>Clear</Button>
+          <Button type="button" size="1" variant="ghost" color="gray" aria-label={`Replace the crossed ${label.toLowerCase()}`}
+            onClick={() => replace(kind)}>Replace</Button>
+        </Flex>
+      </Flex>
+    )
+  })
 
   const row = (kind: TriggerKind) => {
     const isTake = kind === 'take'
@@ -119,6 +144,7 @@ export function Triggers(props: Props) {
         </Flex>
         <Switch id="dark-triggers-toggle" size="1" checked={open} disabled={!!disabled} aria-describedby={disabled ? 'dark-triggers-note' : undefined} onCheckedChange={toggle} />
       </Flex>
+      {crossedNotes}
       {disabled ? <Text id="dark-triggers-note" size="1" className="muted">{disabled}</Text>
         : !open ? has && current && <Text size="1" className={liqFirst ? 'dark-warn' : 'muted'}>
           {current.take ? `TP ${fmtPrice(current.take, m)}` : 'No TP'} · {current.stop ? `SL ${fmtPrice(current.stop, m)}` : 'no SL'}
