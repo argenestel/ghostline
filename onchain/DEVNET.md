@@ -12,8 +12,8 @@ Live since 2026-12-03.
 ### Markets
 
 Listed in `app/src/markets.json` (shared by the app and the scripts). Each market has its own dUSDC mint, vault and
-faucet. Since 2026-12-04, Shroud stops work on any venue market whose admin is the Shroud config admin, with one
-stop per trader account (and so per wallet and market).
+faucet. Since 2026-12-04, Shroud stops work on any venue market whose admin is the Shroud config admin, with two
+stop slots per trader account (a take-profit and a stop-loss, one cancels the other; since 2026-12-06).
 
 | Market | Address | Mark source (Phoenix perps) |
 |---|---|---|
