@@ -90,6 +90,13 @@ const errText = (e: unknown) => {
   return m ? m[1] : s.split("\n")[0].slice(0, 160);
 };
 
+/** The whole error, logs included (errText keeps only the first line). */
+const errDetail = (e: unknown) => {
+  const x = e as { message?: unknown; transactionMessage?: unknown; logs?: unknown; transactionLogs?: unknown };
+  return [x?.message, x?.transactionMessage, x?.logs, x?.transactionLogs]
+    .flatMap((part) => Array.isArray(part) ? part : [part]).filter((part) => typeof part === "string").join("\n");
+};
+
 function loadKeypair(path: string, create = false): Keypair {
   const p = path.replace(/^~(?=\/)/, homedir());
   if (!existsSync(p)) {
@@ -319,8 +326,8 @@ async function keeper(keeperKp: Keypair) {
                   .rpc(OPTS);
               } catch (e) {
                 const now = await ghost.account.ghostStop.fetchNullable(publicKey);
-                if (now && now.status !== FIRED) return null; // someone else executed or retired it
-                if (attempt > 0 || !/already in use|custom program error: 0x0\b/i.test(errText(e))) throw e;
+                if (!now || now.status !== FIRED) return null; // someone else executed or retired it
+                if (attempt > 0 || !/already in use|custom program error: 0x0\b/i.test(errDetail(e))) throw e;
               }
             }
           }, true);

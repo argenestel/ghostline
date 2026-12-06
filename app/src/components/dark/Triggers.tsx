@@ -71,24 +71,14 @@ export function Triggers(props: Props) {
     if (!existing || !mark || text[kind] || cleared[kind] || disabled) return false
     return (kind === 'stop') === isLong ? mark <= existing : mark >= existing
   }
-  const replace = (kind: TriggerKind) => {
-    setShown(true)
-    requestAnimationFrame(() => document.getElementById(`dark-${kind}`)?.focus())
-  }
-  const crossedNotes = (['stop', 'take'] as const).filter(crossed).map((kind) => {
-    const label = kind === 'stop' ? 'Stop-loss' : 'Take-profit'
-    return (
-      <Flex key={kind} justify="between" align="center" gap="2" className="trigger-crossed" role="status">
-        <Text size="1" className="dark-warn">{label} {fmtPrice(current![kind], m)} is crossed: the next check closes the position there.</Text>
-        <Flex gap="2" align="center" flexShrink="0">
-          <Button type="button" size="1" variant="ghost" color="gray" aria-label={`Clear the crossed ${label.toLowerCase()}`}
-            onClick={() => { setText(kind, ''); setCleared(kind, true) }}>Clear</Button>
-          <Button type="button" size="1" variant="ghost" color="gray" aria-label={`Replace the crossed ${label.toLowerCase()}`}
-            onClick={() => replace(kind)}>Replace</Button>
-        </Flex>
-      </Flex>
-    )
-  })
+  // Settling runs before every order, so the crossed level closes the position first: clearing or replacing it now
+  // cannot prevent that, so no actions are offered here.
+  const crossedNotes = (['stop', 'take'] as const).filter(crossed).map((kind) => (
+    <Text key={kind} as="p" size="1" className="dark-warn trigger-crossed" role="status">
+      {kind === 'stop' ? 'Stop-loss' : 'Take-profit'} {fmtPrice(current![kind], m)} is crossed: the next check or order closes
+      the position there first.
+    </Text>
+  ))
 
   const row = (kind: TriggerKind) => {
     const isTake = kind === 'take'

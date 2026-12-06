@@ -41,6 +41,15 @@
 .m-view[data-tab='trade'] { overflow: hidden; }
 /* Account setup (a setup panel, not the order form) scrolls: the view as a page, and the panel's own content. */
 .m-view[data-tab='trade']:not(:has(.ticket-form)) { overflow-y: auto; }
+/* On a phone the setup list (once a wallet is connected) shows only the current step, and the order summary waits for a
+   size. */
+.m-layout .hidden-setup:has([aria-current='step']) li:not([aria-current='step']) { display: none; }
+.m-layout .hidden-footer .order-summary[data-empty] { display: none; }
+.m-view[data-tab='trade'] > .ticket, .m-sheet .ticket { flex: 1; min-height: 0; display: flex; flex-direction: column; border: 0; }
+.m-layout .ticket-form { height: 100%; flex: 1; min-height: 0; }
+.m-layout .ticket-content { flex: 1; min-height: 0; overflow-y: auto; overscroll-behavior: contain; }
+.m-layout .submit-wrap { padding-bottom: 12px; }
+/* After the generic ticket rules above, which would otherwise clamp the hidden ticket to the view's height. */
 /* The hidden ticket scrolls as one page rather than in a short pane above its footer: the setup steps, presets and
    options come into view with a normal scroll, and the submit row sticks to the bottom of the view. */
 /* scroll-padding: a focused field scrolls clear of the sticky submit row. */
@@ -49,14 +58,6 @@
 .m-layout .m-view[data-tab='trade'] > .hidden-ticket .ticket-form { flex: 1 0 auto; height: auto; min-height: 100%; }
 .m-layout .m-view[data-tab='trade'] > .hidden-ticket .ticket-content { flex: 1 0 auto; overflow: visible; }
 .m-view[data-tab='trade'] > .hidden-ticket .submit-wrap { position: sticky; bottom: 0; background: var(--panel); border-top: 1px solid var(--rule-strong); }
-/* On a phone the setup list (once a wallet is connected) shows only the current step, and the order summary waits for a
-   size. */
-.m-layout .hidden-setup li:not([aria-current='step']) { display: none; }
-.m-layout .hidden-footer .order-summary[data-empty] { display: none; }
-.m-view[data-tab='trade'] > .ticket, .m-sheet .ticket { flex: 1; min-height: 0; display: flex; flex-direction: column; border: 0; }
-.m-layout .ticket-form { height: 100%; flex: 1; min-height: 0; }
-.m-layout .ticket-content { flex: 1; min-height: 0; overflow-y: auto; overscroll-behavior: contain; }
-.m-layout .submit-wrap { padding-bottom: 12px; }
 
 .m-positions { display: grid; align-content: start; }
 .m-positions > .details { border-top: 1px solid var(--rule); }

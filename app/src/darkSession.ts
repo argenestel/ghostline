@@ -12,7 +12,7 @@ export const DARK_ORDER_SOL = 0.003
 /** A hidden account's rent (it stores only ciphertext). */
 export const DARK_ACCOUNT_RENT_SOL = 0.0023
 /** The wallet's dUSDC token account's rent, paid once if the wallet has none. */
-export const DARK_TOKEN_ACCOUNT_SOL = 0.002
+export const DARK_TOKEN_ACCOUNT_SOL = 0.0008
 /** SOL the wallet needs to open a hidden account and use it: its rent, the dUSDC token account and a first order. */
 export const DARK_OPEN_SOL_MIN = 0.008
 /** SOL moved to the key per top-up, for Arcium fees. */

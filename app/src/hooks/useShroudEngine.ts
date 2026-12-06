@@ -4,7 +4,7 @@ import { useAnchorWallet, useWallet } from '@solana/wallet-adapter-react'
 import { notifications, transactionLink } from '../notifications'
 import { connection, loadKeeperKey, makeKeeperProvider, makeWalletProvider, readonlyProvider } from '../wallet'
 import { ataOf, FAUCET_AMOUNT, marketPda, Venue, liqPrice, type MarketState, type NativeStopState, type TraderState } from '../venue'
-import { Ghost, loadReceipt, forgetReceipt, discardLegacyReceipts, fireExpired, configPda, boundCompDef, hex, type GhostStopState, type ProofState } from '../ghost'
+import { Ghost, loadReceipt, forgetReceipt, forgetReceiptAt, discardLegacyReceipts, fireExpired, configPda, boundCompDef, hex, type GhostStopState, type ProofState } from '../ghost'
 import { buildLegs, isCurrentLeg, kindLabel, kindShort, LIVE, pendingStopsAt, planStopUpdate, sameChanges, SLOTS, stopMatches, type LegEdit, type StopChanges, type StopLeg } from '../stopLegs'
 import { loadArcium } from '../arcium'
 import { API_BASE, deploymentConfigured, isDevnet, LOTS_PER_UNIT, MICRO, ORDER_SOL_MIN, solFeeReason, units } from '../config'
@@ -634,7 +634,7 @@ export function useShroudEngine() {
       const funding = topUp && canTopUpKeeper && armed ? keeperTopUp() : null
       const cancels = await Promise.all(canceled.map((leg) => ghost.cancelIx(ghost.stops[leg.slot])))
       const signature = await send([...cancels, ...(armed?.ixs ?? []), ...(funding ? [funding] : [])])
-      for (const leg of canceled) if (leg.stop) forgetReceipt(leg.stop)
+      for (const leg of canceled) if (leg.stop) forgetReceipt(leg.stop); else forgetReceiptAt(ghost.stops[leg.slot])
       armed?.save()
       const changes: StopChanges = {}
       for (const leg of canceled) changes[leg.slot] = { kind: 'canceling' }

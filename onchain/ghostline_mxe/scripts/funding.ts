@@ -113,20 +113,28 @@ export class Funding {
   private quote: { accountSizes: number[]; extraLamports: number } | null = null;
   private quoted = false;
   private requoteAfter = 0;
+  private requoting: Promise<boolean> | null = null;
 
-  /** Prices the starter grant from current rent. Retried (at most once a minute) on later starter requests until it works. */
-  private async requote() {
-    if (this.quoted || !this.quote || Date.now() < this.requoteAfter) return this.quoted;
-    this.requoteAfter = Date.now() + 60_000;
+  /** Prices the starter grant from current rent. Retried (at most once a minute) on later starter requests until it
+   *  works; concurrent requests share one attempt. */
+  private requote() {
+    if (this.quoted || !this.quote || Date.now() < this.requoteAfter) return Promise.resolve(this.quoted);
     const { accountSizes, extraLamports } = this.quote;
-    try {
-      const rent = await Promise.all(accountSizes.map((size) => this.connection.getMinimumBalanceForRentExemption(size, "confirmed")));
-      if (rent.some((n) => !Number.isSafeInteger(n) || n <= 0)) throw new Error("Invalid rent quote");
-      this.amount = Math.ceil((rent.reduce((sum, n) => sum + n, 0) + 50 * 5_000 + extraLamports) * 1.25);
-      this.quoted = true;
-      this.log(`Starter amount: ${this.amount / SOL} SOL`);
-    } catch { /* keep the fallback */ }
-    return this.quoted;
+    this.requoting ??= (async () => {
+      try {
+        const rent = await Promise.all(accountSizes.map((size) => this.connection.getMinimumBalanceForRentExemption(size, "confirmed")));
+        if (rent.some((n) => !Number.isSafeInteger(n) || n <= 0)) throw new Error("Invalid rent quote");
+        this.amount = Math.ceil((rent.reduce((sum, n) => sum + n, 0) + 50 * 5_000 + extraLamports) * 1.25);
+        this.quoted = true;
+        this.log(`Starter amount: ${this.amount / SOL} SOL`);
+      } catch {
+        this.requoteAfter = Date.now() + 60_000; // keep the fallback for now
+      } finally {
+        this.requoting = null;
+      }
+      return this.quoted;
+    })();
+    return this.requoting;
   }
 
   private save(next: Ledger) {

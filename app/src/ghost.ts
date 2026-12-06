@@ -90,6 +90,10 @@ export function forgetReceipt(stop: GhostStopState) {
     if (loadReceipt(stop)) localStorage.removeItem(receiptKey(stop.address.toBase58()))
   } catch { /* storage unavailable */ }
 }
+/** For a stop this browser armed but hasn't read back yet. */
+export function forgetReceiptAt(address: PublicKey) {
+  try { localStorage.removeItem(receiptKey(address.toBase58())) } catch { /* storage unavailable */ }
+}
 export function discardLegacyReceipts() {
   try {
     for (let index = localStorage.length - 1; index >= 0; index--) {
@@ -221,13 +225,22 @@ export class Ghost {
   /** Anyone may call this once the stop has fired. Reduce-only, bounded, must leave the position flat. */
   async execute(stop: GhostStopState) {
     const { trader, address } = stop
-    const { proofCount } = await this.keeper.account.config.fetch(configPda())
-    const signature = await this.keeper.methods.executeFired().accountsPartial({
-      payer: this.keeper.provider.publicKey!, config: configPda(), market: this.venue.market, trader, delegate: delegatePda(trader),
-      stop: address, proof: proofPda(n(proofCount)), venueProgram: PAPER_PERPS_ID,
-    }).rpc()
-    forgetReceipt(stop)
-    return signature
+    // Proofs share a counter: when another keeper takes the same index first, retry once with a fresh count.
+    for (let attempt = 0; ; attempt++) {
+      const { proofCount } = await this.keeper.account.config.fetch(configPda())
+      try {
+        const signature = await this.keeper.methods.executeFired().accountsPartial({
+          payer: this.keeper.provider.publicKey!, config: configPda(), market: this.venue.market, trader, delegate: delegatePda(trader),
+          stop: address, proof: proofPda(n(proofCount)), venueProgram: PAPER_PERPS_ID,
+        }).rpc()
+        forgetReceipt(stop)
+        return signature
+      } catch (error) {
+        const e = error as { message?: unknown; logs?: unknown; transactionLogs?: unknown }
+        const detail = [e?.message, e?.logs, e?.transactionLogs].flat().filter((part) => typeof part === 'string').join('\n')
+        if (attempt > 0 || !/already in use|custom program error: 0x0\b/i.test(detail)) throw error
+      }
+    }
   }
   async retire(stop: GhostStopState) {
     const { trader, address } = stop
