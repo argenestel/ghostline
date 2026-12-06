@@ -214,6 +214,12 @@
 .presets .rt-Button[aria-pressed='true']:enabled { color: var(--private); background: var(--cyan-a2); border-color: var(--cyan-a6); }
 .presets .rt-Button:hover:enabled { background: var(--raised); color: var(--text); }
 .presets .rt-Button:disabled { opacity: .68; }
+/* Private stop legs: a take-profit row and a stop-loss row, each a price, presets and its outcome. */
+.stop-leg { display: grid; gap: 4px; }
+.stop-leg + .stop-leg { padding-top: 6px; border-top: 1px solid var(--rule); }
+.stop-leg-outcome { min-height: 20px; font-variant-numeric: tabular-nums; }
+.stop-leg-outcome .rt-Button { height: 20px; padding: 0 4px; }
+.stop-leg-unreadable { padding-bottom: 6px; border-bottom: 1px solid var(--rule); }
 .stop-estimates { display: grid; gap: 2px; }
 .stop-estimates > div { min-height: 24px; align-items: center; }
 .ticket .rt-SelectTrigger {

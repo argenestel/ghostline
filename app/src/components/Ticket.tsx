@@ -36,7 +36,11 @@ export function Ticket({ app, dark }: { app: Shroud; dark: Dark }) {
   const leverageSlider = <Slider aria-label="Target account leverage" aria-describedby={app.leverageHint ? 'leverage-hint' : undefined}
     size="1" color="gray" min={0} max={10} step={0.1} disabled={!canSize} onPointerDown={app.clearPressedLeverage}
     value={[sliderValue]} onValueChange={([next]) => setLeverage(next)} />
-  const checking = !app.pendingStop && live && stop?.status === 2
+  // Legs on the current position: a check in flight, and whether any leg can still execute.
+  const checking = app.legs.find((leg) => !leg.pending && leg.live && leg.stop?.status === 2)?.stop
+  const liveLegs = app.legs.filter((leg) => leg.live)
+  const matching = liveLegs.filter((leg) => leg.matches)
+  const pendingChanges = app.here?.pending?.stops
   const { protectPosition } = app
   const spread = app.market?.halfSpreadBps
 
@@ -144,18 +148,18 @@ export function Ticket({ app, dark }: { app: Shroud; dark: Dark }) {
             <Flex justify="between" align="center" gap="2">
               <Flex align="center" gap="2" className={attach || live ? 'private' : 'muted'}><LockKeyhole size={14} aria-hidden="true" />
                 <Heading as="h3" size="2" id="private-ticket-title">{protectPosition ? 'Private stop' : <label htmlFor="private-stop-toggle">Private stop</label>}</Heading>
-                <Help label="About private stops" text="One encrypted stop-loss or take-profit per market position. Arcium checks the trigger without anyone seeing its price." />
+                <Help label="About private stops" text="An encrypted take-profit, stop-loss or both per market position. Arcium checks each trigger without anyone seeing its price. Whichever fires first closes the position and ends the other." />
               </Flex>
-              {app.pendingStop ? <Badge color="cyan" variant="soft">{app.pendingStop.kind === 'arming' ? 'Arming…' : 'Canceling…'}</Badge>
-                : protectPosition && live && stop ? <Badge color={app.stopMatchesPosition ? 'cyan' : 'gray'} variant="soft">{app.stopMatchesPosition ? stopStatusLabel(stop, app.slot) : 'Ended'}</Badge>
+              {pendingChanges ? <Badge color="cyan" variant="soft">{Object.values(pendingChanges).some((change) => change?.kind === 'arming') ? 'Arming…' : 'Canceling…'}</Badge>
+                : protectPosition && live && stop ? <Badge color={matching.length ? 'cyan' : 'gray'} variant="soft">{matching.length ? stopStatusLabel(matching.find((leg) => leg.stop?.status === 3)?.stop ?? matching[0].stop ?? stop, app.slot) : 'Ended'}</Badge>
                 : !protectPosition && <Switch size="1" color="cyan" id="private-stop-toggle" checked={attach} onCheckedChange={setAttach} />}
             </Flex>
             {!!pos && !live && <SegmentedControl.Root aria-label="Stop applies to" value={app.stopMode} onValueChange={(next) => app.setStopMode(next === 'position' ? 'position' : 'order')} size="1">
               <SegmentedControl.Item value="order">Order + stop</SegmentedControl.Item><SegmentedControl.Item value="position">Open position</SegmentedControl.Item>
             </SegmentedControl.Root>}
             {protectPosition && app.here ? <>
-              {checking && stop && <Text className="private" size="1">Checking privately · ~{Math.max(0, Math.floor((app.slot - stop.pendingSince) * 0.4))}s</Text>}
-              {live && !app.stopMatchesPosition && <Text size="1" className="muted">The position changed; this stop can no longer execute.</Text>}
+              {checking && <Text className="private" size="1">Checking privately · ~{Math.max(0, Math.floor((app.slot - checking.pendingSince) * 0.4))}s</Text>}
+              {live && !matching.length && <Text size="1" className="muted">The position changed; these stops can no longer execute.</Text>}
               <InlineStopEditor app={app} row={app.here} draft={app.positionStop} />
             </> : attachStop ? <StopFields draft={orderStop} referenceLabel="estimated fill" />
                 : attach && <Text size="1" className="muted">No stop is added to a reduce-only or closing order.</Text>}

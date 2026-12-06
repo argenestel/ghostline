@@ -8,6 +8,10 @@ const COMP_DEF_OFFSET_CHECK_STOP_BOUND: u32 = comp_def_offset("check_stop_bound"
 /// v2 config: points at the v2 venue market (oracle-fed mark, SPL collateral) and counts proofs.
 const CONFIG_SEED: &[u8] = b"config_v2";
 const STOP_SEED: &[u8] = b"stop_v3";
+/// A trader has two stop slots, so a take-profit and a stop-loss can protect one position (whichever fires first
+/// closes it; the other no longer matches the position and is retired). Slot 0 is the original
+/// `[STOP_SEED, trader]` PDA: its suffix is empty, which derives the same address.
+pub const STOP_SLOTS: u8 = 2;
 const STOP_NONCE_DOMAIN: &[u8] = b"shroud:stop:v3:nonce";
 /// Phoenix `OrderFlags::ReduceOnly`, as implemented by the venue.
 const REDUCE_ONLY: u8 = venue::REDUCE_ONLY;
@@ -31,6 +35,11 @@ fn first_u128(bytes: &[u8; 32]) -> u128 {
     u128::from_le_bytes(low)
 }
 
+/// The PDA seed that follows `[STOP_SEED, trader]` for `slot`. Callers validate `slot < STOP_SLOTS`.
+pub fn stop_slot_seed(slot: u8) -> &'static [u8] {
+    if slot == 0 { &[] } else { &[1] }
+}
+
 fn close_limit_price(fired_mark: u64, current_mark: u64, bps: u16, buy_to_close: bool) -> Option<u64> {
     if buy_to_close {
         return venue::math::price_with_bps(fired_mark.min(current_mark), bps, true);
@@ -40,6 +49,83 @@ fn close_limit_price(fired_mark: u64, current_mark: u64, bps: u16, buy_to_close:
     let factor = u128::from(scale.checked_sub(bps)?);
     let numerator = u128::from(fired_mark.max(current_mark)) * factor;
     u64::try_from(numerator.div_ceil(u128::from(scale))).ok()
+}
+
+#[allow(clippy::too_many_arguments)]
+fn arm_stop<'info>(
+    stop: &mut Account<'info, GhostStop>,
+    owner: &Signer<'info>,
+    trader: &Account<'info, Trader>,
+    market: &Account<'info, Market>,
+    config: &Account<'info, Config>,
+    bump: u8,
+    [ct_price, ct_is_tp, ct_is_long, ct_bind]: [[u8; 32]; 4],
+    client_pubkey: [u8; 32],
+    nonce: u128,
+    slippage_bps: u16,
+    expected_is_long: bool,
+    expected_epoch: Option<u64>,
+) -> Result<()> {
+    require!(
+        stop.status == 0 || stop.is_terminal(),
+        ErrorCode::StopAlreadyActive
+    );
+    require!(trader.base_lots != 0, ErrorCode::NoPosition);
+    require!((trader.base_lots > 0) == expected_is_long, ErrorCode::SideMismatch);
+    if let Some(epoch) = expected_epoch {
+        require_eq!(trader.position_epoch, epoch, ErrorCode::EpochMismatch);
+    }
+    require!(
+        slippage_bps <= config.max_slippage_bps,
+        ErrorCode::SlippageTooHigh
+    );
+
+    // Scope the Rescue encryption nonce to this PDA and the client's fresh X25519 key.
+    // The circuit's bindings then operate on ciphertext encrypted for this stop's domain.
+    let nonce_hash = hashv(&[STOP_NONCE_DOMAIN, stop.key().as_ref(), &client_pubkey]);
+    require!(nonce == first_u128(&nonce_hash), ErrorCode::InvalidStopNonce);
+    let ct_hash = hashv(&[
+        &ct_price,
+        &ct_is_tp,
+        &ct_is_long,
+        &ct_bind,
+        &nonce.to_le_bytes(),
+        &client_pubkey,
+    ]);
+    stop.set_inner(GhostStop {
+        owner: owner.key(),
+        trader: trader.key(),
+        market: market.key(),
+        client_pubkey,
+        nonce,
+        ct_price,
+        ct_is_tp,
+        ct_is_long,
+        ct_bind,
+        slippage_bps,
+        status: ARMED,
+        created_slot: Clock::get()?.slot,
+        armed_is_long: trader.base_lots > 0,
+        armed_epoch: trader.position_epoch,
+        pending_offset: 0,
+        pending_since_slot: 0,
+        pending_mark: 0,
+        checks: 0,
+        last_check_slot: 0,
+        last_check_mark: 0,
+        low_checked_mark: 0,
+        high_checked_mark: 0,
+        fired_mark: 0,
+        fired_slot: 0,
+        exec_price: 0,
+        exec_slot: 0,
+        revealed_price: 0,
+        revealed_is_tp: false,
+        retired_slot: 0,
+        ct_hash,
+        bump,
+    });
+    Ok(())
 }
 
 #[arcium_program]
@@ -71,6 +157,7 @@ pub mod ghostline_mxe {
         Ok(())
     }
 
+    /// Arm the stop in slot 0 (the original single-stop PDA). Kept for existing clients.
     pub fn create_stop(
         ctx: Context<CreateStop>,
         ct_price: [u8; 32],
@@ -83,68 +170,33 @@ pub mod ghostline_mxe {
         expected_is_long: bool,
         expected_epoch: Option<u64>,
     ) -> Result<()> {
-        let stop = &mut ctx.accounts.stop;
-        require!(
-            stop.status == 0 || stop.is_terminal(),
-            ErrorCode::StopAlreadyActive
-        );
-        let trader = &ctx.accounts.trader;
-        require!(trader.base_lots != 0, ErrorCode::NoPosition);
-        require!((trader.base_lots > 0) == expected_is_long, ErrorCode::SideMismatch);
-        if let Some(epoch) = expected_epoch {
-            require_eq!(trader.position_epoch, epoch, ErrorCode::EpochMismatch);
-        }
-        require!(
-            slippage_bps <= ctx.accounts.config.max_slippage_bps,
-            ErrorCode::SlippageTooHigh
-        );
+        let a = ctx.accounts;
+        arm_stop(
+            &mut a.stop, &a.owner, &a.trader, &a.market, &a.config, ctx.bumps.stop,
+            [ct_price, ct_is_tp, ct_is_long, ct_bind], client_pubkey, nonce, slippage_bps, expected_is_long, expected_epoch,
+        )
+    }
 
-        // Scope the Rescue encryption nonce to this PDA and the client's fresh X25519 key.
-        // The circuit's bindings then operate on ciphertext encrypted for this stop's domain.
-        let nonce_hash = hashv(&[STOP_NONCE_DOMAIN, stop.key().as_ref(), &client_pubkey]);
-        require!(nonce == first_u128(&nonce_hash), ErrorCode::InvalidStopNonce);
-        let ct_hash = hashv(&[
-            &ct_price,
-            &ct_is_tp,
-            &ct_is_long,
-            &ct_bind,
-            &nonce.to_le_bytes(),
-            &client_pubkey,
-        ]);
-        stop.set_inner(GhostStop {
-            owner: ctx.accounts.owner.key(),
-            trader: ctx.accounts.trader.key(),
-            market: ctx.accounts.market.key(),
-            client_pubkey,
-            nonce,
-            ct_price,
-            ct_is_tp,
-            ct_is_long,
-            ct_bind,
-            slippage_bps,
-            status: ARMED,
-            created_slot: Clock::get()?.slot,
-            armed_is_long: trader.base_lots > 0,
-            armed_epoch: trader.position_epoch,
-            pending_offset: 0,
-            pending_since_slot: 0,
-            pending_mark: 0,
-            checks: 0,
-            last_check_slot: 0,
-            last_check_mark: 0,
-            low_checked_mark: 0,
-            high_checked_mark: 0,
-            fired_mark: 0,
-            fired_slot: 0,
-            exec_price: 0,
-            exec_slot: 0,
-            revealed_price: 0,
-            revealed_is_tp: false,
-            retired_slot: 0,
-            ct_hash,
-            bump: ctx.bumps.stop,
-        });
-        Ok(())
+    /// Arm the stop in `slot` (0 or 1). Both slots can be live for one position: e.g. a take-profit and a stop-loss.
+    pub fn create_stop_slot(
+        ctx: Context<CreateStopSlot>,
+        slot: u8,
+        ct_price: [u8; 32],
+        ct_is_tp: [u8; 32],
+        ct_is_long: [u8; 32],
+        ct_bind: [u8; 32],
+        client_pubkey: [u8; 32],
+        nonce: u128,
+        slippage_bps: u16,
+        expected_is_long: bool,
+        expected_epoch: Option<u64>,
+    ) -> Result<()> {
+        require!(slot < STOP_SLOTS, ErrorCode::InvalidStopSlot);
+        let a = ctx.accounts;
+        arm_stop(
+            &mut a.stop, &a.owner, &a.trader, &a.market, &a.config, ctx.bumps.stop,
+            [ct_price, ct_is_tp, ct_is_long, ct_bind], client_pubkey, nonce, slippage_bps, expected_is_long, expected_epoch,
+        )
     }
 
     pub fn check_stop_reveal(ctx: Context<CheckStop>, computation_offset: u64) -> Result<()> {
@@ -227,12 +279,8 @@ pub mod ghostline_mxe {
         {
             return Ok(());
         }
-        let stop_key = Pubkey::create_program_address(
-            &[STOP_SEED, stop.trader.as_ref(), &[stop.bump]],
-            ctx.program_id,
-        )
-        .map_err(|_| ErrorCode::InvalidStop)?;
-        require_keys_eq!(stop_account.key(), stop_key, ErrorCode::InvalidStop);
+        let stop_key = stop_account.key();
+        require!(stop.is_stop_pda(&stop_key), ErrorCode::InvalidStop);
 
         let now = Clock::get()?.slot;
         let output = output.verify_output(
@@ -397,6 +445,11 @@ pub mod ghostline_mxe {
 
     pub fn cancel_stop(ctx: Context<CancelStop>) -> Result<()> {
         let stop = &mut ctx.accounts.stop;
+        // A leg that has already ended stays as it is. Clients cancel every live leg with a close or flip, and a
+        // keeper may retire one first (after the other leg closed the position), so this must not fail the order.
+        if stop.is_terminal() {
+            return Ok(());
+        }
         require!(
             matches!(stop.status, ARMED | PENDING | FIRED),
             ErrorCode::StopNotActive
@@ -534,6 +587,17 @@ impl GhostStop {
         self.retired_slot = now;
         self.clear_pending();
     }
+
+    /// Whether `key` is this stop's PDA in one of the trader's slots (the stop does not store its slot).
+    fn is_stop_pda(&self, key: &Pubkey) -> bool {
+        (0..STOP_SLOTS).any(|slot| {
+            Pubkey::create_program_address(
+                &[STOP_SEED, self.trader.as_ref(), stop_slot_seed(slot), &[self.bump]],
+                &crate::ID,
+            )
+            .is_ok_and(|address| address == *key)
+        })
+    }
 }
 
 #[derive(Accounts)]
@@ -577,6 +641,36 @@ pub struct CreateStop<'info> {
     pub system_program: Program<'info, System>,
 }
 
+#[derive(Accounts)]
+#[instruction(slot: u8)]
+pub struct CreateStopSlot<'info> {
+    #[account(mut)]
+    pub owner: Signer<'info>,
+    #[account(seeds = [CONFIG_SEED], bump = config.bump)]
+    pub config: Account<'info, Config>,
+    /// Any venue market listed by the Shroud admin.
+    #[account(constraint = market.admin == config.admin @ ErrorCode::WrongMarket)]
+    pub market: Account<'info, Market>,
+    #[account(
+        constraint = trader.authority == owner.key() @ ErrorCode::UnauthorizedOwner,
+        constraint = trader.market == market.key() @ ErrorCode::WrongMarket,
+        constraint = trader.position_authority == delegate.key() @ ErrorCode::InvalidDelegate,
+    )]
+    pub trader: Account<'info, Trader>,
+    /// CHECK: The PDA address is verified by the seeds constraint.
+    #[account(seeds = [b"delegate", trader.key().as_ref()], bump)]
+    pub delegate: UncheckedAccount<'info>,
+    #[account(
+        init_if_needed,
+        payer = owner,
+        space = 8 + GhostStop::INIT_SPACE,
+        seeds = [STOP_SEED, trader.key().as_ref(), stop_slot_seed(slot)],
+        bump,
+    )]
+    pub stop: Account<'info, GhostStop>,
+    pub system_program: Program<'info, System>,
+}
+
 #[queue_computation_accounts("check_stop_bound", payer)]
 #[derive(Accounts)]
 #[instruction(computation_offset: u64)]
@@ -594,8 +688,7 @@ pub struct CheckStop<'info> {
     pub delegate: UncheckedAccount<'info>,
     #[account(
         mut,
-        seeds = [STOP_SEED, trader.key().as_ref()],
-        bump = stop.bump,
+        constraint = stop.is_stop_pda(&stop.key()) @ ErrorCode::InvalidStop,
         has_one = trader @ ErrorCode::WrongTrader,
         has_one = market @ ErrorCode::WrongMarket,
     )]
@@ -724,8 +817,7 @@ pub struct ExecuteFired<'info> {
     pub delegate: UncheckedAccount<'info>,
     #[account(
         mut,
-        seeds = [STOP_SEED, trader.key().as_ref()],
-        bump = stop.bump,
+        constraint = stop.is_stop_pda(&stop.key()) @ ErrorCode::InvalidStop,
         has_one = trader @ ErrorCode::WrongTrader,
         has_one = market @ ErrorCode::WrongMarket,
     )]
@@ -742,8 +834,7 @@ pub struct CancelStop<'info> {
     pub owner: Signer<'info>,
     #[account(
         mut,
-        seeds = [STOP_SEED, stop.trader.as_ref()],
-        bump = stop.bump,
+        constraint = stop.is_stop_pda(&stop.key()) @ ErrorCode::InvalidStop,
         has_one = owner @ ErrorCode::UnauthorizedOwner,
     )]
     pub stop: Account<'info, GhostStop>,
@@ -759,8 +850,7 @@ pub struct RetireStop<'info> {
     pub delegate: UncheckedAccount<'info>,
     #[account(
         mut,
-        seeds = [STOP_SEED, trader.key().as_ref()],
-        bump = stop.bump,
+        constraint = stop.is_stop_pda(&stop.key()) @ ErrorCode::InvalidStop,
         has_one = trader @ ErrorCode::WrongTrader,
         constraint = stop.market == trader.market @ ErrorCode::WrongMarket,
     )]
@@ -774,8 +864,7 @@ pub struct CloseStop<'info> {
     #[account(
         mut,
         close = owner,
-        seeds = [STOP_SEED, stop.trader.as_ref()],
-        bump = stop.bump,
+        constraint = stop.is_stop_pda(&stop.key()) @ ErrorCode::InvalidStop,
         has_one = owner @ ErrorCode::UnauthorizedOwner,
     )]
     pub stop: Account<'info, GhostStop>,
@@ -811,7 +900,7 @@ pub enum ErrorCode {
     WrongTrader,
     #[msg("The venue trader must delegate to the Shroud PDA")]
     InvalidDelegate,
-    #[msg("This trader already has an active stop")]
+    #[msg("This stop slot already has an active stop")]
     StopAlreadyActive,
     #[msg("The trader must have an open position")]
     NoPosition,
@@ -849,6 +938,8 @@ pub enum ErrorCode {
     SideMismatch,
     #[msg("The trader's position epoch differs from the expected epoch")]
     EpochMismatch,
+    #[msg("The stop slot must be 0 or 1")]
+    InvalidStopSlot,
 }
 
 #[cfg(test)]
@@ -868,6 +959,28 @@ mod tests {
         stop.fired_slot = sample + timeout;
         assert!(!stop.fire_expired(sample + FIRE_TTL_SLOTS));
         assert!(stop.fire_expired(sample + FIRE_TTL_SLOTS + 1));
+    }
+
+    #[test]
+    fn stop_slots_have_distinct_pdas_and_slot_zero_keeps_the_original() {
+        let trader = Pubkey::new_unique();
+        let (original, _) = Pubkey::find_program_address(&[STOP_SEED, trader.as_ref()], &crate::ID);
+        let (slot0, bump0) = Pubkey::find_program_address(&[STOP_SEED, trader.as_ref(), stop_slot_seed(0)], &crate::ID);
+        let (slot1, bump1) = Pubkey::find_program_address(&[STOP_SEED, trader.as_ref(), stop_slot_seed(1)], &crate::ID);
+        assert_eq!(original, slot0);
+        assert_ne!(slot0, slot1);
+
+        let mut stop = GhostStop::try_from_slice(&[0; GhostStop::INIT_SPACE]).unwrap();
+        stop.trader = trader;
+        stop.bump = bump0;
+        assert!(stop.is_stop_pda(&slot0));
+        assert!(!stop.is_stop_pda(&slot1) || bump0 == bump1);
+        stop.bump = bump1;
+        assert!(stop.is_stop_pda(&slot1));
+        assert!(!stop.is_stop_pda(&Pubkey::new_unique()));
+        // Another trader's slots never match.
+        stop.trader = Pubkey::new_unique();
+        assert!(!stop.is_stop_pda(&slot1));
     }
 
     #[test]

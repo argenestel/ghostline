@@ -1,7 +1,9 @@
 /**
  * Devnet end-to-end check of the private-stop loop, run against the live operator's keeper.
  * Opens a small long on a fresh test trader with a private stop-loss set just above the mark,
- * so the first MPC check must fire. Then waits for the keeper to execute it and write a Proof.
+ * so the first MPC check must fire, and a private take-profit far above it in the second stop slot (OCO).
+ * Then waits for the keeper to execute the stop-loss, write a Proof and retire the take-profit, which no
+ * longer matches the (now flat) position.
  *   RPC_URL=... FUNDER=.keys/funder.json yarn ts-node scripts/smoke-fire.ts
  */
 import * as anchor from "@anchor-lang/core";
@@ -44,6 +46,7 @@ async function main() {
   const trader = getTraderAddress(venue.programId, market, kp.publicKey);
   const ata = PublicKey.findProgramAddressSync([kp.publicKey.toBuffer(), TOKEN_PROGRAM.toBuffer(), mint.toBuffer()], ATA_PROGRAM)[0];
   const stop = getStopAddress(ghost.programId, trader);
+  const takeProfit = getStopAddress(ghost.programId, trader, 1);
   const delegate = getDelegateAddress(ghost.programId, trader);
   const config = getConfigAddress(ghost.programId);
 
@@ -68,15 +71,19 @@ async function main() {
   const mxeKey = await getMXEPublicKey(provider(kp), ghost.programId);
   if (!mxeKey) throw new Error("MXE key unavailable");
   const enc = encryptStopTrigger(mxeKey, stop, BigInt(level), false, true);
+  const tpLevel = Math.round(mark * 1.5); // never reached during the test
+  const tp = encryptStopTrigger(mxeKey, takeProfit, BigInt(tpLevel), true, true);
   const lots = new anchor.BN(2_000); // 2 SOL
   const tx = new Transaction().add(
     await venue.methods.placeMarketOrder(0, lots, new anchor.BN(Math.floor(mark * 1.02)), 0).accountsPartial({ market, trader, signer: kp.publicKey }).instruction(),
     await venue.methods.delegateTrader().accountsPartial({ authority: kp.publicKey, trader, newPositionAuthority: delegate }).instruction(),
     await ghost.methods.createStop(enc.ctPrice, enc.ctIsTp, enc.ctIsLong, enc.ctBind, enc.clientPubkey, enc.nonce, 150, enc.expectedIsLong, null)
       .accountsPartial({ owner: kp.publicKey, config, market, trader, delegate, stop }).instruction(),
+    await ghost.methods.createStopSlot(1, tp.ctPrice, tp.ctIsTp, tp.ctIsLong, tp.ctBind, tp.clientPubkey, tp.nonce, 150, tp.expectedIsLong, null)
+      .accountsPartial({ owner: kp.publicKey, config, market, trader, delegate, stop: takeProfit }).instruction(),
   );
   const armSig = await provider(kp).sendAndConfirm(tx, [], OPTS);
-  log(`armed: long 2 SOL at mark $${(mark / 1e6).toFixed(3)}, private SL (encrypted) $${(level / 1e6).toFixed(3)}  tx ${armSig}`);
+  log(`armed: long 2 SOL at mark $${(mark / 1e6).toFixed(3)}, private SL $${(level / 1e6).toFixed(3)} + TP $${(tpLevel / 1e6).toFixed(3)} (encrypted)  tx ${armSig}`);
 
   let last = "";
   const deadline = Date.now() + 15 * 60_000;
@@ -92,7 +99,17 @@ async function main() {
       log(`  trigger $${(proof.triggerPrice.toNumber() / 1e6).toFixed(3)} isTp=${proof.isTp} firedMark $${(proof.firedMark.toNumber() / 1e6).toFixed(3)} fill $${(proof.fillPrice.toNumber() / 1e6).toFixed(3)} lots ${proof.baseLots.toString()} checks ${proof.checks}`);
       const after = await venue.account.trader.fetch(trader);
       log(`  trader lots after close: ${after.baseLots.toString()}`);
-      return;
+      // The take-profit's position is gone: the keeper retires it, and it can never close a later position.
+      while (Date.now() < deadline) {
+        const sibling = await ghost.account.ghostStop.fetchNullable(takeProfit).catch(() => null);
+        if (sibling && sibling.status !== 1 && sibling.status !== 2) {
+          log(`  take-profit slot: ${STATUS[sibling.status]}`);
+          if (sibling.status !== 6) throw new Error(`take-profit ended as ${STATUS[sibling.status]}, expected Retired`);
+          return;
+        }
+        await delay(5_000);
+      }
+      throw new Error("timed out waiting for the take-profit to be retired");
     }
     if (s.status === 5 || s.status === 6) throw new Error(`stop ended as ${STATUS[s.status]}`);
   }

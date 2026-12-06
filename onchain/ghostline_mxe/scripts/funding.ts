@@ -99,7 +99,8 @@ export class Funding {
     closeSync(this.lock);
   }
 
-  async init(accountSizes: number[]) {
+  /** `extraLamports` covers costs that aren't rent, such as Arcium computation fees for the first hidden orders. */
+  async init(accountSizes: number[], extraLamports = 0) {
     if (process.env.STARTER_SOL?.trim()) {
       this.amount = this.settings.starterOverride;
       this.log(`Starter amount: ${this.amount / SOL} SOL (override)`);
@@ -108,7 +109,7 @@ export class Funding {
     try {
       const rent = await Promise.all(accountSizes.map((size) => this.connection.getMinimumBalanceForRentExemption(size, "confirmed")));
       if (rent.some((n) => !Number.isSafeInteger(n) || n <= 0)) throw new Error("Invalid rent quote");
-      this.amount = Math.ceil((rent.reduce((sum, n) => sum + n, 0) + 50 * 5_000) * 1.25);
+      this.amount = Math.ceil((rent.reduce((sum, n) => sum + n, 0) + 50 * 5_000 + extraLamports) * 1.25);
     } catch {
       this.log(`Starter rent quote unavailable; using ${STARTER_FALLBACK / SOL} SOL`);
     }

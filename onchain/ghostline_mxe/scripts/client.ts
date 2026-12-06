@@ -106,12 +106,18 @@ export function getConfigAddress(programId: PublicKey): PublicKey {
   )[0];
 }
 
+/** Each venue trader has two private stop slots (e.g. a take-profit and a stop-loss on one position). */
+export const STOP_SLOTS = [0, 1] as const;
+export type StopSlot = (typeof STOP_SLOTS)[number];
+
+/** Slot 0 is the original `[stop_v3, trader]` PDA; slot 1 appends the byte 1. */
 export function getStopAddress(
   programId: PublicKey,
-  trader: PublicKey
+  trader: PublicKey,
+  slot: StopSlot = 0
 ): PublicKey {
   return PublicKey.findProgramAddressSync(
-    [Buffer.from("stop_v3"), trader.toBuffer()],
+    [Buffer.from("stop_v3"), trader.toBuffer(), ...(slot ? [Buffer.from([slot])] : [])],
     programId
   )[0];
 }
@@ -213,11 +219,12 @@ export function getCheckStopAccounts(
   clusterOffset: number,
   computationOffset: anchor.BN,
   trader: PublicKey,
-  market: PublicKey
+  market: PublicKey,
+  stop: PublicKey = getStopAddress(programId, trader)
 ) {
   return {
     config: getConfigAddress(programId),
-    stop: getStopAddress(programId, trader),
+    stop,
     trader,
     delegate: getDelegateAddress(programId, trader),
     market,

@@ -44,45 +44,54 @@ export function ChartPane({ app, feedDegraded, hidden = false, extra }: { app: S
   const setTf = (value: Timeframe) => { setTfState(value); try { localStorage.setItem('shroud.chart.tf', String(value)) } catch { /* storage unavailable */ } }
   const setChartStyle = (value: ChartStyle) => { setStyleState(value); try { localStorage.setItem('shroud.chart.style', value) } catch { /* storage unavailable */ } }
   const { candles } = useCandles(tf)
-  const { pos, me, liq, natives, live, stop, stopTrigger, attachStop, orderStop, positionStop,
-    protectPosition, pendingStop, here, mark, marketObservedAt, venue } = app
+  const { pos, me, liq, natives, live, legs, attachStop, orderStop, positionStop,
+    protectPosition, stopPending, here, mark, marketObservedAt, venue } = app
   const ticketReady = !app.onboarding.needed && !app.onboarding.openMarket
   let draft = null
-  if (ticketReady && !pendingStop) {
+  if (ticketReady && !stopPending) {
     if (protectPosition && !live) draft = positionStop
     else if (!protectPosition && attachStop) draft = orderStop
   }
-  const draftPrice = draft?.price
-  const draftKind = draft?.kind
+  // One line is draggable: the stop-loss when there is one, else the take-profit.
+  const previews = (draft?.list ?? []).filter((leg) => leg.on && leg.price > 0 && Number.isSafeInteger(leg.price))
+  const previewKind = previews.find((leg) => leg.kind === 'sl')?.kind ?? previews[0]?.kind
   const bars = useMemo(() => {
     const indexed = isDevnet ? candles : candles?.filter((candle) => !candle.ref) ?? null
     return chartBars(indexed, indexed?.length ? [] : app.history, tf, mark, marketObservedAt)
   }, [candles, app.history, tf, mark, marketObservedAt])
   const hasReference = isDevnet && bars.some((bar) => 'c' in bar && bar.ref)
   const entry = pos ? me?.entry : null
-  const stopPrice = live ? stopTrigger?.price : undefined
-  const stopKind = stopTrigger?.isTp ? 'TP' : 'SL'
-  const revealed = stopTrigger?.revealed
-  const armedKey = ticketReady && stopPrice && stop && app.stopMatchesPosition && !pendingStop && !revealed && (stop.status === 1 || stop.status === 2)
-    ? `${venue.trader.toBase58()}:${stop.createdSlot}` : null
+  // Live legs of the position with a level this browser knows (or one revealed by firing).
+  const shown = legs.filter((leg) => leg.live && leg.matches && leg.trigger && leg.kind)
+  const editable = ticketReady && !stopPending ? shown.filter((leg) => !leg.trigger?.revealed && leg.stop && (leg.stop.status === 1 || leg.stop.status === 2)) : []
+  const dragLeg = editable.find((leg) => leg.kind === 'sl') ?? editable[0]
+  const dragKind = dragLeg?.kind ?? null
+  const armedKey = dragLeg?.stop ? `${venue.trader.toBase58()}:${dragLeg.stop.createdSlot}:${dragLeg.slot}` : null
   const activeEdit = editingStop?.key === armedKey ? editingStop : null
-  // While editing, the line follows the trigger being typed or picked; it falls back to the dropped price when invalid.
-  const chartStopPrice = activeEdit ? (positionStop.valid ? positionStop.price : activeEdit.droppedPrice ?? stopPrice) : stopPrice
   const closeEditor = () => setEditingStop(null)
   // The stop fired, was canceled or replaced while its editor was open: drop the edit with the popover.
   const orphaned = editingStop && editingStop.key !== armedKey ? editingStop : null
   useEffect(() => {
     if (!orphaned) return
-    positionStop.restoreTrigger(orphaned.snapshot)
+    positionStop.restore(orphaned.snapshot)
     setEditingStop(null)
   }, [orphaned, positionStop])
   const changeEditorOpen = (open: boolean) => {
     if (open && armedKey) setEditingStop({ key: armedKey, snapshot: positionStop.snapshot() })
     else {
-      if (activeEdit) positionStop.restoreTrigger(activeEdit.snapshot)
+      if (activeEdit) positionStop.restore(activeEdit.snapshot)
       closeEditor()
     }
   }
+  const draftLeg = dragKind ? positionStop.legs[dragKind] : null
+  // While editing, the dragged line follows the trigger being typed or picked; it falls back to the dropped price when invalid.
+  const lines = shown.map((leg) => ({
+    price: activeEdit && leg === dragLeg ? (draftLeg?.valid ? draftLeg.price : activeEdit.droppedPrice ?? leg.trigger!.price) : leg.trigger!.price,
+    label: `${leg.trigger!.revealed ? 'Revealed' : 'Private'} ${leg.kind === 'tp' ? 'TP' : 'SL'}`,
+    draggable: leg === dragLeg,
+  }))
+  const linesKey = lines.map((line) => `${line.price}:${line.label}:${line.draggable}`).join('|')
+  const previewKey = previews.map((leg) => `${leg.kind}:${leg.price}`).join('|')
   const levels = useMemo(() => {
     const list: Level[] = []
     if (entry) list.push({ price: entry, label: 'Entry', kind: 'entry' })
@@ -94,21 +103,23 @@ export function ChartPane({ app, feedDegraded, hidden = false, extra }: { app: S
         }
       }
     }
-    if (chartStopPrice) list.push({ price: chartStopPrice, label: `${revealed ? 'Revealed' : 'Private'} ${stopKind}`, kind: 'private', draggable: !!armedKey })
+    // The draggable line goes first: the chart edits the first draggable level.
+    for (const line of [...lines].sort((a, b) => Number(b.draggable) - Number(a.draggable))) list.push({ ...line, kind: 'private' })
     if (extra) list.push(...extra)
     // The standard ticket's stop draft is not an order in hidden mode.
-    if (!hidden && draftPrice && draftPrice > 0 && Number.isSafeInteger(draftPrice)) {
-      list.push({ price: draftPrice, label: `Private ${draftKind === 'sl' ? 'SL' : 'TP'} preview`, kind: 'preview', draggable: true })
+    if (!hidden) {
+      for (const leg of previews) list.push({ price: leg.price, label: `Private ${leg.kind === 'sl' ? 'SL' : 'TP'} preview`, kind: 'preview', draggable: leg.kind === previewKind })
     }
     return list
-  }, [entry, liq, natives, showPublicStops, venue.trader, chartStopPrice, stopKind, revealed, armedKey, draftPrice, draftKind, extra, hidden])
+    // eslint-disable-next-line react-hooks/exhaustive-deps
+  }, [entry, liq, natives, showPublicStops, venue.trader, linesKey, previewKey, previewKind, extra, hidden])
 
   const dropStop = (kind: Level['kind'], price: number) => {
     const value = (price / MICRO).toFixed(market().priceDecimals)
-    if (kind === 'preview') draft?.setTrigger(value)
-    if (kind === 'private' && armedKey) {
+    if (kind === 'preview' && previewKind) draft?.setText(previewKind, value)
+    if (kind === 'private' && armedKey && dragKind) {
       const snapshot = activeEdit ? activeEdit.snapshot : positionStop.snapshot()
-      positionStop.setTrigger(value, stopKind === 'TP' ? 'tp' : 'sl')
+      positionStop.setText(dragKind, value)
       setEditingStop({ key: armedKey, droppedPrice: price, snapshot })
     }
   }
@@ -147,7 +158,7 @@ export function ChartPane({ app, feedDegraded, hidden = false, extra }: { app: S
         {!!entry && <span className={styles.entryKey}>Entry {fmtPrice(entry)}</span>}
         {!!liq && <span className={styles.liquidationKey}>Liquidation {fmtPrice(liq)}</span>}
         {levels.some((level) => level.kind === 'exposed') && <span className={styles.publicKey}>Public stops</span>}
-        {!!stopPrice && <span className={styles.privateKey}>{revealed ? 'Revealed trigger' : 'Your private stop'}</span>}
+        {lines.map((line) => <span key={line.label} className={styles.privateKey}>{line.label.startsWith('Revealed') ? `Revealed ${line.label.slice(9)}` : `Your private ${line.label.slice(8)}`}</span>)}
         {levels.some((level) => level.kind === 'preview') && <span className={styles.privateKey}>Private stop preview</span>}
         {extra?.map((level) => <span key={level.label} className={level.kind === 'entry' ? styles.entryKey : level.kind === 'liq' ? styles.liquidationKey : styles.privateKey}
           title="Your hidden position, decrypted in this browser. Not visible on-chain.">{level.label} {fmtPrice(level.price)}</span>)}

@@ -35,28 +35,7 @@ export type GhostlineMxe = {
         },
         {
           "name": "stop",
-          "writable": true,
-          "pda": {
-            "seeds": [
-              {
-                "kind": "const",
-                "value": [
-                  115,
-                  116,
-                  111,
-                  112,
-                  95,
-                  118,
-                  51
-                ]
-              },
-              {
-                "kind": "account",
-                "path": "stop.trader",
-                "account": "ghostStop"
-              }
-            ]
-          }
+          "writable": true
         }
       ],
       "args": []
@@ -223,27 +202,7 @@ export type GhostlineMxe = {
         },
         {
           "name": "stop",
-          "writable": true,
-          "pda": {
-            "seeds": [
-              {
-                "kind": "const",
-                "value": [
-                  115,
-                  116,
-                  111,
-                  112,
-                  95,
-                  118,
-                  51
-                ]
-              },
-              {
-                "kind": "account",
-                "path": "trader"
-              }
-            ]
-          }
+          "writable": true
         },
         {
           "name": "signPdaAccount",
@@ -348,34 +307,16 @@ export type GhostlineMxe = {
         },
         {
           "name": "stop",
-          "writable": true,
-          "pda": {
-            "seeds": [
-              {
-                "kind": "const",
-                "value": [
-                  115,
-                  116,
-                  111,
-                  112,
-                  95,
-                  118,
-                  51
-                ]
-              },
-              {
-                "kind": "account",
-                "path": "stop.trader",
-                "account": "ghostStop"
-              }
-            ]
-          }
+          "writable": true
         }
       ],
       "args": []
     },
     {
       "name": "createStop",
+      "docs": [
+        "Arm the stop in slot 0 (the original single-stop PDA). Kept for existing clients."
+      ],
       "discriminator": [
         43,
         213,
@@ -542,6 +483,160 @@ export type GhostlineMxe = {
       ]
     },
     {
+      "name": "createStopSlot",
+      "docs": [
+        "Arm the stop in `slot` (0 or 1). Both slots can be live for one position: e.g. a take-profit and a stop-loss."
+      ],
+      "discriminator": [
+        198,
+        1,
+        69,
+        250,
+        107,
+        78,
+        204,
+        207
+      ],
+      "accounts": [
+        {
+          "name": "owner",
+          "writable": true,
+          "signer": true
+        },
+        {
+          "name": "config",
+          "pda": {
+            "seeds": [
+              {
+                "kind": "const",
+                "value": [
+                  99,
+                  111,
+                  110,
+                  102,
+                  105,
+                  103,
+                  95,
+                  118,
+                  50
+                ]
+              }
+            ]
+          }
+        },
+        {
+          "name": "market",
+          "docs": [
+            "Any venue market listed by the Shroud admin."
+          ]
+        },
+        {
+          "name": "trader"
+        },
+        {
+          "name": "delegate",
+          "pda": {
+            "seeds": [
+              {
+                "kind": "const",
+                "value": [
+                  100,
+                  101,
+                  108,
+                  101,
+                  103,
+                  97,
+                  116,
+                  101
+                ]
+              },
+              {
+                "kind": "account",
+                "path": "trader"
+              }
+            ]
+          }
+        },
+        {
+          "name": "stop",
+          "writable": true
+        },
+        {
+          "name": "systemProgram",
+          "address": "11111111111111111111111111111111"
+        }
+      ],
+      "args": [
+        {
+          "name": "slot",
+          "type": "u8"
+        },
+        {
+          "name": "ctPrice",
+          "type": {
+            "array": [
+              "u8",
+              32
+            ]
+          }
+        },
+        {
+          "name": "ctIsTp",
+          "type": {
+            "array": [
+              "u8",
+              32
+            ]
+          }
+        },
+        {
+          "name": "ctIsLong",
+          "type": {
+            "array": [
+              "u8",
+              32
+            ]
+          }
+        },
+        {
+          "name": "ctBind",
+          "type": {
+            "array": [
+              "u8",
+              32
+            ]
+          }
+        },
+        {
+          "name": "clientPubkey",
+          "type": {
+            "array": [
+              "u8",
+              32
+            ]
+          }
+        },
+        {
+          "name": "nonce",
+          "type": "u128"
+        },
+        {
+          "name": "slippageBps",
+          "type": "u16"
+        },
+        {
+          "name": "expectedIsLong",
+          "type": "bool"
+        },
+        {
+          "name": "expectedEpoch",
+          "type": {
+            "option": "u64"
+          }
+        }
+      ]
+    },
+    {
       "name": "executeFired",
       "discriminator": [
         171,
@@ -621,27 +716,7 @@ export type GhostlineMxe = {
         },
         {
           "name": "stop",
-          "writable": true,
-          "pda": {
-            "seeds": [
-              {
-                "kind": "const",
-                "value": [
-                  115,
-                  116,
-                  111,
-                  112,
-                  95,
-                  118,
-                  51
-                ]
-              },
-              {
-                "kind": "account",
-                "path": "trader"
-              }
-            ]
-          }
+          "writable": true
         },
         {
           "name": "proof",
@@ -925,27 +1000,7 @@ export type GhostlineMxe = {
         },
         {
           "name": "stop",
-          "writable": true,
-          "pda": {
-            "seeds": [
-              {
-                "kind": "const",
-                "value": [
-                  115,
-                  116,
-                  111,
-                  112,
-                  95,
-                  118,
-                  51
-                ]
-              },
-              {
-                "kind": "account",
-                "path": "trader"
-              }
-            ]
-          }
+          "writable": true
         }
       ],
       "args": []
@@ -1075,7 +1130,7 @@ export type GhostlineMxe = {
     {
       "code": 6005,
       "name": "stopAlreadyActive",
-      "msg": "This trader already has an active stop"
+      "msg": "This stop slot already has an active stop"
     },
     {
       "code": 6006,
@@ -1166,6 +1221,11 @@ export type GhostlineMxe = {
       "code": 6023,
       "name": "epochMismatch",
       "msg": "The trader's position epoch differs from the expected epoch"
+    },
+    {
+      "code": 6024,
+      "name": "invalidStopSlot",
+      "msg": "The stop slot must be 0 or 1"
     }
   ],
   "types": [

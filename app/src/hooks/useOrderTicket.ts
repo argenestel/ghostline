@@ -1,14 +1,17 @@
 import { useEffect, useState } from 'react'
 import { isDevnet, LOTS_PER_UNIT, MICRO, PRIVATE_STOPS_UNAVAILABLE, solFeeReason, units } from '../config'
-import { forgetReceipt, loadReceipt } from '../ghost'
 import { liqPrice } from '../venue'
-import { hasLiveStop, type MarketAccount, type ShroudEngine } from './useShroudEngine'
+import { KINDS, kindLabel, type StopChanges, type StopKind, type StopLeg } from '../stopLegs'
+import type { StopSlot } from '../ghost'
+import { liveCancels, type MarketAccount, type ShroudEngine } from './useShroudEngine'
 import { fmtPrice as px, market as currentMarket, type Market } from '../markets'
 import { clampLeverageTarget, exitPnl, isOppositeSide, leverageChipReason, LEVERAGE_FLOOR_HINT, fitToMargin, lotsForLeverage, notionalUsd, OPPOSITE_LEVERAGE_HINT, projectOrder, quote } from '../orderMath'
 
 export const SIZE_PRESETS = [25, 50, 75, 100] as const
 export const LEVERAGE_CHIPS = [1, 2, 5, 10] as const
 export const STOP_PRESETS = [1, 2, 3, 5] as const
+/** Take-profit distances reach further: a stop-loss stays inside a 10× position's ~5% liquidation distance. */
+export const TAKE_PRESETS = [1, 2, 5, 10] as const
 export const SLIPPAGE_OPTIONS: [string, string][] = [['25', '0.25%'], ['50', '0.5%'], ['100', '1%'], ['200', '2%'], ['500', '5%']]
 const PREVIEW_BALANCE = 10_000
 let sessionLeverage = 0
@@ -36,49 +39,81 @@ function usdForLots(lots: number, fill: number) {
   return String(usd)
 }
 
-function useStopDraft({ lots, reference, entry, liquidation, preset, slip, instrument, initial, scope, halfSpreadBps = 0 }: {
+type LegDraftState = { mode: 'preset'; pct: number } | { mode: 'text'; text: string } | { mode: 'off' }
+type LegDrafts = Partial<Record<StopKind, LegDraftState>>
+/** The stop-loss and take-profit drafts in progress, taken when an edit begins so it can be undone. */
+export type StopDraftSnapshot = { scope?: string; legs: LegDrafts } | null
+/** Levels a draft starts from: the position's saved legs (micro-USD), or null for a new stop. */
+type InitialLegs = Partial<Record<StopKind, number>> | null
+
+/**
+ * Take-profit and stop-loss drafts for one position: each leg is a price, a % preset that follows the reference
+ * (the mark, or the estimated fill for an order), or off. A blank price is off.
+ */
+function useStopLegs({ lots, reference, entry, liquidation, preset, slip, instrument, initial, scope, halfSpreadBps = 0 }: {
   lots: number; reference: number; entry: number; liquidation: number | null; preset: number; slip: number; instrument: Market
-  initial?: { price: number; isTp: boolean } | null
-  scope?: string
-  halfSpreadBps?: number
+  initial: InitialLegs; scope?: string; halfSpreadBps?: number
 }) {
-  type TriggerDraft = { kind: 'sl' | 'tp'; manual: string | null; manualLong: boolean; scope?: string }
-  const [edited, setEdited] = useState<TriggerDraft | null>(null)
-  const [focused, setFocused] = useState<TriggerDraft | null>(null)
+  const [edited, setEdited] = useState<{ scope?: string; legs: LegDrafts }>({ legs: {} })
+  const local = edited.scope === scope ? edited.legs : {}
   const long = lots > 0
-  const initialPrice = initial ? initial.price / MICRO : 0
-  const display = initialPrice.toFixed(instrument.priceDecimals)
-  const baseline: TriggerDraft = { kind: initial?.isTp ? 'tp' : 'sl', manualLong: long, scope,
-    manual: initial ? (Number(display) === initialPrice ? display : String(initialPrice)) : initial === null ? '' : null }
-  // Follow a new receipt only when it won't overwrite a focused input or a local edit.
-  const local = edited?.scope === scope ? edited : null
-  const focus = focused?.scope === scope ? focused : null
-  const { kind, manual, manualLong } = local ?? focus ?? baseline
-  const below = kind === 'sl' ? long : !long
-  const presetPct = manual !== null && long === manualLong ? null : preset
-  const trigger = presetPct === null ? manual ?? '' : reference
-    ? (reference * (1 + (below ? -1 : 1) * presetPct / 100) / MICRO).toFixed(instrument.priceDecimals) : ''
-  const price = Math.round(Number(trigger) * MICRO) || 0
-  const validPrice = Number.isSafeInteger(price) && price > 0
-  const valid = validPrice && reference > 0 && (below ? price < reference : price > reference)
-  const impact = exitPnl(lots, entry, price, halfSpreadBps)
-  const liquidationWarning = kind === 'sl' && valid && liquidation !== null && (long ? price <= liquidation : price >= liquidation)
-    ? `Liquidation (${px(liquidation, instrument)}) may occur before this stop executes.` : ''
-  const validation = !price ? 'Enter a trigger price.' : !validPrice ? 'Enter a valid trigger price.'
-    : !valid ? `Trigger must be ${below ? 'below' : 'above'} ${px(reference, instrument)}.` : ''
-  const setTrigger = (value: string, type = kind) => setEdited({ kind: type, manual: value, manualLong: long, scope })
-  const resetTrigger = () => setEdited({ kind, manual: null, manualLong: long, scope })
-  /** Undo an in-progress edit: back to `snapshot` (taken when the edit began) or to the saved trigger. */
-  const restoreTrigger = (snapshot: TriggerDraft | null = null) => {
-    if (focus) setFocused(baseline)
-    setEdited(snapshot)
+  const show = (price: number) => {
+    const value = price / MICRO
+    const display = value.toFixed(instrument.priceDecimals)
+    return Number(display) === value ? display : String(value)
   }
-  return { kind, setKind: (value: 'sl' | 'tp') => setEdited({ kind: value, manual: null, manualLong: long, scope }), trigger, setTrigger,
-    focusTrigger: () => setFocused(focus ?? baseline), blurTrigger: () => setFocused(null), restoreTrigger, snapshot: () => edited,
-    // A focused input keeps showing the saved value, not the pre-edit snapshot, until the receipt catches up.
-    markSaved: () => { if (focus && local) setFocused(local); setEdited((current) => current === local ? null : current) },
-    price, valid, reference, presetPct, resetTrigger, below, slip, impact, liquidationWarning, validation }
+  // A new stop starts with a stop-loss at the preferred distance; saved legs start at their levels.
+  const baseline = (kind: StopKind): LegDraftState => initial === null
+    ? kind === 'sl' ? { mode: 'preset', pct: preset } : { mode: 'off' }
+    : initial[kind] ? { mode: 'text', text: show(initial[kind]) } : { mode: 'off' }
+  const leg = (kind: StopKind) => {
+    const state = local[kind] ?? baseline(kind)
+    const below = kind === 'sl' ? long : !long
+    const presetPct = state.mode === 'preset' ? state.pct : null
+    const text = state.mode === 'text' ? state.text : presetPct !== null && reference
+      ? (reference * (1 + (below ? -1 : 1) * presetPct / 100) / MICRO).toFixed(instrument.priceDecimals) : ''
+    const on = state.mode !== 'off' && text.trim() !== ''
+    const price = on ? Math.round(Number(text) * MICRO) || 0 : 0
+    const validPrice = Number.isSafeInteger(price) && price > 0
+    const valid = on && validPrice && reference > 0 && (below ? price < reference : price > reference)
+    const impact = valid ? exitPnl(lots, entry, price, halfSpreadBps) : 0
+    const warning = kind === 'sl' && valid && liquidation !== null && (long ? price <= liquidation : price >= liquidation)
+      ? `Liquidation (${px(liquidation, instrument)}) may occur before this stop executes.` : ''
+    const validation = !on ? '' : !validPrice ? `Enter a valid ${kindLabel(kind).toLowerCase()} price.`
+      : !reference ? 'Waiting for the market.'
+      : !valid ? `${kindLabel(kind)} must be ${below ? 'below' : 'above'} ${px(reference, instrument)}.` : ''
+    const saved = initial?.[kind] ?? null
+    return { kind, text, on, price, valid, below, presetPct, impact, warning, validation, saved,
+      presets: kind === 'sl' ? STOP_PRESETS : TAKE_PRESETS, changed: (on ? price : null) !== saved }
+  }
+  const legs = { sl: leg('sl'), tp: leg('tp') }
+  const list = KINDS.map((kind) => legs[kind])
+  const set = (kind: StopKind, state: LegDraftState) => setEdited({ scope, legs: { ...local, [kind]: state } })
+  const firstProblem = list.find((item) => item.validation)?.validation ?? ''
+  return {
+    legs, list, reference, slip,
+    /** Some leg has a level. */
+    any: list.some((item) => item.on),
+    /** Legs to arm with an order: every leg with a level. */
+    arms: list.filter((item) => item.on).map(({ kind, price }) => ({ kind, price })),
+    /** Changes from the saved legs: arm a new level, or null to remove one. */
+    edits: list.filter((item) => item.changed).map(({ kind, on, price }) => ({ kind, price: on ? price : null })),
+    validation: firstProblem,
+    setText: (kind: StopKind, value: string) => set(kind, { mode: 'text', text: value }),
+    setPreset: (kind: StopKind, pct: number) => set(kind, { mode: 'preset', pct }),
+    remove: (kind: StopKind) => set(kind, { mode: 'off' }),
+    /** Undo the edits to one leg: back to its saved level (or default). */
+    revert: (kind: StopKind) => setEdited({ scope, legs: { ...local, [kind]: undefined } }),
+    /** Back to the saved levels (or the defaults for a new stop). */
+    reset: () => setEdited({ scope, legs: {} }),
+    snapshot: (): StopDraftSnapshot => edited.scope === scope ? edited : null,
+    restore: (snapshot: StopDraftSnapshot) => setEdited(snapshot ?? { scope, legs: {} }),
+    /** Once saved, the drafts follow the saved levels again. */
+    markSaved: () => setEdited({ scope, legs: {} }),
+  }
 }
+
+export type StopLegsDraft = ReturnType<typeof useStopLegs> & { setSlip: (value: number) => void; setPreset: (kind: StopKind, pct: number) => void }
 
 type StopPreferences = {
   stopPreset: typeof STOP_PRESETS[number]
@@ -87,21 +122,38 @@ type StopPreferences = {
   setStopSlippage: (value: number) => void
 }
 
+/** A stop-loss preset is remembered as the default distance for new stops. */
+function withPreferences(draft: ReturnType<typeof useStopLegs>, { setStopPreset, setStopSlippage }: StopPreferences): StopLegsDraft {
+  return { ...draft, setSlip: setStopSlippage, setPreset: (kind: StopKind, pct: number) => {
+    const remembered = kind === 'sl' ? STOP_PRESETS.find((value) => value === pct) : undefined
+    if (remembered) setStopPreset(remembered)
+    draft.setPreset(kind, pct)
+  } }
+}
+
+/** The saved level of each live leg this browser can read (an arm in flight counts). */
+export function savedLegs(legs: readonly StopLeg[]): InitialLegs {
+  const live = legs.filter((leg) => leg.live)
+  if (!live.length) return null
+  const saved: Partial<Record<StopKind, number>> = {}
+  for (const leg of live) if (leg.kind && leg.trigger && !leg.trigger.revealed) saved[leg.kind] = leg.trigger.price
+  return saved
+}
+
 export function usePositionStopDraft(row: MarketAccount | undefined, preferences: StopPreferences) {
-  const { trader, stop, market, instrument = currentMarket() } = row ?? {}
-  const { stopPreset, setStopPreset, stopSlippage, setStopSlippage } = preferences
-  const live = !!row && hasLiveStop(row)
-  const receipt = row?.pending?.stop?.kind === 'arming' ? row.pending.stop : live && stop ? loadReceipt(stop) : null
-  const draft = useStopDraft({ lots: trader?.baseLots ?? 0, reference: market?.mark ?? 0, entry: trader?.entry ?? 0,
-    liquidation: trader && market ? liqPrice(trader, market.maintenanceBps) : null, preset: stopPreset, slip: stopSlippage,
-    instrument, initial: live ? receipt : undefined, halfSpreadBps: market?.halfSpreadBps,
+  const { trader, market, instrument = currentMarket() } = row ?? {}
+  const legs = row?.legs ?? []
+  const draft = useStopLegs({ lots: trader?.baseLots ?? 0, reference: market?.mark ?? 0, entry: trader?.entry ?? 0,
+    liquidation: trader && market ? liqPrice(trader, market.maintenanceBps) : null, preset: preferences.stopPreset, slip: preferences.stopSlippage,
+    instrument, initial: savedLegs(legs), halfSpreadBps: market?.halfSpreadBps,
     scope: trader ? `${trader.address}:${trader.positionEpoch}` : undefined })
-  return { ...draft, hasReceipt: !!receipt,
-    applyPreset: (value: typeof STOP_PRESETS[number]) => { setStopPreset(value); draft.resetTrigger() }, setSlip: setStopSlippage }
+  /** Live legs whose level this browser has no copy of (armed elsewhere, or browser storage was cleared). */
+  const unreadable = legs.filter((leg) => leg.live && !leg.kind)
+  return { ...withPreferences(draft, preferences), unreadable }
 }
 
 export function useOrderTicket(engine: ShroudEngine, setupComplete: boolean) {
-  const { me, market, markStale, mark, pos, upnl, live, stop, configured, balance, busy, mode, venue, ghost, run, send, fillDetails } = engine
+  const { me, market, markStale, mark, pos, upnl, live, configured, balance, busy, mode, venue, ghost, run, send, fillDetails } = engine
   const instrument = currentMarket()
   const [side, updateSide] = usePreference<0 | 1>('side', [0, 1], 0)
   const [unit, saveUnit] = usePreference('unit', ['base', 'USD'] as const, 'base')
@@ -157,8 +209,9 @@ export function useOrderTicket(engine: ShroudEngine, setupComplete: boolean) {
   const cancelPrivateStop = live && (!pos || Math.sign(afterLots) !== Math.sign(pos))
   const attachStop = attach && (!live || !pos) && afterLots !== 0 && !reduceOnly && (!pos || stopMode === 'order')
   const protectPosition = !!pos && (live || stopMode === 'position')
-  const orderDraft = useStopDraft({ lots: afterLots, reference: fill, entry: projection.entry, liquidation: liqAfter, preset: stopPreset, slip: stopSlippage, instrument, halfSpreadBps: market?.halfSpreadBps })
-  const orderStop = { ...orderDraft, applyPreset: (value: typeof STOP_PRESETS[number]) => { setStopPreset(value); orderDraft.resetTrigger() }, setSlip: setStopSlippage }
+  const preferences = { stopPreset, setStopPreset, stopSlippage, setStopSlippage }
+  const orderDraft = useStopLegs({ lots: afterLots, reference: fill, entry: projection.entry, liquidation: liqAfter, preset: stopPreset, slip: stopSlippage, instrument, initial: null, halfSpreadBps: market?.halfSpreadBps })
+  const orderStop = withPreferences(orderDraft, preferences)
   // A close or flip (from the ticket, Positions, a stop or liquidation) ends the position these settings were for.
   const positionSign = Math.sign(pos)
   const [lastSign, setLastSign] = useState(positionSign)
@@ -167,10 +220,10 @@ export function useOrderTicket(engine: ShroudEngine, setupComplete: boolean) {
     if (lastSign !== 0) {
       setReduce(false)
       if (sizing && 'percent' in sizing) { setSizing(null); setFixedLots(0) }
-      orderDraft.resetTrigger()
+      orderDraft.reset()
     }
   }
-  const positionStop = usePositionStopDraft(engine.here, { stopPreset, setStopPreset, stopSlippage, setStopSlippage })
+  const positionStop = usePositionStopDraft(engine.here, preferences)
   const [suggestedFor, setSuggestedFor] = useState('')
   const [edited, setEdited] = useState(false)
   const owner = engine.owner?.toBase58() ?? ''
@@ -220,7 +273,7 @@ export function useOrderTicket(engine: ShroudEngine, setupComplete: boolean) {
     if (value) { clearChip(); updateSide(pos > 0 ? 1 : 0); setSizing({ percent: 100 }); setManual(null) }
     else if (sizing && 'percent' in sizing) { setFixedLots(lots); setSizing(null) }
   }
-  const clearTicket = () => { setEdited(true); clearChip(); setSizing(null); setFixedLots(0); setManual(''); setReduce(false); orderDraft.resetTrigger() }
+  const clearTicket = () => { setEdited(true); clearChip(); setSizing(null); setFixedLots(0); setManual(''); setReduce(false); orderDraft.reset() }
   const solReason = solFeeReason(balance)
   const submitReason = needsWallet ? 'Wallet disconnected.'
     : markStale ? 'Price feed paused. Orders resume at the next mark.'
@@ -235,7 +288,7 @@ export function useOrderTicket(engine: ShroudEngine, setupComplete: boolean) {
     : market.halfSpreadBps > slippage ? 'Slippage limit is smaller than the quoted spread.'
     : projection.collateral < 0 || (freeMargin < -0.000001 && (!opposite || lots > Math.abs(pos))) ? 'Insufficient margin. Lower the size.'
     : attachStop && configured !== true ? (configured === null ? 'Checking private stop availability…' : PRIVATE_STOPS_UNAVAILABLE)
-    : attachStop ? orderStop.validation : ''
+    : attachStop ? orderStop.validation || (orderStop.any ? '' : 'Set a take-profit or stop-loss, or turn off Private stop.') : ''
   const tradeSide = side === 0 ? 'Long' : 'Short'
   const heldSide = pos > 0 ? 'long' : 'short'
   const outcome = !opposite ? tradeSide : !afterLots ? `Close ${heldSide}` : lots < Math.abs(pos) ? `Reduce ${heldSide}` : `Flip to ${tradeSide.toLowerCase()}`
@@ -249,19 +302,23 @@ export function useOrderTicket(engine: ShroudEngine, setupComplete: boolean) {
       const order = { side, lots, mark, reduceOnly: reduceOnly || (opposite && lots <= Math.abs(pos)), slip: slippage } as const
       let armed: Awaited<ReturnType<typeof ghost.armIxs>> | undefined
       let signature: string
+      // A close or flip ends the position the live legs protect: they are canceled in the same transaction.
+      const cancels = cancelPrivateStop && engine.here ? await liveCancels(engine.here) : null
       if (attachStop) {
         const expectedEpoch = me && pos && Math.sign(afterLots) === Math.sign(pos) ? me.positionEpoch : null
-        armed = await ghost.armIxs(orderStop.price, orderStop.kind === 'tp', afterLots > 0, orderStop.slip, expectedEpoch)
-        signature = await send([...(cancelPrivateStop ? [await ghost.cancelIx()] : []), await venue.orderIx(side, lots, mark, order.reduceOnly, slippage), ...armed.ixs])
+        // No leg is live here (or every live one is canceled above), so the legs take slots 0 and 1 in order.
+        const legs = orderStop.arms.map(({ kind, price }, slot) => ({ slot: slot as StopSlot, price, isTp: kind === 'tp' }))
+        armed = await ghost.armIxs(legs, afterLots > 0, orderStop.slip, expectedEpoch)
+        signature = await send([...(cancels?.ixs ?? []), await venue.orderIx(side, lots, mark, order.reduceOnly, slippage), ...armed.ixs])
       } else {
         // Plain orders may use one-click; a stop cancel forces the wallet.
-        signature = await engine.oneClick.sendOrder(order, cancelPrivateStop ? [await ghost.cancelIx()] : [])
+        signature = await engine.oneClick.sendOrder(order, cancels?.ixs ?? [])
       }
-      if (cancelPrivateStop && stop) forgetReceipt(stop)
+      cancels?.forget()
       armed?.save()
-      if (me) engine.showConfirmedPosition(me, projection, armed
-        ? { kind: 'arming', price: orderStop.price, isTp: orderStop.kind === 'tp', ctHash: armed.ctHash }
-        : cancelPrivateStop ? { kind: 'canceling' } : undefined)
+      const changes: StopChanges = { ...cancels?.changes }
+      for (const leg of armed?.armed ?? []) changes[leg.slot] = { kind: 'arming', price: leg.price, isTp: leg.isTp, ctHash: leg.ctHash }
+      if (me) engine.showConfirmedPosition(me, projection, Object.keys(changes).length ? changes : undefined)
       setEdited(true)
       return signature
     }, { fill: { market: instrument.symbol, details: (signature) => fillDetails(signature, engine.here, projection.closedLots) } })

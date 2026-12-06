@@ -1,48 +1,71 @@
 import { useId, useState, type ReactElement } from 'react'
-import { Button, Checkbox, Flex, Heading, Popover, SegmentedControl, Text, Tooltip } from '@radix-ui/themes'
+import { Button, Checkbox, Flex, Heading, Popover, Text, Tooltip } from '@radix-ui/themes'
 import { MICRO, solFeeReason } from '../config'
 import { money } from '../format'
-import { STOP_PRESETS, usePositionStopDraft } from '../hooks/useOrderTicket'
+import { stopStatusLabel } from '../ghost'
+import { usePositionStopDraft, type StopLegsDraft } from '../hooks/useOrderTicket'
 import { hasLiveStop, KEEPER_TOPUP, type MarketAccount } from '../hooks/useShroudEngine'
 import type { Shroud } from '../hooks/useShroud'
+import { fmtPrice as px } from '../markets'
 import { breakevenTrigger } from '../orderMath'
+import { kindLabel, type StopKind } from '../stopLegs'
 import { Choice, DecimalField } from './Controls'
 
-export function StopFields({ draft, referenceLabel, breakeven }: { draft: Shroud['orderStop']; referenceLabel: string; breakeven?: string }) {
+/**
+ * Take-profit and stop-loss rows for a private stop, like the hidden ticket's triggers: each row is a price with
+ * one-tap distances from the reference and the PnL if it fires. A blank row is not set. Both can be on: whichever
+ * fires first closes the position and ends the other.
+ */
+export function StopFields({ draft, referenceLabel, breakeven }: { draft: StopLegsDraft; referenceLabel: string; breakeven?: string }) {
   const id = useId()
-  const { kind, setKind, trigger, setTrigger, price, valid, liquidationWarning, presetPct, applyPreset, below, reference, impact, slip, setSlip } = draft
-  const breakevenPrice = Math.round(Number(breakeven) * MICRO)
-  const breakevenReason = !reference ? 'Wait for a current mark.' : (below ? breakevenPrice >= reference : breakevenPrice <= reference)
-    ? `Breakeven must be ${below ? 'below' : 'above'} the mark for this stop type.` : ''
+  const { reference, slip, setSlip } = draft
+  const row = (kind: StopKind) => {
+    const leg = draft.legs[kind]
+    const label = kindLabel(kind)
+    const inputId = `${id}-${kind}-trigger`
+    const breakevenPrice = Math.round(Number(breakeven) * MICRO)
+    const breakevenReason = !reference ? 'Wait for a current mark.' : (leg.below ? breakevenPrice >= reference : breakevenPrice <= reference)
+      ? `Breakeven must be ${leg.below ? 'below' : 'above'} the ${referenceLabel} for a ${label.toLowerCase()}.` : ''
+    const removed = !leg.on && leg.saved !== null
+    const hint = leg.validation || leg.warning || (removed ? 'Removed when you update'
+      : leg.on ? `${leg.below ? 'Below' : 'Above'} the ${referenceLabel}${reference ? ` (${px(reference)})` : ''}`
+      : leg.saved === null ? 'Not set' : '')
+    return (
+      <div className="stop-leg" data-kind={kind} data-on={leg.on || undefined}>
+        <DecimalField id={inputId} label={label} value={leg.text} onChange={(value) => draft.setText(kind, value)} unit="USD"
+          describedBy={`${inputId}-hint`} invalid={!!leg.validation} onKeyDown={(event) => {
+            if (event.key !== 'Escape' || event.nativeEvent.isComposing) return
+            event.preventDefault()
+            event.stopPropagation()
+            draft.revert(kind)
+          }} />
+        <div className="presets" data-breakeven={(breakeven && kind === 'sl') || undefined} role="group" aria-label={`${label}: distance from the ${referenceLabel}`}>
+          {leg.presets.map((percent) => (
+            <Button key={percent} aria-pressed={leg.presetPct === percent} type="button" disabled={!reference} onClick={() => draft.setPreset(kind, percent)}
+              size="1" variant="outline" color="gray">{leg.below ? '−' : '+'}{percent}%</Button>
+          ))}
+          {breakeven && kind === 'sl' && <Tooltip content={breakevenReason || 'Use the breakeven price after spread and fees.'}>
+            <span className="breakeven" tabIndex={breakevenReason ? 0 : undefined}><Button type="button" variant="outline" color="cyan" size="1" disabled={!!breakevenReason} onClick={() => draft.setText(kind, breakeven)}>Breakeven</Button></span>
+          </Tooltip>}
+        </div>
+        <Flex id={`${inputId}-hint`} justify="between" align="center" gap="2" className="stop-leg-outcome">
+          <Text size="1" color={!leg.validation && leg.warning ? 'amber' : undefined} className={leg.validation ? 'short' : leg.warning ? undefined : 'muted'}>{hint}</Text>
+          <Flex align="center" gap="2">
+            {leg.valid && <Text size="1" className={`ticket-number ${leg.impact >= 0 ? 'long' : 'short'}`} aria-label={`PnL at ${label.toLowerCase()}`}>{money(leg.impact)}</Text>}
+            {removed ? <Button type="button" size="1" variant="ghost" color="gray" onClick={() => draft.revert(kind)}>Undo</Button>
+              : leg.on && <Button type="button" size="1" variant="ghost" color="gray" aria-label={`Remove the ${label.toLowerCase()}`} onClick={() => draft.remove(kind)}>Remove</Button>}
+          </Flex>
+        </Flex>
+      </div>
+    )
+  }
   return (
     <>
-      <SegmentedControl.Root className="stop-type" aria-label="Private stop type" value={kind} onValueChange={(next) => { if (next === 'sl' || next === 'tp') setKind(next) }} size="1" radius="small">
-        <SegmentedControl.Item value="sl">Stop-loss</SegmentedControl.Item>
-        <SegmentedControl.Item value="tp">Take-profit</SegmentedControl.Item>
-      </SegmentedControl.Root>
-      <DecimalField label="Trigger price" id={`${id}-trigger`} value={trigger} onChange={setTrigger} unit="USD" invalid={!!reference && !!price && !valid}
-        onFocus={draft.focusTrigger} onBlur={draft.blurTrigger} onKeyDown={(event) => {
-          if (event.key !== 'Escape' || event.nativeEvent.isComposing) return
-          event.preventDefault()
-          event.stopPropagation()
-          draft.restoreTrigger()
-        }} />
-      <div className="presets" data-breakeven={!!breakeven || undefined} role="group" aria-label={`Trigger distance from ${referenceLabel}`}>
-        {STOP_PRESETS.map((percent) => (
-          <Button key={percent} aria-pressed={presetPct === percent} type="button" disabled={!reference} onClick={() => applyPreset(percent)} size="1" variant="outline" color="gray">{below ? '−' : '+'}{percent}%</Button>
-        ))}
-        {breakeven && <Tooltip content={breakevenReason || 'Use the breakeven price after spread and fees.'}>
-          <span className="breakeven" tabIndex={breakevenReason ? 0 : undefined}><Button type="button" variant="outline" color="cyan" size="1" disabled={!!breakevenReason} onClick={() => setTrigger(breakeven)}>Breakeven</Button></span>
-        </Tooltip>}
-      </div>
+      {row('tp')}
+      {row('sl')}
       <div className="stop-estimates">
-        <Flex justify="between" align="baseline" gap="2">
-          <Text className="label">PnL at trigger</Text>
-          <Text className={`ticket-number ${valid ? impact >= 0 ? 'long' : 'short' : 'muted'}`}>{valid ? money(impact) : '—'}</Text>
-        </Flex>
-        <Flex justify="between" align="center" gap="2"><Text as="label" className="label" htmlFor={`${id}-slippage`}>Stop slippage</Text><Choice id={`${id}-slippage`} value={String(slip)} onChange={(next) => setSlip(Number(next))} options={[["50", "0.5%"], ["100", "1%"], ["200", "2%"]]} /></Flex>
+        <Flex justify="between" align="center" gap="2"><Text as="label" className="label" htmlFor={`${id}-slippage`}>Stop slippage</Text><Choice id={`${id}-slippage`} value={String(slip)} onChange={(next) => setSlip(Number(next))} options={[['50', '0.5%'], ['100', '1%'], ['200', '2%']]} /></Flex>
       </div>
-      {liquidationWarning && <Text size="1" color="amber">{liquidationWarning}</Text>}
     </>
   )
 }
@@ -83,17 +106,26 @@ function Editor({ app, row, onDone, draft }: EditorProps & { draft: PositionDraf
   const breakeven = trader?.entry && market ? (breakevenTrigger(trader.entry, trader.baseLots > 0, market.halfSpreadBps, instrument.priceDecimals) / MICRO).toFixed(instrument.priceDecimals) : undefined
   const reason = app.busy ? 'Transaction pending.' : app.configured !== true ? (app.configured === null ? 'Checking private stop availability…' : 'Private stops are unavailable.')
     : row.stale ? 'Wait for a current mark.' : solFeeReason(app.balance) || draft.validation
+  const unchanged = !draft.edits.length
+  const arming = draft.edits.some((edit) => edit.price !== null)
   const submit = async () => {
-    const result = await app.replaceStop(row, draft.price, draft.kind === 'tp', draft.slip, topUp && app.canTopUpKeeper)
+    const result = await app.armStops(row, draft.edits, draft.slip, topUp && app.canTopUpKeeper && arming)
     if (result?.signature) { draft.markSaved(); onDone?.() }
   }
   return (
     <>
       {onDone && <Heading size="3">{live ? 'Edit private stop' : 'Add private stop'}</Heading>}
-      {live && !draft.hasReceipt && <Text size="1" className="muted">Trigger is encrypted; this device has no copy. Enter a new trigger.</Text>}
+      {draft.unreadable.map((leg) => leg.stop && (
+        <Flex key={leg.slot} justify="between" align="center" gap="2" className="stop-leg-unreadable">
+          <Text size="1" className="muted">Encrypted stop ({stopStatusLabel(leg.stop, app.slot).toLowerCase()}): this browser has no copy of its level.</Text>
+          <Button type="button" size="1" variant="ghost" color="gray" disabled={!!app.busy} onClick={() => void app.cancelStop(leg.stop!)}>Cancel</Button>
+        </Flex>
+      ))}
       <StopFields draft={draft} referenceLabel="mark" breakeven={breakeven} />
-      {app.canTopUpKeeper && <Text as="label" size="1" className="reduce-only muted"><Checkbox size="1" color="gray" checked={topUp} onCheckedChange={(value) => setTopUp(value === true)} /> Add {KEEPER_TOPUP} SOL to in-tab keeper</Text>}
-      <Button type="button" data-stop-submit color="cyan" size="1" disabled={!!reason} onClick={() => void submit()}>{app.busy ? 'Transaction pending…' : live ? 'Update private stop' : 'Arm private stop'}</Button>
+      {app.canTopUpKeeper && arming && <Text as="label" size="1" className="reduce-only muted"><Checkbox size="1" color="gray" checked={topUp} onCheckedChange={(value) => setTopUp(value === true)} /> Add {KEEPER_TOPUP} SOL to in-tab keeper</Text>}
+      <Button type="button" data-stop-submit color="cyan" size="1" disabled={!!reason || unchanged} onClick={() => void submit()}>
+        {app.busy ? 'Transaction pending…' : live ? 'Update private stop' : 'Arm private stop'}
+      </Button>
       {reason && <Text size="1" className="muted" role="status">{reason}</Text>}
     </>
   )

@@ -46,6 +46,7 @@ import {
   getProofAddress,
   getStopAddress,
   getTraderAddress,
+  STOP_SLOTS,
   getVaultAddress,
   MARKETS,
   PHOENIX_MAX_MARK_AGE_SLOTS,
@@ -53,7 +54,7 @@ import {
   USDC,
 } from "./client";
 import { connectionWithFallback } from "./rpc";
-import { darkKeeper } from "./dark-keeper";
+import { darkKeeper, getDarkProgram } from "./dark-keeper";
 import { DARK_BOT_ORDERS_PER_HOUR_MAX, DARK_BOTS_MAX, darkBots, positiveInt } from "./dark-bots";
 import { Funding, fundingConfig, SPL_TOKEN_ACCOUNT_SIZE } from "./funding";
 
@@ -337,7 +338,7 @@ async function keeper(keeperKp: Keypair) {
           health.keeperChecks++;
           const offset = new anchor.BN(randomBytes(8), "le");
           return ghost.methods.checkStopReveal(offset)
-            .accountsPartial({ ...getCheckStopAccounts(ghost.programId, CLUSTER_OFFSET, offset, s.trader, market), payer: keeperKp.publicKey })
+            .accountsPartial({ ...getCheckStopAccounts(ghost.programId, CLUSTER_OFFSET, offset, s.trader, market, publicKey), payer: keeperKp.publicKey })
             .rpc(OPTS);
         }, true);
       }
@@ -524,7 +525,9 @@ async function bots(admin: Keypair, count: number, funding: Funding) {
             continue;
           }
 
+          // Bots arm one private stop (slot 0), but a close or flip cancels whatever is live in either slot.
           const stop = getStopAddress(b.ghost.programId, b.trader);
+          const stopSlots = STOP_SLOTS.map((slot) => getStopAddress(b.ghost.programId, b.trader, slot));
           const delegate = getDelegateAddress(b.ghost.programId, b.trader);
           const nativeStop = PublicKey.findProgramAddressSync([Buffer.from("stop"), b.trader.toBuffer()], b.venue.programId)[0];
           const currentLots = t.baseLots;
@@ -532,17 +535,18 @@ async function bots(admin: Keypair, count: number, funding: Funding) {
             const nextLots = side === 0 ? currentLots.add(lots) : currentLots.sub(lots);
             const ixs = [];
             if (nextLots.cmpn(0) !== currentLots.cmpn(0)) {
-              const [n, s] = await Promise.all([
+              const [n, ...privateStops] = await Promise.all([
                 b.venue.account.nativeStop.fetchNullable(nativeStop),
-                b.ghost.account.ghostStop.fetchNullable(stop),
+                ...stopSlots.map((address) => b.ghost.account.ghostStop.fetchNullable(address)),
               ]);
               if (n?.active) {
                 ixs.push(await b.venue.methods.cancelNativeStop()
                   .accountsPartial({ trader: b.trader, nativeStop, signer: b.kp.publicKey }).instruction());
               }
-              if (s && [ARMED, PENDING, FIRED].includes(s.status)) {
+              for (const [slot, s] of privateStops.entries()) {
+                if (!s || ![ARMED, PENDING, FIRED].includes(s.status)) continue;
                 ixs.push(await b.ghost.methods.cancelStop()
-                  .accountsPartial({ owner: b.kp.publicKey, stop }).instruction());
+                  .accountsPartial({ owner: b.kp.publicKey, stop: stopSlots[slot] }).instruction());
               }
             }
             ixs.push(await b.venue.methods.placeMarketOrder(side, lots, limit, flags)
@@ -628,8 +632,12 @@ async function main() {
     if (api) {
       const venue = getPaperPerpsProgram(provider(admin));
       const ghost = getGhostlineProgram(provider(admin));
+      // Standard setup (trader, faucet claim, token accounts, a private stop) plus the hidden path, which new visitors
+      // see first: a hidden account, its dUSDC token account and about four encrypted orders (~0.0013 SOL each).
+      const darkAccountSize = getDarkProgram(provider(admin)).account.darkAccount.size;
       await funding.init([venue.account.trader.size, venue.account.faucetClaim.size,
-        SPL_TOKEN_ACCOUNT_SIZE, SPL_TOKEN_ACCOUNT_SIZE, ghost.account.ghostStop.size, 0]); // includes the wallet minimum
+        SPL_TOKEN_ACCOUNT_SIZE, SPL_TOKEN_ACCOUNT_SIZE, ghost.account.ghostStop.size, 0, // 0: the wallet minimum
+        darkAccountSize, SPL_TOKEN_ACCOUNT_SIZE], 4 * 1_300_000);
       tasks.push(startApi(connection, { port: Number(process.env.PORT ?? 8787), dataDir: DATA_DIR, pace: PACE, funding }));
     }
     tasks.push((async () => {

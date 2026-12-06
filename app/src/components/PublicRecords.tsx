@@ -1,3 +1,4 @@
+import { Fragment } from 'react'
 import { Badge, Code, Flex, Link, Table, Text } from '@radix-ui/themes'
 import { List } from 'lucide-react'
 import { explorerAddr } from '../config'
@@ -9,7 +10,13 @@ import { fmtPrice as px, fmtSize, market } from '../markets'
 
 export function PublicRecords({ app }: { app: Shroud }) {
   const publicStops = new Map(app.natives.filter((stop) => stop.active).map((stop) => [stop.trader.toBase58(), stop]))
-  const privateStops = new Map(app.allPrivateStops.filter((stop) => LIVE.includes(stop.status)).map((stop) => [stop.trader.toBase58(), stop]))
+  // A trader may have two live legs (take-profit and stop-loss).
+  const privateStops = new Map<string, typeof app.allPrivateStops>()
+  for (const stop of app.allPrivateStops) {
+    if (!LIVE.includes(stop.status)) continue
+    const key = stop.trader.toBase58()
+    privateStops.set(key, [...privateStops.get(key) ?? [], stop])
+  }
   const records = app.allTraders.filter((trader) => trader.baseLots || publicStops.has(trader.address.toBase58()) || privateStops.has(trader.address.toBase58()))
   const ownTrader = app.owner ? app.venue.trader : null
   const ownStop = app.live && !app.stop?.revealedPrice ? app.stop : null
@@ -27,7 +34,7 @@ export function PublicRecords({ app }: { app: Shroud }) {
           <Table.Body>{records.map((trader) => {
             const address = trader.address.toBase58()
             const native = publicStops.get(address)
-            const privateStop = privateStops.get(address)
+            const legs = privateStops.get(address) ?? []
             const side = trader.baseLots > 0 ? 'Long' : 'Short'
             return (
               <Table.Row key={address}>
@@ -36,15 +43,15 @@ export function PublicRecords({ app }: { app: Shroud }) {
                 <Table.Cell justify="end">{trader.baseLots ? px(trader.entry) : '—'}</Table.Cell>
                 <Table.Cell justify="end"><Flex justify="end" align="center" gap="2">
                   {native && <Text className="short">Public {native.kind === 1 ? 'SL' : 'TP'} {px(native.trigger)}</Text>}
-                  {privateStop && (
-                    <>
+                  {legs.map((privateStop) => (
+                    <Fragment key={privateStop.address.toBase58()}>
                       <Link color={privateStop.revealedPrice ? 'gray' : 'cyan'} underline="always" href={explorerAddr(privateStop.address.toBase58())} target="_blank" rel="noreferrer">
                         {privateStop.revealedPrice ? `Fired ${privateStop.revealedIsTp ? 'TP' : 'SL'} ${px(privateStop.revealedPrice)}` : 'Private stop'}
                       </Link>
                       {!privateStop.revealedPrice && <Code color="cyan">{hex(privateStop.ctPrice, 6)}…</Code>}
-                    </>
-                  )}
-                  {!native && !privateStop && <Text className="muted">No stop</Text>}
+                    </Fragment>
+                  ))}
+                  {!native && !legs.length && <Text className="muted">No stop</Text>}
                 </Flex></Table.Cell>
               </Table.Row>
             )

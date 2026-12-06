@@ -5,6 +5,7 @@ import { notifications, transactionLink } from '../notifications'
 import { connection, loadKeeperKey, makeKeeperProvider, makeWalletProvider, readonlyProvider } from '../wallet'
 import { ataOf, FAUCET_AMOUNT, marketPda, Venue, liqPrice, type MarketState, type NativeStopState, type TraderState } from '../venue'
 import { Ghost, loadReceipt, forgetReceipt, discardLegacyReceipts, fireExpired, configPda, boundCompDef, hex, type GhostStopState, type ProofState } from '../ghost'
+import { assignSlots, buildLegs, kindLabel, kindShort, legOf, LIVE, pendingStopsAt, sameChanges, SLOTS, stopMatches, type StopChanges, type StopKind, type StopLeg } from '../stopLegs'
 import { loadArcium } from '../arcium'
 import { API_BASE, deploymentConfigured, isDevnet, LOTS_PER_UNIT, MICRO, ORDER_SOL_MIN, solFeeReason, units } from '../config'
 import { appendHistory, loadHistory, mergeHistory, saveHistory, seedHistory, seedReference } from '../history'
@@ -21,20 +22,34 @@ import { useOneClick } from './useOneClick'
 
 const listed = offeredMarkets().map((instrument) => ({ instrument, address: marketPda(instrument.symbol) }))
 type PublicMarket = { instrument: ReturnType<typeof currentMarket>; address: string; market: MarketState | null; stale: boolean }
-type StopChange = { kind: 'arming'; price: number; isTp: boolean; ctHash: string } | { kind: 'canceling' }
-type PendingPosition = { trader?: TraderState; stop?: StopChange; expires: number }
+type PendingPosition = { trader?: TraderState; stops?: StopChanges; expires: number }
 type TransactionOptions = { quiet?: boolean; keeper?: boolean; fill?: {
   market: string; confirm?: (signature: string) => Promise<boolean>; details?: (signature: string) => Promise<string | undefined>
 } }
-export type MarketAccount = Omit<PublicMarket, 'address'> & { venue: Venue; ghost: Ghost; trader: TraderState | null; stop: GhostStopState | null; walletTokens: number; pending?: PendingPosition }
-const isLive = (stop: GhostStopState | null) => !!stop && LIVE.includes(stop.status)
-export const hasLiveStop = (row: MarketAccount) => row.pending?.stop ? row.pending.stop.kind === 'arming' : isLive(row.stop)
-const pendingStopAt = (pending: PendingPosition, stop: GhostStopState | null, now: number) => {
-  const change = pending.stop
-  if (!change || now >= pending.expires) return
-  // A confirmed arm supersedes any intermediate stop account, including a canceled one.
-  if (change.kind === 'arming') return !stop || hex(stop.ctHash) !== change.ctHash ? change : undefined
-  return isLive(stop) ? change : undefined
+/** `stops` holds the trader's stop accounts by slot; `legs` adds arms and cancels in flight and this browser's receipts. */
+export type MarketAccount = Omit<PublicMarket, 'address'> & {
+  venue: Venue; ghost: Ghost; trader: TraderState | null; stops: (GhostStopState | null)[]; legs: StopLeg[]; walletTokens: number; pending?: PendingPosition
+}
+export const hasLiveStop = (row: MarketAccount) => row.legs.some((leg) => leg.live)
+const changesAt = (pending: PendingPosition, stops: readonly (GhostStopState | null)[], now: number) =>
+  now >= pending.expires ? undefined : pendingStopsAt(pending.stops, stops)
+/** The stop to summarize when one is needed: the first live leg, else the latest account. */
+export const primaryStop = (legs: readonly StopLeg[]) => legs.find((leg) => leg.live && leg.stop)?.stop
+  ?? legs.map((leg) => leg.stop).filter((stop) => !!stop).sort((a, b) => b.createdSlot - a.createdSlot)[0] ?? null
+/** A request to arm `price` as a take-profit or stop-loss; a null price removes that leg. */
+export type LegEdit = { kind: StopKind; price: number | null }
+/** A leg of the selected market's private stop and what anyone may do with it now. */
+export type LegState = StopLeg & { matches: boolean; pendingTimedOut: boolean; canCheck: boolean; canRetire: boolean; canExecute: boolean; fired: boolean }
+/** Instructions that cancel every live leg of `row`, the pending changes they make, and the receipt cleanup to run once they land. */
+export async function liveCancels(row: MarketAccount) {
+  const legs = row.legs.filter((leg) => leg.live)
+  const changes: StopChanges = {}
+  for (const leg of legs) changes[leg.slot] = { kind: 'canceling' }
+  return {
+    ixs: await Promise.all(legs.map((leg) => row.ghost.cancelIx(row.ghost.stops[leg.slot]))),
+    changes: legs.length ? changes : undefined,
+    forget: () => { for (const leg of legs) if (leg.stop) forgetReceipt(leg.stop) },
+  }
 }
 
 export const positionActionReason = (row: MarketAccount, action: PositionAction, slip: number, balance: number | null, busy: string | null) => {
@@ -54,10 +69,11 @@ const staleAt = (market: MarketState, slot: number) => !market.mark || slot < ma
 /** Devnet trading bots, published by the operator so the app can label them. */
 export type BotInfo = { owner: string; trader: string; name: string; strategy: string }
 
-export const LIVE = [1, 2, 3]
+export { LIVE }
 export const KEEPER_MIN = 0.005
 export const KEEPER_ACTION_MIN = 0.0002
 export const KEEPER_TOPUP = 0.02
+const NO_LEGS: StopLeg[] = buildLegs([], undefined, () => null)
 const SCAN_SOURCES = ['traders', 'privateStops', 'natives', 'proofs'] as const
 const KEEPER_RETRY_MIN_MS = 15_000
 const KEEPER_RETRY_MAX_MS = 300_000
@@ -66,6 +82,7 @@ type KeeperAction = typeof KEEPER_ACTIONS[number]
 type KeeperRetry = { delay: number; retryAt: number }
 
 const keeperStopKey = (stop: GhostStopState) => `${stop.address.toBase58()}:${stop.createdSlot}:${hex(stop.ctHash)}`
+const receiptOf = (stop: GhostStopState) => loadReceipt(stop)
 
 function recordKeeperFailure(retries: Map<string, KeeperRetry>, key: string) {
   const previous = retries.get(key)
@@ -102,7 +119,7 @@ export function useShroudEngine() {
   const [optimistic, setOptimistic] = useState<Record<string, PendingPosition>>({})
   const ownerKey = owner?.toBase58() ?? null
   const polledAccounts = snapshot?.wallet === ownerKey ? snapshot.accounts : []
-  const observedStop = polledAccounts.find((row) => row.venue.market.equals(venue.market))?.stop ?? null
+  const observedStops = polledAccounts.find((row) => row.venue.market.equals(venue.market))?.stops ?? null
   const [traders, setTraders] = useState<TraderState[]>([])
   const [natives, setNatives] = useState<NativeStopState[]>([])
   const [privateStops, setPrivateStops] = useState<GhostStopState[]>([])
@@ -119,7 +136,8 @@ export function useShroudEngine() {
   const [busy, setBusy] = useState<string | null>(null)
   const [keeperWorking, setKeeperWorking] = useState(false)
   const [keeperOn, setKeeperOn] = useState(true)
-  const [pendingAt, setPendingAt] = useState<number | null>(null)
+  /** When this tab requested a private check, and of which stop. */
+  const [pendingAt, setPendingAt] = useState<{ stop: string; at: number } | null>(null)
   const [now, setNow] = useState(Date.now)
   const utcDay = new Date(now).toISOString().slice(0, 10)
   useEffect(() => {
@@ -134,19 +152,21 @@ export function useShroudEngine() {
     trackFills(snapshot.wallet, new Map(snapshot.accounts.map(({ instrument, trader }) =>
       [instrument.symbol, trader?.trades ?? 0])))
   }, [snapshot, ownerKey, utcDay])
-  const marketAccounts = polledAccounts.map((row) => {
+  const marketAccounts = polledAccounts.map((row): MarketAccount => {
     const stored = optimistic[row.venue.trader.toBase58()]
     if (!stored) return row
     const trader = now < stored.expires && stored.trader && (!row.trader || row.trader.sequence < stored.trader.sequence) ? stored.trader : undefined
-    const stop = pendingStopAt(stored, row.stop, now)
-    if (!trader && !stop) return row
-    return { ...row, trader: trader ?? row.trader, stop: stop?.kind === 'canceling' ? null : row.stop, pending: { trader, stop, expires: stored.expires } }
+    const stops = changesAt(stored, row.stops, now)
+    if (!trader && !stops) return row
+    return { ...row, trader: trader ?? row.trader, legs: buildLegs(row.stops, stops, receiptOf), pending: { trader, stops, expires: stored.expires } }
   })
   const positions = marketAccounts.flatMap((row) => row.trader?.baseLots ? [{ ...row, trader: row.trader }] : [])
   const here = marketAccounts.find((row) => row.venue.market.equals(venue.market))
   const me = here?.trader ?? null
-  const stop = here?.stop ?? null
-  const pendingStop = here?.pending?.stop
+  const hereLegs = here?.legs ?? NO_LEGS
+  const stop = primaryStop(hereLegs)
+  /** An arm or cancel in this market is confirming. */
+  const stopPending = !!here?.pending?.stops
   const balance = owner && balanceOwner === owner.toBase58() ? polledBalance : null
 
   const busyRef = useRef(false)
@@ -156,7 +176,7 @@ export function useShroudEngine() {
   const scanSource = useRef(0)
   const completedScans = useRef(new Set<typeof SCAN_SOURCES[number]>())
   const proofRefreshPending = useRef(false)
-  const previousStop = useRef<GhostStopState | null>(null)
+  const previousStops = useRef<(GhostStopState | null)[] | null>(null)
   const requested = useRef<{ key: string; at: number } | null>(null)
   const keeperRetries = useRef(new Map<string, KeeperRetry>())
   const lastMarkSlot = useRef<number | null>(null)
@@ -167,14 +187,14 @@ export function useShroudEngine() {
     let disposed = false
     let firstPoll = true
     let failures = 0
-    let lastObservedStop: GhostStopState | null = null
+    let lastObservedStops: (GhostStopState | null)[] = []
     let polling = false
     let queuedPoll = false
     let scanning = false
     let targetedScan = false
     let lastAppliedSlot = 0
     requested.current = null
-    previousStop.current = null
+    previousStops.current = null
     discardLegacyReceipts()
 
     const scan = async () => {
@@ -235,25 +255,25 @@ export function useShroudEngine() {
       try {
         const walletAccounts = owner ? [owner, ...(isDevnet && keeperKey ? [keeperKey.publicKey] : [])] : []
         const addresses = clients.flatMap(({ venue, ghost }) => owner
-          ? [venue.market, venue.trader, ghost.stop, ataOf(owner, collateralMints.current.get(venue.market.toBase58()) ?? venue.mint)] : [venue.market])
+          ? [venue.market, venue.trader, ...ghost.stops, ataOf(owner, collateralMints.current.get(venue.market.toBase58()) ?? venue.mint)] : [venue.market])
         const { context, value: [ca, da, ...infos] } = await connection.getMultipleAccountsInfoAndContext(
           [configPda(), boundCompDef, ...addresses, ...walletAccounts], { commitment: 'confirmed' })
         if (disposed || context.slot < lastAppliedSlot) return
-        const stride = owner ? 4 : 1
-        const accounts = clients.map((client, index) => {
+        const stride = owner ? 3 + SLOTS.length : 1
+        const accounts = clients.map((client, index): MarketAccount => {
           const offset = index * stride
           const market = client.venue.decodeMarket(infos[offset]?.data)
           const trader = owner ? client.venue.decodeTrader(client.venue.trader, infos[offset + 1]?.data) : null
-          const stop = owner ? client.ghost.decodeStop(client.ghost.stop, infos[offset + 2]?.data) : null
-          const token = owner ? infos[offset + 3]?.data : undefined
+          const stops = owner ? client.ghost.stops.map((address, slot) => client.ghost.decodeStop(address, infos[offset + 2 + slot]?.data)) : []
+          const token = owner ? infos[offset + 2 + SLOTS.length]?.data : undefined
           if (market) collateralMints.current.set(client.venue.market.toBase58(), market.mint)
           const walletTokens = market && token && token.length >= 72 && market.mint.toBuffer().equals(token.subarray(0, 32))
             ? Number(token.readBigUInt64LE(64)) : 0
-          return { ...client, market, trader, stop, walletTokens, stale: !market || staleAt(market, context.slot) }
+          return { ...client, market, trader, stops, legs: buildLegs(stops, undefined, receiptOf), walletTokens, stale: !market || staleAt(market, context.slot) }
         })
         const selected = accounts.find((row) => row.venue === venue)
         const currentMarket = selected?.market ?? null
-        const currentStop = selected?.stop ?? null
+        const currentStops = selected?.stops ?? []
         const [wa, ka] = infos.slice(addresses.length)
         if (firstPoll) {
           firstPoll = false
@@ -264,13 +284,17 @@ export function useShroudEngine() {
         const ready = currentConfig ? ghost.isBoundCompDefFinalized(da) : false
         // Re-check as soon as the client arrives instead of on the next 2.5 s poll.
         if (ready === null) void loadArcium().then(() => { if (!disposed) void poll(true) }, () => { if (!disposed) void poll(true) })
-        if (currentStop && !LIVE.includes(currentStop.status)) forgetReceipt(currentStop)
-        if (!currentStop && lastObservedStop) forgetReceipt(lastObservedStop)
-        if (currentStop?.status === 4 && (lastObservedStop?.status !== 4 || keeperStopKey(lastObservedStop) !== keeperStopKey(currentStop))) {
-          proofRefreshPending.current = true
-          setProofRefreshing(true)
+        for (const slot of SLOTS) {
+          const currentStop = currentStops[slot] ?? null
+          const lastObservedStop = lastObservedStops[slot] ?? null
+          if (currentStop && !LIVE.includes(currentStop.status)) forgetReceipt(currentStop)
+          if (!currentStop && lastObservedStop) forgetReceipt(lastObservedStop)
+          if (currentStop?.status === 4 && (lastObservedStop?.status !== 4 || keeperStopKey(lastObservedStop) !== keeperStopKey(currentStop))) {
+            proofRefreshPending.current = true
+            setProofRefreshing(true)
+          }
         }
-        lastObservedStop = currentStop
+        lastObservedStops = currentStops
         setSlot(context.slot); setMarket(currentMarket)
         setPublicMarkets(accounts.map(({ instrument, venue, market, stale }) => ({ instrument, address: venue.market.toBase58(), market, stale })))
         if (owner) {
@@ -278,16 +302,16 @@ export function useShroudEngine() {
           setOptimistic((state) => {
             let next = state
             const now = Date.now()
-            for (const { trader, stop, venue } of accounts) {
+            for (const { trader, stops, venue } of accounts) {
               const key = venue.trader.toBase58()
               const pending = state[key]
               if (!pending) continue
               const trade = now < pending.expires && pending.trader && (!trader || trader.sequence < pending.trader.sequence) ? pending.trader : undefined
-              const stopChange = pendingStopAt(pending, stop, now)
-              if (trade === pending.trader && stopChange === pending.stop) continue
+              const stopChanges = changesAt(pending, stops, now)
+              if (trade === pending.trader && sameChanges(stopChanges, pending.stops)) continue
               if (next === state) next = { ...state }
-              if (!trade && !stopChange) delete next[key]
-              else next[key] = { ...pending, trader: trade, stop: stopChange }
+              if (!trade && !stopChanges) delete next[key]
+              else next[key] = { ...pending, trader: trade, stops: stopChanges }
             }
             return next
           })
@@ -322,7 +346,7 @@ export function useShroudEngine() {
     }
     const afterConfirmation = () => { targetedScan = true; void poll(true); void scan() }
     refresh.current = afterConfirmation
-    const watched = clients.flatMap((client) => owner ? [client.venue.market, client.venue.trader, client.ghost.stop] : [client.venue.market])
+    const watched = clients.flatMap((client) => owner ? [client.venue.market, client.venue.trader, ...client.ghost.stops] : [client.venue.market])
     const listeners = watched.map((address) => connection.onAccountChange(address, () => {
       if (disposed || document.hidden) return
       // Poll the related accounts together so position and stop epochs stay in sync.
@@ -365,23 +389,27 @@ export function useShroudEngine() {
   }, [venue])
 
   useEffect(() => {
-    const previous = previousStop.current
-    const stop = observedStop
-    previousStop.current = stop
-    if (!previous) return
-    const previousKey = keeperStopKey(previous)
-    if (!stop || keeperStopKey(stop) !== previousKey || !LIVE.includes(stop.status)) {
-      for (const action of KEEPER_ACTIONS) keeperRetries.current.delete(`${previousKey}:${action}`)
+    const previousSlots = previousStops.current
+    previousStops.current = observedStops
+    if (!previousSlots) return
+    for (const slot of SLOTS) {
+      const previous = previousSlots[slot]
+      const stop = observedStops?.[slot] ?? null
+      if (!previous) continue
+      const previousKey = keeperStopKey(previous)
+      if (!stop || keeperStopKey(stop) !== previousKey || !LIVE.includes(stop.status)) {
+        for (const action of KEEPER_ACTIONS) keeperRetries.current.delete(`${previousKey}:${action}`)
+      }
+      if (!stop || keeperStopKey(stop) !== previousKey) continue
+      const checkKey = `${previousKey}:check`
+      if (stop.checks > previous.checks || stop.status === 3) {
+        keeperRetries.current.delete(checkKey)
+      } else if (stop.status === 1 && (previous.status === 2 || stop.lastCheckSlot > previous.lastCheckSlot)) {
+        recordKeeperFailure(keeperRetries.current, checkKey)
+      }
+      if (previous.status !== stop.status) setPendingAt((at) => at?.stop === stop.address.toBase58() ? null : at)
     }
-    if (!stop || keeperStopKey(stop) !== previousKey) return
-    const checkKey = `${previousKey}:check`
-    if (stop.checks > previous.checks || stop.status === 3) {
-      keeperRetries.current.delete(checkKey)
-    } else if (stop.status === 1 && (previous.status === 2 || stop.lastCheckSlot > previous.lastCheckSlot)) {
-      recordKeeperFailure(keeperRetries.current, checkKey)
-    }
-    if (previous.status !== stop.status) setPendingAt(null)
-  }, [observedStop])
+  }, [observedStops])
 
   /** Automatic keeper transactions use their own lane and do not toast. */
   const run = useCallback(async (label: string, action: () => Promise<string>, { quiet = false, keeper = false, fill }: TransactionOptions = {}) => {
@@ -452,7 +480,10 @@ export function useShroudEngine() {
     }, { quiet: automatic, keeper: true, fill: action === 'execute' ? stopExecutionFill() : undefined })
   }, [run, stopExecutionFill])
   const send = useCallback((instructions: TransactionInstruction[]) => provider.sendAndConfirm(new Transaction().add(...instructions)), [provider])
-  const privateCheck = useCallback(() => { setPendingAt(Date.now()); return ghost.check() }, [ghost])
+  const privateCheck = useCallback((stop: GhostStopState) => {
+    setPendingAt({ stop: stop.address.toBase58(), at: Date.now() })
+    return ghost.check(stop)
+  }, [ghost])
   /** Orders and private checks need a mark newer than the market's staleness window. */
   const markStale = !!market && staleAt(market, slot)
   const mark = market?.mark ?? 0
@@ -460,54 +491,59 @@ export function useShroudEngine() {
   const delegated = !!me && me.positionAuthority.equals(ghost.delegate)
   const live = !!here && hasLiveStop(here)
   const oneClick = useOneClick({ owner, venue, provider, symbol: currentMarket().symbol, slot, me, live, run, send })
-  const stopMatchesPosition = !!pos && (pendingStop?.kind === 'arming' || !!(stop && live && me && delegated && (pos > 0) === stop.armedIsLong && me.positionEpoch === stop.armedEpoch))
-  const pendingTimedOut = !!config && !!stop && stop.status === 2 && slot > stop.pendingSince + config.pendingTimeoutSlots
-  const canCheckStop = !pendingStop && !!config && !!configured && !!stop && (stop.status === 1 || pendingTimedOut) && stopMatchesPosition &&
-    slot >= stop.lastCheckSlot + config.checkCooldownSlots
-  const canRetireStop = !pendingStop && !!stop && (
-    (stop.status === 3 && fireExpired(stop, slot)) ||
-    (!stopMatchesPosition && (stop.status === 1 || stop.status === 3 || pendingTimedOut))
-  )
-  const canExecuteStop = !pendingStop && stop?.status === 3 && !!market && !markStale && !canRetireStop
+  /** Each leg of this market's private stop, with what anyone may do with it now (rules match the program and the operator's keeper). */
+  const legs: LegState[] = hereLegs.map((leg) => {
+    const { stop } = leg
+    const matches = !!pos && (leg.pending?.kind === 'arming' || (leg.live && stopMatches(stop, me, ghost.delegate)))
+    const pendingTimedOut = !!config && !!stop && stop.status === 2 && slot > stop.pendingSince + config.pendingTimeoutSlots
+    const canCheck = !leg.pending && !!config && !!configured && !!stop && (stop.status === 1 || pendingTimedOut) && matches &&
+      slot >= stop.lastCheckSlot + config.checkCooldownSlots
+    const canRetire = !leg.pending && !!stop && (
+      (stop.status === 3 && fireExpired(stop, slot)) ||
+      (!matches && (stop.status === 1 || stop.status === 3 || pendingTimedOut))
+    )
+    const canExecute = !leg.pending && stop?.status === 3 && !!market && !markStale && !canRetire
+    const fired = !!stop && (stop.firedSlot > 0 || stop.status === 3 || stop.status === 4)
+    return { ...leg, matches, pendingTimedOut, canCheck, canRetire, canExecute, fired }
+  })
+  const legOfStop = (stop: GhostStopState) => legs.find((leg) => leg.stop?.address.equals(stop.address))
 
-  // These rules match the on-chain pending timeout and the standalone keeper.
+  // These rules match the on-chain pending timeout and the standalone keeper. Closing a fired leg comes first, then
+  // retiring legs that can no longer execute (the other leg once one has closed the position), then checks.
   useEffect(() => {
     if (!isDevnet) return
     let disposed = false
     // Start permissionless work after React has finished committing the account update.
     queueMicrotask(() => {
       if (disposed) return
-      if (!keeperOn || !stop || !market || keeperBusy.current || keeperBal < KEEPER_ACTION_MIN) return
-      if (canRetireStop) {
-        void runKeeper(stop, 'retire', 'Keeper retired the private stop', () => ghost.retire(stop), true)
-      } else if (stop.status === 1 && canCheckStop && !markStale) {
-        const outside = stop.checks === 0 || market.mark < stop.lowChecked || market.mark > stop.highChecked
-        const stale = slot > 0 && slot - stop.lastCheckSlot > 50
-        if (outside || stale) {
-          void runKeeper(stop, 'check', outside ? `Keeper requested a private check at ${px(market.mark)}` : 'Keeper requested a heartbeat check', privateCheck, true)
-        }
-      } else if (pendingTimedOut && canCheckStop && !markStale) {
-        void runKeeper(stop, 'check', 'Keeper replaced a private check that timed out', privateCheck, true)
-      } else if (canExecuteStop) {
-        void runKeeper(stop, 'execute', 'Keeper submitted the reduce-only close', () => ghost.execute(stop), true)
+      if (!keeperOn || !market || keeperBusy.current || keeperBal < KEEPER_ACTION_MIN) return
+      for (const { stop, canExecute } of legs) {
+        if (stop && canExecute && runKeeper(stop, 'execute', 'Keeper submitted the reduce-only close', () => ghost.execute(stop), true)) return
+      }
+      for (const { stop, canRetire } of legs) {
+        if (stop && canRetire && runKeeper(stop, 'retire', 'Keeper retired the private stop', () => ghost.retire(stop), true)) return
+      }
+      if (markStale) return
+      for (const { stop, canCheck, pendingTimedOut } of legs) {
+        if (!stop || !canCheck) continue
+        if (stop.status === 1) {
+          const outside = stop.checks === 0 || market.mark < stop.lowChecked || market.mark > stop.highChecked
+          const stale = slot > 0 && slot - stop.lastCheckSlot > 50
+          if ((outside || stale) && runKeeper(stop, 'check', outside ? `Keeper requested a private check at ${px(market.mark)}` : 'Keeper requested a heartbeat check', () => privateCheck(stop), true)) return
+        } else if (pendingTimedOut && runKeeper(stop, 'check', 'Keeper replaced a private check that timed out', () => privateCheck(stop), true)) return
       }
     })
     return () => { disposed = true }
-  }, [keeperOn, stop, market, markStale, keeperBal, slot, ghost, runKeeper, privateCheck, now, canRetireStop, canCheckStop, canExecuteStop, pendingTimedOut])
+  }, [keeperOn, legs, market, markStale, keeperBal, slot, ghost, runKeeper, privateCheck, now])
 
-  const receipt = live && stop && !pendingStop ? loadReceipt(stop) : null
-  const stopFired = !!stop && (stop.firedSlot > 0 || stop.status === 3 || stop.status === 4)
-  const stopTrigger = pendingStop?.kind === 'arming' ? { price: pendingStop.price, isTp: pendingStop.isTp, revealed: false }
-    : stopFired && stop.revealedPrice > 0
-    ? { price: stop.revealedPrice, isTp: stop.revealedIsTp, revealed: true }
-    : receipt ? { price: receipt.price, isTp: receipt.isTp, revealed: false } : null
-  const stopBelow = receipt?.isTp ? !stop?.armedIsLong : stop?.armedIsLong
-  const stopReached = !!(receipt && stopMatchesPosition && mark && (stopBelow ? mark <= receipt.price : mark >= receipt.price))
   const liq = me && market ? liqPrice(me, market.maintenanceBps) : null
   const upnl = pos && mark ? ((mark - (me?.entry ?? 0)) * pos) / LOTS_PER_UNIT / MICRO : 0
+  const hereStops = here?.stops
   // Scans lag. Always replace the owner's scanned row, including deletion after clearing a stop.
   const allTraders = useMemo(() => owner ? [...traders.filter((trader) => !trader.address.equals(venue.trader)), ...(me ? [me] : [])] : traders, [traders, venue, me, owner])
-  const allPrivateStops = useMemo(() => owner ? [...privateStops.filter((item) => !item.address.equals(ghost.stop)), ...(stop ? [stop] : [])] : privateStops, [privateStops, ghost, stop, owner])
+  const allPrivateStops = useMemo(() => owner
+    ? [...privateStops.filter((item) => !ghost.stops.some((address) => address.equals(item.address))), ...(hereStops ?? []).filter((item) => !!item)]
+    : privateStops, [privateStops, ghost, hereStops, owner])
   const oi = allTraders.reduce((total, trader) => total + Math.abs(trader.baseLots), 0)
   const livePrivateStops = allPrivateStops.filter((item) => LIVE.includes(item.status)).length
   const liveNatives = natives.filter((native) => native.active).length
@@ -524,32 +560,35 @@ export function useShroudEngine() {
       return await Promise.race([format(), new Promise<undefined>((resolve) => { timer = window.setTimeout(resolve, 2_500) })])
     } finally { clearTimeout(timer) }
   }
-  const setPending = (trader: TraderState, trade?: TraderState, stop?: StopChange) => {
+  const setPending = (trader: TraderState, trade?: TraderState, stops?: StopChanges) => {
     const key = trader.address.toBase58()
-    setOptimistic((state) => ({ ...state, [key]: { trader: trade ?? state[key]?.trader, stop: stop ?? state[key]?.stop, expires: Date.now() + 15_000 } }))
+    setOptimistic((state) => ({ ...state, [key]: { trader: trade ?? state[key]?.trader, stops: stops ? { ...state[key]?.stops, ...stops } : state[key]?.stops, expires: Date.now() + 15_000 } }))
   }
-  const showConfirmedPosition = (trader: TraderState, projection: ReturnType<typeof projectOrder>, stopChange?: StopChange) => {
+  const showConfirmedPosition = (trader: TraderState, projection: ReturnType<typeof projectOrder>, stopChanges?: StopChanges) => {
     const changesEpoch = projection.baseLots !== 0 && Math.sign(projection.baseLots) !== Math.sign(trader.baseLots)
     setPending(trader, { ...trader, baseLots: projection.baseLots, entry: projection.entry, collateral: projection.collateral,
-      positionEpoch: trader.positionEpoch + (changesEpoch ? 1n : 0n), sequence: trader.sequence + 1 }, stopChange)
+      positionEpoch: trader.positionEpoch + (changesEpoch ? 1n : 0n), sequence: trader.sequence + 1 }, stopChanges)
   }
   const changePosition = (row: MarketAccount, action: PositionAction, slip: number) => {
-    const { trader, stop, ghost, venue, market, instrument } = row
+    const { trader, venue, market, instrument } = row
     if (!trader || !market || positionActionReason(row, action, slip, balance, busy)) return
     const size = Math.abs(trader.baseLots)
     const reverse = action === 'reverse'
     const side = trader.baseLots > 0 ? 1 : 0
     const lots = action === 'reverse' ? projectReverse(trader, market.mark, market.halfSpreadBps).lots : partialCloseLots(size, action)
-    const cancel = (reverse || lots === size) && hasLiveStop(row)
+    // Closing or flipping ends the position both legs protect: cancel them with the order. A partial close keeps them.
+    const ending = reverse || lots === size
     const projected = projectOrder(trader, side, lots, quote(market.mark, market.halfSpreadBps, side), market.mark)
     return run(reverse ? `Reverse ${instrument.label} ${side === 1 ? 'long' : 'short'}` : closeLabel(row, lots), async () => {
+      const cancels = ending ? await liveCancels(row) : null
+      const extra = cancels?.ixs ?? []
       const order = { side, lots, mark: market.mark, reduceOnly: !reverse, slip } as const
       // One-click covers the selected market only; other markets' rows and stop cancels use the wallet.
       const signature = venue.market.equals(oneClick.marketAddress)
-        ? await oneClick.sendOrder(order, cancel ? [await ghost.cancelIx()] : [])
-        : await send([...(cancel ? [await ghost.cancelIx()] : []), await venue.orderIx(side, lots, market.mark, !reverse, slip)])
-      if (cancel && stop) forgetReceipt(stop)
-      showConfirmedPosition(trader, projected, cancel ? { kind: 'canceling' } : undefined)
+        ? await oneClick.sendOrder(order, extra)
+        : await send([...extra, await venue.orderIx(side, lots, market.mark, !reverse, slip)])
+      cancels?.forget()
+      showConfirmedPosition(trader, projected, cancels?.changes)
       return signature
     }, { fill: { market: instrument.symbol, details: (signature) => fillDetails(signature, row, projected.closedLots) } })
   }
@@ -557,8 +596,12 @@ export function useShroudEngine() {
     fromPubkey: owner, toPubkey: keeperKey.publicKey, lamports: KEEPER_TOPUP * LAMPORTS_PER_SOL,
   }) : null
   const canTopUpKeeper = isDevnet && !!keeperKey && keeperOn && keeperBal < KEEPER_MIN && (balance ?? 0) >= KEEPER_TOPUP + ORDER_SOL_MIN
-  const replaceStop = (row: MarketAccount, price: number, isTp: boolean, slip: number, topUp = false) => {
-    const { trader, stop, ghost, instrument } = row
+  /**
+   * Arm, replace or remove take-profit and stop-loss legs on the open position, all in one transaction. A replaced
+   * leg is canceled in its slot just before the new ciphertext is stored there. Removing one leg leaves the other.
+   */
+  const armStops = (row: MarketAccount, edits: readonly LegEdit[], slip: number, topUp = false) => {
+    const { trader, ghost, instrument, legs: rowLegs } = row
     const reject = (message: string) => { notifications.show({ title: 'Could not update private stop', message, color: 'short' }); return { error: message, signature: undefined } }
     if (!trader?.baseLots) return reject('No open position.')
     if (!row.market || row.stale) return reject('Wait for a current mark.')
@@ -566,17 +609,38 @@ export function useShroudEngine() {
     if (busyRef.current) return reject('Another transaction is pending.')
     const feeReason = solFeeReason(balance)
     if (feeReason) return reject(feeReason)
-    if (!Number.isSafeInteger(price) || price <= 0) return reject('Enter a valid trigger price.')
-    const below = isTp ? trader.baseLots < 0 : trader.baseLots > 0
-    if (below ? price >= row.market.mark : price <= row.market.mark) return reject(`Trigger must be ${below ? 'below' : 'above'} ${px(row.market.mark, instrument)}.`)
-    const replace = hasLiveStop(row)
-    return run(`${replace ? 'Updated' : 'Armed'} private ${isTp ? 'TP' : 'SL'} · ${instrument.label}`, async () => {
-      const armed = await ghost.armIxs(price, isTp, trader.baseLots > 0, slip, trader.positionEpoch)
-      const funding = topUp && canTopUpKeeper ? keeperTopUp() : null
-      const signature = await send([...(replace ? [await ghost.cancelIx()] : []), ...armed.ixs, ...(funding ? [funding] : [])])
-      if (replace && stop) forgetReceipt(stop)
-      armed.save()
-      setPending(trader, undefined, { kind: 'arming', price, isTp, ctHash: armed.ctHash })
+    const long = trader.baseLots > 0
+    const arms = edits.flatMap(({ kind, price }) => price === null ? [] : [{ kind, price }])
+    for (const { kind, price } of arms) {
+      if (!Number.isSafeInteger(price) || price <= 0) return reject(`Enter a valid ${kindLabel(kind).toLowerCase()} price.`)
+      const below = kind === 'tp' ? !long : long
+      if (below ? price >= row.market.mark : price <= row.market.mark) return reject(`${kindLabel(kind)} must be ${below ? 'below' : 'above'} ${px(row.market.mark, instrument)}.`)
+    }
+    const removed = edits.flatMap(({ kind, price }) => price === null ? [legOf(rowLegs, kind)].filter((leg) => !!leg) : [])
+    if (!arms.length && !removed.length) return reject('Nothing to update.')
+    // Slots canceled in this transaction are free for the new legs.
+    const remaining = rowLegs.map((leg) => removed.includes(leg) ? { ...leg, live: false } : leg)
+    const slots = assignSlots(remaining, arms.map(({ kind }) => kind))
+    if (!slots) return reject('Both stop slots hold stops this browser cannot read. Cancel one first.')
+    const replaced = arms.flatMap(({ kind }) => remaining.filter((leg) => leg.slot === slots[kind] && leg.live))
+    const canceled = [...removed, ...replaced]
+    const label = [
+      arms.length ? `${replaced.length ? 'Updated' : 'Armed'} private ${arms.map(({ kind }) => kindShort(kind)).join(' + ')}` : '',
+      removed.length ? `${arms.length ? 'removed' : 'Removed private'} ${removed.map((leg) => kindShort(leg.kind!)).join(' + ')}` : '',
+    ].filter(Boolean).join(', ')
+    return run(`${label} · ${instrument.label}`, async () => {
+      const armed = arms.length
+        ? await ghost.armIxs(arms.map(({ kind, price }) => ({ slot: slots[kind]!, price, isTp: kind === 'tp' })), long, slip, trader.positionEpoch)
+        : null
+      const funding = topUp && canTopUpKeeper && armed ? keeperTopUp() : null
+      const cancels = await Promise.all(canceled.map((leg) => ghost.cancelIx(ghost.stops[leg.slot])))
+      const signature = await send([...cancels, ...(armed?.ixs ?? []), ...(funding ? [funding] : [])])
+      for (const leg of canceled) if (leg.stop) forgetReceipt(leg.stop)
+      armed?.save()
+      const changes: StopChanges = {}
+      for (const leg of removed) changes[leg.slot] = { kind: 'canceling' }
+      for (const leg of armed?.armed ?? []) changes[leg.slot] = { kind: 'arming', price: leg.price, isTp: leg.isTp, ctHash: leg.ctHash }
+      setPending(trader, undefined, changes)
       return signature
     })
   }
@@ -587,26 +651,35 @@ export function useShroudEngine() {
     const instruction = keeperTopUp()
     if (instruction) return run(`Funded the in-tab keeper with ${KEEPER_TOPUP} SOL`, () => send([instruction]))
   }
-  const checkNow = () => {
-    if (!stop || !canCheckStop || markStale) return
+  const checkNow = (stop: GhostStopState) => {
+    if (!legOfStop(stop)?.canCheck || markStale) return
     const label = 'Requested a private check'
-    return isDevnet ? runKeeper(stop, 'check', label, privateCheck) : run(label, privateCheck)
+    const check = () => privateCheck(stop)
+    return isDevnet ? runKeeper(stop, 'check', label, check) : run(label, check)
   }
-  const executeNow = () => {
-    if (!stop || !canExecuteStop) return
+  const executeNow = (stop: GhostStopState) => {
+    if (!legOfStop(stop)?.canExecute) return
     const label = 'Submitted the reduce-only close'
     const execute = () => ghost.execute(stop)
     return isDevnet ? runKeeper(stop, 'execute', label, execute) : run(label, execute, { fill: stopExecutionFill() })
   }
-  const retireNow = () => {
-    if (!stop || !canRetireStop) return
+  const retireNow = (stop: GhostStopState) => {
+    if (!legOfStop(stop)?.canRetire) return
     const label = 'Retired the private stop'
     const retire = () => ghost.retire(stop)
     return isDevnet ? runKeeper(stop, 'retire', label, retire) : run(label, retire)
   }
-  const cancelStop = () => stop && run('Canceled private stop', () => ghost.cancel(stop))
+  /** Cancel one leg. The other leg and Shroud's close permission stay as they are. */
+  const cancelStop = (stop: GhostStopState) => {
+    const leg = legOfStop(stop)
+    return run(`Canceled private ${leg?.kind ? kindShort(leg.kind) : 'stop'}`, async () => {
+      const signature = await ghost.cancel(stop)
+      if (me && leg) setPending(me, undefined, { [leg.slot]: { kind: 'canceling' } })
+      return signature
+    })
+  }
   const revoke = () => run('Revoked Shroud’s close permission', () => venue.revoke())
-  const clearStop = () => stop && run('Cleared the stop and reclaimed rent', () => ghost.close(stop))
+  const clearStop = (stop: GhostStopState) => run('Cleared the stop and reclaimed rent', () => ghost.close(stop))
   const copyAddress = async () => {
     if (!owner) return
     try { await navigator.clipboard.writeText(owner.toBase58()); notifications.show({ message: 'Copied wallet address', color: 'long' }) }
@@ -615,12 +688,11 @@ export function useShroudEngine() {
 
   return {
     wallet, disconnect, connecting, mode, owner, venue, ghost, provider,
-    tab, setTab, balance, keeperBal, market, marketObservedAt, configured, me, stop, natives, proofs, proofRefreshing, bots, botsReady, markStale,
+    tab, setTab, balance, keeperBal, market, marketObservedAt, configured, me, stop, legs, natives, proofs, proofRefreshing, bots, botsReady, markStale,
     allTraders, allPrivateStops, scanned, scanErrors, history, rpcErr, slot, busy, keeperWorking, keeperOn, setKeeperOn, pendingAt, now,
-    mark, live, receipt, stopFired, stopTrigger, stopReached, pos, liq, upnl, delegated, oi, livePrivateStops, liveNatives,
-    canCheckStop, canExecuteStop, canRetireStop, stopMatchesPosition,
-    run, send, oneClick, changePosition, replaceStop, withdraw, deposit, claim, fundKeeper, canTopUpKeeper, fillDetails,
-    marketAccounts, publicMarkets, here, positions, pendingStop, showConfirmedPosition,
+    mark, live, pos, liq, upnl, delegated, oi, livePrivateStops, liveNatives,
+    run, send, oneClick, changePosition, armStops, withdraw, deposit, claim, fundKeeper, canTopUpKeeper, fillDetails,
+    marketAccounts, publicMarkets, here, positions, stopPending, showConfirmedPosition,
     checkNow, executeNow, retireNow, cancelStop, revoke, clearStop, copyAddress,
   }
 }

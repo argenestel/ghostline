@@ -4,7 +4,8 @@ import { Layers2, Share2 } from 'lucide-react'
 import { isDevnet, MICRO } from '../config'
 import { fmtPrice as px, fmtSizeUnit, market as currentMarket, selectMarket } from '../markets'
 import { dollars, money } from '../format'
-import { loadReceipt, stopStatusLabel } from '../ghost'
+import { stopStatusLabel } from '../ghost'
+import { stopMatches } from '../stopLegs'
 import { closeLabel, hasLiveStop, positionActionReason, type MarketAccount } from '../hooks/useShroudEngine'
 import type { Shroud } from '../hooks/useShroud'
 import { INITIAL_MARGIN, notionalUsd, partialCloseLots, type PositionAction } from '../orderMath'
@@ -46,7 +47,7 @@ export function Positions({ app }: { app: Shroud }) {
           <Table.ColumnHeaderCell>Actions</Table.ColumnHeaderCell>
         </Table.Row></Table.Header>
         <Table.Body>{positions.map((row) => {
-          const { trader, instrument, market, stop, pending } = row
+          const { trader, instrument, market, pending } = row
           const mark = market?.mark ?? 0
           const liq = market ? liqPrice(trader, market.maintenanceBps) : null
           const pnl = mark ? unrealized(trader, mark) / MICRO : 0
@@ -56,8 +57,17 @@ export function Positions({ app }: { app: Shroud }) {
           const rowEquity = trader.collateral / MICRO + pnl
           const positionLong = trader.baseLots > 0
           const active = hasLiveStop(row)
-          const matches = !!stop && active && stop.armedEpoch === trader.positionEpoch && stop.armedIsLong === positionLong && trader.positionAuthority.equals(row.ghost.delegate)
-          const trigger = matches ? stop.revealedPrice > 0 ? { price: stop.revealedPrice, isTp: stop.revealedIsTp } : loadReceipt(stop) : null
+          // Each live leg on this position: its level when this browser knows it, else its status.
+          const legs = row.legs.filter((leg) => leg.live && (leg.pending?.kind === 'arming' || stopMatches(leg.stop, trader, row.ghost.delegate)))
+          // Legs whose level this browser doesn't know (set in another browser) are grouped: '2 encrypted legs armed'
+          // reads better than 'Armed · Armed'.
+          const known = legs.filter((leg) => leg.trigger || !leg.stop)
+            .map((leg) => leg.trigger ? `${leg.trigger.isTp ? 'TP' : 'SL'} ${px(leg.trigger.price, instrument)}` : 'Arming…')
+          const unknown = legs.filter((leg) => !leg.trigger && leg.stop).map((leg) => stopStatusLabel(leg.stop!, app.slot))
+          const sameStatus = unknown.length > 1 && unknown.every((label) => label === unknown[0])
+          const summary = [...known.sort().reverse(),
+            ...(sameStatus ? [`${unknown.length} encrypted legs ${unknown[0].toLowerCase()}`] : unknown)].join(' · ')
+          const changes = pending?.stops ? Object.values(pending.stops) : []
           const select = () => selectMarket(instrument.symbol)
           const tone = pnl > 0 ? 'long' : pnl < 0 ? 'short' : undefined
           return <Table.Row key={instrument.symbol} onClick={select} data-current={instrument === currentMarket() || undefined}>
@@ -71,9 +81,9 @@ export function Positions({ app }: { app: Shroud }) {
             <Table.Cell justify="end" data-label="PnL / ROE" className={tone}><span>{mark ? money(pnl) : '—'}</span><small className={tone}>{mark && entryMargin ? `${pnl < 0 ? '−' : '+'}${(Math.abs(pnl) / entryMargin * 100).toFixed(2)}%` : '—'}</small></Table.Cell>
             <Table.Cell justify="end" data-label="Liquidation" className={liq ? 'liquidation' : 'muted'}>{liq ? px(liq, instrument) : market ? 'None' : '—'}</Table.Cell>
             <Table.Cell data-label="Private stop" onClick={(event) => event.stopPropagation()}>
-              {pending?.stop ? <Badge color="cyan">{pending.stop.kind === 'arming' ? 'Arming…' : 'Canceling…'}</Badge> : <PrivateStopEditor app={app} row={row}>
+              {changes.length ? <Badge color="cyan">{changes.some((change) => change?.kind === 'arming') ? 'Arming…' : 'Canceling…'}</Badge> : <PrivateStopEditor app={app} row={row}>
                 <Button size="1" type="button" color="cyan" variant="soft" aria-label={`${active ? 'Edit' : 'Add'} private stop · ${instrument.label}`}>
-                  {matches ? trigger ? `${trigger.isTp ? 'TP' : 'SL'} ${px(trigger.price, instrument)}` : stop && stopStatusLabel(stop, app.slot) : active ? 'Replace ended stop' : 'Add stop'}
+                  {legs.length ? summary : active ? 'Replace ended stop' : 'Add TP / SL'}
                 </Button>
               </PrivateStopEditor>}
             </Table.Cell>

@@ -79,16 +79,18 @@ export function useAlerts(app: Shroud) {
 
   // Private stop fired (the trigger was reached; execution follows).
   // Only a stop seen armed in this tab and then fired alerts; a stop that had already fired at load does not.
-  const stopKey = app.stop?.address.toBase58() ?? null
-  const stopFired = !!app.stop && app.stop.firedSlot > 0
-  const lastStop = useRef<{ key: string | null; fired: boolean }>({ key: null, fired: false })
+  // Each leg (take-profit, stop-loss) alerts on its own: `address:createdSlot:fired`.
+  const legStates = app.legs.flatMap(({ stop }) => stop ? [`${stop.address.toBase58()}:${stop.createdSlot}:${stop.firedSlot > 0 ? 1 : 0}`] : []).join(' ')
+  const lastStops = useRef(new Map<string, boolean>())
   useEffect(() => {
-    const previous = lastStop.current
-    if (stopKey && stopKey === previous.key && stopFired && !previous.fired && alertSettings().position) {
-      alert('Private stop fired', `${currentMarket().label} stop reached its trigger. Executing…`, `fired:${stopKey}`)
+    const next = new Map(legStates ? legStates.split(' ').map((state) => [state.slice(0, state.lastIndexOf(':')), state.endsWith(':1')] as const) : [])
+    for (const [key, fired] of next) {
+      if (fired && lastStops.current.get(key) === false && alertSettings().position) {
+        alert('Private stop fired', `${currentMarket().label} stop reached its trigger. Executing…`, `fired:${key.split(':')[0]}`)
+      }
     }
-    lastStop.current = { key: stopKey, fired: stopFired }
-  }, [stopKey, stopFired])
+    lastStops.current = next
+  }, [legStates])
 
   // Liquidation distance.
   const warned = LIQ_WARNED

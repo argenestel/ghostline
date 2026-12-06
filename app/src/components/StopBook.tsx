@@ -66,7 +66,9 @@ function depth(size: number | undefined, largest: number): CSSProperties {
 }
 
 export function StopBook({ app }: { app: Shroud }) {
-  const { market, allTraders, allPrivateStops, natives, owner, venue, receipt, scanned } = app
+  const { market, allTraders, allPrivateStops, natives, owner, venue, legs, scanned } = app
+  // Your own legs' levels, from this browser's receipts.
+  const ownLevels = new Map(legs.flatMap((leg) => leg.stop && leg.trigger && !leg.trigger.revealed ? [[leg.stop.address.toBase58(), leg.trigger] as const] : []))
   const ownTrader = owner ? venue.trader : null
   const publicStops = natives.filter((stop) => stop.active).sort((a, b) => b.trigger - a.trigger)
   const privateStops = allPrivateStops.filter((stop) => LIVE.includes(stop.status))
@@ -107,13 +109,13 @@ export function StopBook({ app }: { app: Shroud }) {
         {privateStops.map((stop) => {
           const address = stop.address.toBase58()
           const yours = ownTrader?.equals(stop.trader)
-          const price = yours && receipt?.stop === address ? receipt.price : null
+          const own = yours ? ownLevels.get(address) : undefined
           const size = sizes.get(stop.trader.toBase58())
           return (
             <Table.Row key={address} className="book-depth" style={depth(size, largest)}>
               <Table.Cell>{yours ? 'Yours' : short(stop.trader)}</Table.Cell>
               <Table.Cell justify="end" className="private">
-                {price !== null ? px(price) : <Box asChild><span className="redacted" role="img" aria-label="Encrypted trigger" /></Box>}
+                {own ? <><Text className="label">{own.isTp ? 'TP' : 'SL'}</Text> {px(own.price)}</> : <Box asChild><span className="redacted" role="img" aria-label="Encrypted trigger" /></Box>}
               </Table.Cell>
               <Table.Cell justify="end">{size === undefined ? '—' : size === 0 ? <Text className="muted">flat</Text> : fmtSize(size)}</Table.Cell>
             </Table.Row>

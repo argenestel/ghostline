@@ -34,7 +34,12 @@ export type ProofState = {
 
 const enc = new TextEncoder()
 export const configPda = () => PublicKey.findProgramAddressSync([enc.encode('config_v2')], GHOSTLINE_ID)[0]
-export const stopPda = (trader: PublicKey) => PublicKey.findProgramAddressSync([enc.encode('stop_v3'), trader.toBytes()], GHOSTLINE_ID)[0]
+/** Each trader has two stop slots, so a take-profit and a stop-loss can protect one position (one-cancels-other). */
+export const STOP_SLOTS = [0, 1] as const
+export type StopSlot = typeof STOP_SLOTS[number]
+/** Slot 0 is the original single-stop PDA; slot 1 appends the byte 1. */
+export const stopPda = (trader: PublicKey, slot: StopSlot = 0) =>
+  PublicKey.findProgramAddressSync([enc.encode('stop_v3'), trader.toBytes(), ...(slot ? [Uint8Array.of(slot)] : [])], GHOSTLINE_ID)[0]
 export const delegatePda = (trader: PublicKey) => PublicKey.findProgramAddressSync([enc.encode('delegate'), trader.toBytes()], GHOSTLINE_ID)[0]
 export const proofPda = (index: number) => {
   const b = new Uint8Array(8); new DataView(b.buffer).setBigUint64(0, BigInt(index), true)
@@ -94,6 +99,10 @@ export function discardLegacyReceipts() {
   } catch { /* storage unavailable */ }
 }
 
+/** A level to arm in a stop slot (micro-USD). */
+export type ArmLeg = { slot: StopSlot; price: number; isTp: boolean }
+export type ArmedLeg = ArmLeg & { stop: PublicKey; ctHash: string }
+
 export class Ghost {
   program: Program<GhostlineMxe>
   private arcium: Program<ArciumIdlType> | null = null
@@ -109,7 +118,8 @@ export class Ghost {
     this.keeper = new Program<GhostlineMxe>(deploymentIdl, keeperProvider)
   }
   get trader() { return this.venue.trader }
-  get stop() { return stopPda(this.trader) }
+  /** The stop accounts of this trader, by slot. */
+  get stops() { return STOP_SLOTS.map((slot) => stopPda(this.trader, slot)) }
   get delegate() { return delegatePda(this.trader) }
 
   decodeConfig(info: AccountInfo<Buffer> | null) {
@@ -139,10 +149,6 @@ export class Ghost {
     return toState(addr, this.program.coder.accounts.decode('ghostStop', Buffer.from(data)))
   }
 
-  async fetchStop(addr = this.stop): Promise<GhostStopState | null> {
-    const info = await this.provider.connection.getAccountInfo(addr)
-    return this.decodeStop(addr, info?.data)
-  }
   /** Every private stop on chain: what a watcher sees (ciphertext, never the level). */
   async fetchAllStops(): Promise<GhostStopState[]> {
     const all = await this.program.account.ghostStop.all([
@@ -161,47 +167,51 @@ export class Ghost {
   }
 
   /**
-   * Encrypt the level in this browser for the Arcium MXE and return the instructions that
-   * make Shroud the close-only signer and store the ciphertext. `save` keeps the private
-   * receipt; call it once the transaction lands.
+   * Encrypt each level in this browser for the Arcium MXE and return the instructions that make Shroud the
+   * close-only signer and store the ciphertexts, one stop slot per level. A slot that holds a live stop must be
+   * canceled earlier in the same transaction. `save` keeps the private receipts; call it once the transaction lands.
    */
-  async armIxs(priceMicro: number, isTp: boolean, isLong: boolean, slippageBps: number, expectedEpoch: bigint | null): Promise<{ ixs: TransactionInstruction[]; ctHash: string; save: () => void }> {
+  async armIxs(legs: readonly ArmLeg[], isLong: boolean, slippageBps: number, expectedEpoch: bigint | null): Promise<{ ixs: TransactionInstruction[]; armed: ArmedLeg[]; save: () => void }> {
     const { RescueCipher, x25519, deserializeLE, getMXEPublicKey } = await loadArcium()
     const mxePub = await getMXEPublicKey(this.provider, GHOSTLINE_ID)
     if (!mxePub) throw new Error('The Arcium MXE key is currently unavailable. Try again in a minute.')
-    const secret = x25519.utils.randomSecretKey()
-    const pub = x25519.getPublicKey(secret)
-    const cipher = new RescueCipher(x25519.getSharedSecret(secret, mxePub))
-    secret.fill(0)
-    const stop = this.stop
-    const stopBytes = stop.toBytes()
-    const bind = deserializeLE(stopBytes.slice(0, 16))
-    const nonce = (await sha256(enc.encode('shroud:stop:v3:nonce'), stopBytes, pub)).slice(0, 16)
-    const price = Math.round(priceMicro)
-    const [ctPrice, ctIsTp, ctIsLong, ctBind] = cipher.encrypt([BigInt(price), isTp ? 1n : 0n, isLong ? 1n : 0n, bind], nonce)
-    const ctHash = hex(await sha256(ctPrice, ctIsTp, ctIsLong, ctBind, nonce, pub))
-    const create = await this.program.methods
-      .createStop(
-        ctPrice, ctIsTp, ctIsLong, ctBind, Array.from(pub), new BN(deserializeLE(nonce).toString()), slippageBps,
-        isLong, expectedEpoch === null ? null : new BN(expectedEpoch.toString()),
-      )
-      .accountsPartial({ owner: this.provider.wallet.publicKey, config: configPda(), market: this.venue.market, trader: this.trader, delegate: this.delegate, stop })
-      .instruction()
+    const epoch = expectedEpoch === null ? null : new BN(expectedEpoch.toString())
+    const accounts = { owner: this.provider.wallet.publicKey, config: configPda(), market: this.venue.market, trader: this.trader, delegate: this.delegate }
+    const creates: TransactionInstruction[] = []
+    const armed: ArmedLeg[] = []
+    for (const { slot, price: level, isTp } of legs) {
+      const secret = x25519.utils.randomSecretKey()
+      const pub = x25519.getPublicKey(secret)
+      const cipher = new RescueCipher(x25519.getSharedSecret(secret, mxePub))
+      secret.fill(0)
+      const stop = stopPda(this.trader, slot)
+      const stopBytes = stop.toBytes()
+      const bind = deserializeLE(stopBytes.slice(0, 16))
+      const nonce = (await sha256(enc.encode('shroud:stop:v3:nonce'), stopBytes, pub)).slice(0, 16)
+      const price = Math.round(level)
+      const [ctPrice, ctIsTp, ctIsLong, ctBind] = cipher.encrypt([BigInt(price), isTp ? 1n : 0n, isLong ? 1n : 0n, bind], nonce)
+      const ctHash = hex(await sha256(ctPrice, ctIsTp, ctIsLong, ctBind, nonce, pub))
+      const args = [ctPrice, ctIsTp, ctIsLong, ctBind, Array.from(pub), new BN(deserializeLE(nonce).toString()), slippageBps, isLong, epoch] as const
+      // Slot 0 uses the original instruction, so a single stop also arms on a program without slots.
+      const method = slot === 0 ? this.program.methods.createStop(...args) : this.program.methods.createStopSlot(slot, ...args)
+      creates.push(await method.accountsPartial({ ...accounts, stop }).instruction())
+      armed.push({ slot, stop, price, isTp, ctHash })
+    }
     return {
-      ixs: [await this.venue.delegateIx(this.delegate), create],
-      ctHash,
-      save: () => saveReceipt({ stop: stop.toBase58(), price, isTp, ctHash, createdAt: Date.now() }),
+      ixs: [await this.venue.delegateIx(this.delegate), ...creates],
+      armed,
+      save: () => { for (const leg of armed) saveReceipt({ stop: leg.stop.toBase58(), price: leg.price, isTp: leg.isTp, ctHash: leg.ctHash, createdAt: Date.now() }) },
     }
   }
-  async cancelIx() { return this.program.methods.cancelStop().accountsPartial({ owner: this.provider.wallet.publicKey, stop: this.stop }).instruction() }
+  async cancelIx(stop: PublicKey) { return this.program.methods.cancelStop().accountsPartial({ owner: this.provider.wallet.publicKey, stop }).instruction() }
 
   /** Anyone may call this. The program reads the mark itself; the caller supplies no price. */
-  async check(trader = this.trader) {
+  async check({ trader, address }: GhostStopState) {
     const offset = randomOffset()
     const c = ARCIUM_CLUSTER_OFFSET
     return this.keeper.methods.checkStopReveal(offset).accountsPartial({
       payer: this.keeper.provider.publicKey!,
-      config: configPda(), market: this.venue.market, trader, delegate: delegatePda(trader), stop: stopPda(trader),
+      config: configPda(), market: this.venue.market, trader, delegate: delegatePda(trader), stop: address,
       mxeAccount: mxeAccAddress(GHOSTLINE_ID), mempoolAccount: mempoolAccAddress(c), executingPool: executingPoolAccAddress(c),
       computationAccount: computationAccAddress(c, offset), compDefAccount: boundCompDef,
       clusterAccount: clusterAccAddress(c),
