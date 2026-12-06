@@ -6,10 +6,11 @@
  * its accounts on any device and no secret is stored server-side. It only decrypts: trading still needs the wallet.
  */
 import { BN, Program, type AnchorProvider } from '@anchor-lang/core'
-import { PublicKey, SystemProgram, TransactionInstruction } from '@solana/web3.js'
+import { PublicKey, SystemProgram, TransactionInstruction, type Keypair } from '@solana/web3.js'
 import { DARK_COMP_DEF, compDefAccAddress, computationAccAddress, clusterAccAddress, executingPoolAccAddress, loadArcium, mempoolAccAddress, mxeAccAddress } from './arcium'
 import { ARCIUM_CLUSTER_OFFSET } from './config'
 import { darkAddress } from './deployment'
+import { makeKeeperProvider } from './wallet'
 import { STATUS, type DarkView } from './darkMath'
 import IDL from './idl/shroud_dark.json'
 import type { ShroudDark } from './idl/shroud_dark'
@@ -26,6 +27,16 @@ const pda = (...seeds: Uint8Array[]) => PublicKey.findProgramAddressSync(seeds, 
 export const darkConfig = pda(enc.encode('dark_config'))
 export const darkMint = pda(enc.encode('dark_mint'))
 export const darkVault = pda(enc.encode('dark_vault'))
+/** A session order's nonce: `seq` (little-endian) in the low 8 bytes, the session key's first 8 bytes above. */
+export function sessionNonce(key: PublicKey, seq: bigint) {
+  const bytes = new Uint8Array(16)
+  new DataView(bytes.buffer).setBigUint64(0, seq, true)
+  bytes.set(key.toBytes().slice(0, 8), 8)
+  return bytes
+}
+
+/** The owner's order session (one-click hidden orders): a browser-held key allowed to send `execute_session`. */
+export const darkSessionAddress = (owner: PublicKey) => pda(enc.encode('dark_session'), owner.toBytes())
 export const darkAccountAddress = (owner: PublicKey, index: number) => pda(enc.encode('dark'), owner.toBytes(), Uint8Array.of(index))
 
 const TOKEN_PROGRAM = new PublicKey('TokenkegQfeZyiNwAJbNbGKPFXCWuBvf9Ss623VQ5DA')
@@ -146,15 +157,50 @@ export class DarkClient {
    * x25519 key) and queues it. Market, side, size and triggers stay encrypted end to end.
    */
   async execute(index: number, secret: Uint8Array, order: DarkOrder) {
-    const { RescueCipher, x25519 } = await loadArcium()
-    const cipher = new RescueCipher(x25519.getSharedSecret(secret, await mxeKey(this.provider)))
-    const nonce = random(16)
-    const ciphertexts = cipher.encrypt(
-      [BigInt(order.kind), BigInt(order.market), order.isLong ? 1n : 0n, order.lots, order.stop, order.take], nonce)
-    const offset = le(random(8))
-    return this.program.methods.execute(offset, le(nonce), ciphertexts.map((c) => Array.from(c)))
+    const { offset, nonce, ciphertexts } = await this.encrypt(secret, order)
+    return this.program.methods.execute(offset, nonce, ciphertexts)
       .accountsPartial({ owner: this.owner, config: darkConfig, account: darkAccountAddress(this.owner, index), ...queueAccounts(offset, 'dark_execute_v2') })
       .remainingAccounts(this.remaining()).rpc()
+  }
+
+  /**
+   * `execute` signed and paid for by the session key: no wallet prompt. `seq` must exceed every earlier session order's
+   * (the program refuses replays); the nonce carries it with the key's tag.
+   */
+  async executeSession(key: Keypair, index: number, secret: Uint8Array, order: DarkOrder, seq: bigint) {
+    const { offset, nonce, ciphertexts } = await this.encrypt(secret, order, sessionNonce(key.publicKey, seq))
+    return darkProgram(makeKeeperProvider(key)).methods.executeSession(offset, nonce, ciphertexts)
+      .accountsPartial({
+        sessionKey: key.publicKey, session: darkSessionAddress(this.owner), config: darkConfig,
+        account: darkAccountAddress(this.owner, index), ...queueAccounts(offset, 'dark_execute_v2'),
+      })
+      .remainingAccounts(this.remaining()).rpc()
+  }
+
+  /** Authorizes `key` (it co-signs) to send up to `budget` orders for `ttlSlots`, moving `topUpLamports` to it for fees. */
+  async openSession(key: Keypair, ttlSlots: number, topUpLamports: number, budget: number) {
+    return this.program.methods.openSession(new BN(ttlSlots), new BN(topUpLamports), budget)
+      .accountsPartial({ owner: this.owner, session: darkSessionAddress(this.owner), sessionKey: key.publicKey })
+      .signers([key]).rpc()
+  }
+
+  /** Ends the session; with `key` (it co-signs) its SOL returns to the wallet in the same instruction. */
+  async closeSession(key: Keypair | null) {
+    return this.program.methods.closeSession()
+      .accountsPartial({
+        session: darkSessionAddress(this.owner), owner: this.owner, caller: this.owner,
+        sessionKey: key?.publicKey ?? null, systemProgram: key ? SystemProgram.programId : null,
+      })
+      .signers(key ? [key] : []).rpc()
+  }
+
+  /** The order encrypted to the MXE with the owner's viewing key, and a fresh computation offset. */
+  private async encrypt(secret: Uint8Array, order: DarkOrder, nonce: Uint8Array = random(16)) {
+    const { RescueCipher, x25519 } = await loadArcium()
+    const cipher = new RescueCipher(x25519.getSharedSecret(secret, await mxeKey(this.provider)))
+    const ciphertexts = cipher.encrypt(
+      [BigInt(order.kind), BigInt(order.market), order.isLong ? 1n : 0n, order.lots, order.stop, order.take], nonce)
+    return { offset: le(random(8)), nonce: le(nonce), ciphertexts: ciphertexts.map((c) => Array.from(c)) }
   }
 
   async check(index: number) {

@@ -1,6 +1,6 @@
 import { useState } from 'react'
-import { Badge, Button, Callout, Flex, Heading, SegmentedControl, Select, Spinner, Text } from '@radix-ui/themes'
-import { ArrowDownRight, ArrowUpRight, EyeOff, KeyRound, ShieldCheck, Wallet } from 'lucide-react'
+import { Badge, Button, Callout, Flex, Heading, SegmentedControl, Select, Spinner, Switch, Text } from '@radix-ui/themes'
+import { ArrowDownRight, ArrowUpRight, EyeOff, KeyRound, ShieldCheck, Wallet, Zap } from 'lucide-react'
 import { isDevnet } from '../../config'
 import { fmtPrice, market as currentMarket, MARKETS, selectMarket } from '../../markets'
 import { ORDER, PENDING_KIND } from '../../dark'
@@ -10,6 +10,7 @@ import {
 import type { Dark, DarkSlot } from '../../hooks/useDark'
 import type { Shroud } from '../../hooks/useShroud'
 import { setHiddenSide, useHiddenTicket } from '../../tradeMode'
+import { DARK_SESSION_TOP_UP_SOL } from '../../darkSession'
 import { DecimalField, Help } from '../Controls'
 import { Funding, useConnectWallet } from '../Header'
 import { FundsDialog, Gate, ModeSwitch, Stat } from './parts'
@@ -143,7 +144,9 @@ function AccountOrder({ app, dark, slot, index, onPick }: { app: Shroud; dark: D
   const projected = lots && fill && mark ? project(view, here, index, buy, lots, fill, uncredited) : null
   const liqAfter = projected ? liquidationPrice(projected) : null
   const levAfter = projected && mark ? leverage(projected, mark) : null
-  const lowSol = app.balance !== null && app.balance < DARK_SOL_MIN
+  // With one-click on, the session key pays for orders, not the wallet.
+  const sessionPays = dark.oneClick.usable
+  const lowSol = !sessionPays && app.balance !== null && app.balance < DARK_SOL_MIN
   const verb = buy ? 'Buy' : 'Sell'
   const canClear = !!here && !stop && !take && (here.stop > 0n || here.take > 0n)
 
@@ -247,6 +250,7 @@ function AccountOrder({ app, dark, slot, index, onPick }: { app: Shroud; dark: D
             <div><dt>Leverage after</dt><dd>{closing ? 'Flat' : levAfter === null ? '—' : `${levAfter.toFixed(2)}×`}</dd></div>
             <div><dt>Liquidation ≈</dt><dd className={liqAfter ? 'liquidation' : 'muted'}>{closing ? '—' : liqAfter === null ? '—' : liqAfter === 0n ? 'None' : fmtPrice(liqAfter, m)}</dd></div>
           </dl>
+          <HiddenOneClick dark={dark} balance={app.balance} />
           {isDevnet && <Flex justify="between" align="center" gap="2" className="dark-wallet">
             <Text size="1" className="muted">Wallet {tokens(dark.tokens)} dUSDC</Text>
             <Button type="button" size="1" variant="ghost" color="cyan" disabled={!!dark.busy} onClick={() => dark.faucet(FAUCET)}>Get 1,000 test dUSDC</Button>
@@ -319,4 +323,42 @@ function HiddenPosition({ dark, slot, view, canClear }: { dark: Dark; slot: Dark
       </Flex>
     </section>
   )
+}
+
+const timeLeft = (hours: number) => hours >= 1 ? `${Math.floor(hours)}h left` : `${Math.max(1, Math.ceil(hours * 60))}m left`
+
+/** One-click hidden orders: a session key in this browser sends orders without a wallet prompt. */
+function HiddenOneClick({ dark, balance }: { dark: Dark; balance: number | null }) {
+  const one = dark.oneClick
+  if (!one.available) return null
+  const busy = !!dark.busy
+  const short = balance !== null && balance < one.cost
+  const needs = `Needs ${one.cost.toFixed(3)} SOL in the wallet.`
+  if (one.active) {
+    return <div className="one-click" data-active>
+      <Flex justify="between" align="center" gap="2">
+        <Text size="1" className="one-click-status"><Zap size={13} aria-hidden="true" /> One-click on · {timeLeft(one.hoursLeft)} · {one.sol.toFixed(3)} SOL</Text>
+        <Flex gap="3" align="center">
+          {one.low && <Button type="button" size="1" variant="ghost" disabled={busy || short} title={short ? needs : 'Renew for 24 h and add fees'} onClick={() => void one.topUp()}>Top up</Button>}
+          <Button type="button" size="1" variant="ghost" color="gray" disabled={busy} onClick={() => void one.disable()}>Turn off</Button>
+        </Flex>
+      </Flex>
+      {(one.empty || one.budgetGone) && <Text size="1" className="dark-warn">
+        {one.empty ? 'The session key is out of SOL' : 'The session’s order budget is used up'}; orders ask your wallet until you top up.
+      </Text>}
+    </div>
+  }
+  return <div className="one-click">
+    <Flex justify="between" align="center" gap="2">
+      <Flex align="center" gap="1">
+        <Text as="label" size="1" htmlFor="hidden-one-click" className="label">One-click hidden orders</Text>
+        <Help label="About one-click hidden orders" text={`One wallet approval lets a key kept in this browser send hidden orders (trades, stop / take-profit changes, closes) for 24 hours without a wallet prompt. It moves ${DARK_SESSION_TOP_UP_SOL} SOL to the key for Arcium fees (about 10 orders); turning it off returns what is left. The key cannot deposit, withdraw or read your positions, and it cannot resend old orders.`} />
+      </Flex>
+      <Switch id="hidden-one-click" size="1" checked={false} disabled={busy || short} title={short ? needs : undefined} onCheckedChange={(on) => { if (on) void one.enable() }} />
+    </Flex>
+    {one.stale && one.sol > 0.000_005 && <Flex justify="between" align="center" gap="2">
+      <Text size="1" className="muted">The last session ended; its key still holds {one.sol.toFixed(4)} SOL.</Text>
+      <Button type="button" size="1" variant="ghost" color="gray" disabled={busy} onClick={() => void one.recover()}>Return SOL</Button>
+    </Flex>}
+  </div>
 }

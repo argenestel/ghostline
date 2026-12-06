@@ -251,6 +251,80 @@ export type ShroudDark = {
       "args": []
     },
     {
+      "name": "closeSession",
+      "docs": [
+        "The owner can end the session any time; anyone can once it expired. The rent returns to the owner. If the",
+        "session key signs too, its SOL goes back to the owner in the same instruction."
+      ],
+      "discriminator": [
+        68,
+        114,
+        178,
+        140,
+        222,
+        38,
+        248,
+        211
+      ],
+      "accounts": [
+        {
+          "name": "session",
+          "writable": true,
+          "pda": {
+            "seeds": [
+              {
+                "kind": "const",
+                "value": [
+                  100,
+                  97,
+                  114,
+                  107,
+                  95,
+                  115,
+                  101,
+                  115,
+                  115,
+                  105,
+                  111,
+                  110
+                ]
+              },
+              {
+                "kind": "account",
+                "path": "owner"
+              }
+            ]
+          }
+        },
+        {
+          "name": "owner",
+          "writable": true,
+          "relations": [
+            "session"
+          ]
+        },
+        {
+          "name": "caller",
+          "signer": true
+        },
+        {
+          "name": "sessionKey",
+          "docs": [
+            "Optional: when the session key signs, its SOL returns to the owner."
+          ],
+          "writable": true,
+          "signer": true,
+          "optional": true
+        },
+        {
+          "name": "systemProgram",
+          "optional": true,
+          "address": "11111111111111111111111111111111"
+        }
+      ],
+      "args": []
+    },
+    {
       "name": "darkCheckV2Callback",
       "discriminator": [
         144,
@@ -523,6 +597,187 @@ export type ShroudDark = {
           "relations": [
             "account"
           ]
+        },
+        {
+          "name": "config",
+          "pda": {
+            "seeds": [
+              {
+                "kind": "const",
+                "value": [
+                  100,
+                  97,
+                  114,
+                  107,
+                  95,
+                  99,
+                  111,
+                  110,
+                  102,
+                  105,
+                  103
+                ]
+              }
+            ]
+          }
+        },
+        {
+          "name": "account",
+          "writable": true
+        },
+        {
+          "name": "signPdaAccount",
+          "writable": true,
+          "pda": {
+            "seeds": [
+              {
+                "kind": "const",
+                "value": [
+                  65,
+                  114,
+                  99,
+                  105,
+                  117,
+                  109,
+                  83,
+                  105,
+                  103,
+                  110,
+                  101,
+                  114,
+                  65,
+                  99,
+                  99,
+                  111,
+                  117,
+                  110,
+                  116
+                ]
+              }
+            ]
+          }
+        },
+        {
+          "name": "mxeAccount"
+        },
+        {
+          "name": "mempoolAccount",
+          "writable": true
+        },
+        {
+          "name": "executingPool",
+          "writable": true
+        },
+        {
+          "name": "computationAccount",
+          "writable": true
+        },
+        {
+          "name": "compDefAccount"
+        },
+        {
+          "name": "clusterAccount",
+          "writable": true
+        },
+        {
+          "name": "poolAccount",
+          "writable": true,
+          "address": "G2sRWJvi3xoyh5k2gY49eG9L8YhAEWQPtNb1zb1GXTtC"
+        },
+        {
+          "name": "clockAccount",
+          "writable": true,
+          "address": "7EbMUTLo5DjdzbN7s8BXeZwXzEwNQb1hScfRvWg8a6ot"
+        },
+        {
+          "name": "systemProgram",
+          "address": "11111111111111111111111111111111"
+        },
+        {
+          "name": "arciumProgram",
+          "address": "Arcj82pX7HxYKLR92qvgZUAd7vGS1k4hQvAFcPATFdEQ"
+        }
+      ],
+      "args": [
+        {
+          "name": "computationOffset",
+          "type": "u64"
+        },
+        {
+          "name": "nonce",
+          "type": "u128"
+        },
+        {
+          "name": "order",
+          "type": {
+            "array": [
+              {
+                "array": [
+                  "u8",
+                  32
+                ]
+              },
+              6
+            ]
+          }
+        }
+      ]
+    },
+    {
+      "name": "executeSession",
+      "docs": [
+        "`execute` signed by the owner's session key instead of the owner (see `open_session`).",
+        "",
+        "Replay protection: the order's nonce must be the session key's tag (its first 8 bytes) in the high 64 bits and",
+        "a sequence above every earlier one in the low 64 bits. A stolen session key could otherwise resend ciphertexts",
+        "from the owner's public history (it cannot make new ones without the viewing key). The rising sequence also",
+        "keeps nonces unique under the owner's encryption key, across all of their accounts."
+      ],
+      "discriminator": [
+        177,
+        135,
+        216,
+        124,
+        107,
+        84,
+        24,
+        53
+      ],
+      "accounts": [
+        {
+          "name": "sessionKey",
+          "writable": true,
+          "signer": true
+        },
+        {
+          "name": "session",
+          "writable": true,
+          "pda": {
+            "seeds": [
+              {
+                "kind": "const",
+                "value": [
+                  100,
+                  97,
+                  114,
+                  107,
+                  95,
+                  115,
+                  101,
+                  115,
+                  115,
+                  105,
+                  111,
+                  110
+                ]
+              },
+              {
+                "kind": "account",
+                "path": "account.owner",
+                "account": "darkAccount"
+              }
+            ]
+          }
         },
         {
           "name": "config",
@@ -1155,6 +1410,88 @@ export type ShroudDark = {
       ]
     },
     {
+      "name": "openSession",
+      "docs": [
+        "Authorizes `session_key`, a key held in the owner's browser (it signs too), to send `execute_session` orders",
+        "(trades, triggers, closes) on all of the owner's dark accounts for `ttl_slots`, at most `order_budget` of them and",
+        "one per slot. It cannot open accounts, deposit, withdraw or claim: funds only ever leave to the owner's own token",
+        "account. `top_up_lamports` pays the key's fees (zero skips the transfer). Replaces any current session; the same",
+        "key keeps its nonce sequence and rate limit."
+      ],
+      "discriminator": [
+        130,
+        54,
+        124,
+        7,
+        236,
+        20,
+        104,
+        104
+      ],
+      "accounts": [
+        {
+          "name": "owner",
+          "writable": true,
+          "signer": true
+        },
+        {
+          "name": "session",
+          "writable": true,
+          "pda": {
+            "seeds": [
+              {
+                "kind": "const",
+                "value": [
+                  100,
+                  97,
+                  114,
+                  107,
+                  95,
+                  115,
+                  101,
+                  115,
+                  115,
+                  105,
+                  111,
+                  110
+                ]
+              },
+              {
+                "kind": "account",
+                "path": "owner"
+              }
+            ]
+          }
+        },
+        {
+          "name": "sessionKey",
+          "docs": [
+            "Signs to prove the browser holds it; a plain system account, so it can only pay fees."
+          ],
+          "writable": true,
+          "signer": true
+        },
+        {
+          "name": "systemProgram",
+          "address": "11111111111111111111111111111111"
+        }
+      ],
+      "args": [
+        {
+          "name": "ttlSlots",
+          "type": "u64"
+        },
+        {
+          "name": "topUpLamports",
+          "type": "u64"
+        },
+        {
+          "name": "orderBudget",
+          "type": "u32"
+        }
+      ]
+    },
+    {
       "name": "seedVault",
       "docs": [
         "Admin: the house's capital in the vault, which pays traders' profits."
@@ -1462,6 +1799,19 @@ export type ShroudDark = {
         153,
         235
       ]
+    },
+    {
+      "name": "darkSession",
+      "discriminator": [
+        213,
+        52,
+        137,
+        104,
+        220,
+        51,
+        120,
+        251
+      ]
     }
   ],
   "events": [
@@ -1598,6 +1948,36 @@ export type ShroudDark = {
       "code": 6015,
       "name": "nothingToClaim",
       "msg": "No approved withdrawal to claim"
+    },
+    {
+      "code": 6016,
+      "name": "sessionExpired",
+      "msg": "The session has expired"
+    },
+    {
+      "code": 6017,
+      "name": "sessionUnderfunded",
+      "msg": "The session key needs more SOL for fees"
+    },
+    {
+      "code": 6018,
+      "name": "invalidSessionKey",
+      "msg": "The session key must be an empty system account that signs"
+    },
+    {
+      "code": 6019,
+      "name": "sessionRateLimited",
+      "msg": "One session order per slot"
+    },
+    {
+      "code": 6020,
+      "name": "sessionBudgetExhausted",
+      "msg": "The session's order budget is used up"
+    },
+    {
+      "code": 6021,
+      "name": "staleSessionNonce",
+      "msg": "Session order nonce is stale or not from this session"
     }
   ],
   "types": [
@@ -2316,6 +2696,48 @@ export type ShroudDark = {
           {
             "name": "slot",
             "type": "u64"
+          }
+        ]
+      }
+    },
+    {
+      "name": "darkSession",
+      "docs": [
+        "An owner's order session: `key` may send `execute_session` for the owner's accounts until `expires_slot`."
+      ],
+      "type": {
+        "kind": "struct",
+        "fields": [
+          {
+            "name": "owner",
+            "type": "pubkey"
+          },
+          {
+            "name": "key",
+            "type": "pubkey"
+          },
+          {
+            "name": "expiresSlot",
+            "type": "u64"
+          },
+          {
+            "name": "seq",
+            "docs": [
+              "The last order nonce's sequence (see `execute_session`)."
+            ],
+            "type": "u64"
+          },
+          {
+            "name": "nextOrderSlot",
+            "type": "u64"
+          },
+          {
+            "name": "ordersLeft",
+            "type": "u32"
+          },
+          {
+            "name": "bump",
+            "type": "u8"
           }
         ]
       }

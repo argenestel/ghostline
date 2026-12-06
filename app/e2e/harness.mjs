@@ -121,5 +121,5 @@ export async function start() {
     if (errors.length) console.log(`Page errors:\n  ${errors.join('\n  ')}`)
     process.exitCode = failed || errors.length ? 1 : 0
   }
-  return { page, keypair, step, connectWallet, finish }
+  return { page, keypair, step, connectWallet, finish, signatures: () => stats.signatures }
 }

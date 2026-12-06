@@ -15,8 +15,10 @@ export const ago = (time: number) => {
 }
 
 function programError(error: unknown) {
-  const detail = error as { error?: { errorMessage?: string }; message?: string; logs?: string[]; transactionLogs?: string[] }
+  const detail = error as { error?: { errorMessage?: string }; msg?: string; message?: string; logs?: string[]; transactionLogs?: string[] }
   if (detail?.error?.errorMessage) return detail.error.errorMessage
+  // A ProgramError from a transaction that failed on-chain after simulation: no logs, only the message.
+  if (detail?.msg) return detail.msg
   return [...(detail?.logs ?? []), ...(detail?.transactionLogs ?? []), detail?.message ?? '']
     .map((line) => /Error Message: ([^\n]*)/.exec(line)?.[1]).find(Boolean)
 }

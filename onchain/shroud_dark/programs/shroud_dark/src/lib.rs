@@ -4,6 +4,7 @@
 //! copy encrypted to the owner. Prices come from the `paper_perps` market accounts. Collateral is one devnet dUSDC mint
 //! held in a single vault; deposits are credited by the next computation, withdrawals pay out in the callback.
 use anchor_lang::prelude::*;
+use anchor_lang::system_program;
 use anchor_spl::token::{self, Mint, MintTo, Token, TokenAccount, Transfer};
 use arcium_anchor::prelude::*;
 use arcium_client::idl::arcium::types::{CallbackAccount, CircuitSource, OffChainCircuitSource};
@@ -28,6 +29,16 @@ const USDC: u64 = 1_000_000;
 const FAUCET_MAX: u64 = 10_000 * USDC;
 const DEFAULT_CHECK_COOLDOWN_SLOTS: u64 = 50;
 const DEFAULT_PENDING_TIMEOUT_SLOTS: u64 = 300;
+pub const SESSION_SEED: &[u8] = b"dark_session";
+/// Sessions last at most about 24 h (400 ms slots).
+pub const MAX_SESSION_TTL_SLOTS: u64 = 216_000;
+pub const MIN_SESSION_TTL_SLOTS: u64 = 150;
+/// The most SOL one `open_session` moves to the session key (for its fees): 0.1 SOL.
+pub const MAX_SESSION_TOP_UP_LAMPORTS: u64 = 100_000_000;
+/// A topped-up session key keeps at least this much above its rent minimum: one computation's fees.
+pub const SESSION_FEE_RESERVE_LAMPORTS: u64 = 4_000_000;
+/// The most orders one session may send (the owner sets the budget, up to this).
+pub const MAX_SESSION_ORDERS: u32 = 1_000;
 const ASSOCIATED_TOKEN_PROGRAM: Pubkey = pubkey!("ATokenGPvbdGVxr1b2hvZbsiqW5xWH25efTNsLJA8knL");
 
 /// The owner's associated token account for `mint`: payouts go only there, so a closed one can always be recreated.
@@ -90,6 +101,41 @@ fn price_args(mut args: ArgBuilder, prices: &Prices, credit: u64, fresh: bool) -
         args = args.plaintext_u64(spread);
     }
     args.plaintext_u64(credit).plaintext_bool(fresh)
+}
+
+/// Queues the execute circuit for `$ctx.accounts.account`: the same computation whether the owner or a session key
+/// signs (only the payer differs).
+macro_rules! queue_order {
+    ($ctx:ident, $offset:ident, $nonce:ident, $order:ident) => {{
+        let now = Clock::get()?.slot;
+        let key = $ctx.accounts.account.key();
+        let prices = read_prices(&$ctx.accounts.config, $ctx.remaining_accounts, now)?;
+        let account = &mut $ctx.accounts.account;
+        account.begin(PENDING_EXECUTE, $offset, now)?;
+        let [kind, market, is_long, lots, stop, take] = $order;
+        let args = state_args(account, key)
+            .x25519_pubkey(account.x25519)
+            .plaintext_u128($nonce)
+            .encrypted_u8(kind)
+            .encrypted_u8(market)
+            .encrypted_bool(is_long)
+            .encrypted_u64(lots)
+            .encrypted_u64(stop)
+            .encrypted_u64(take);
+        let args = price_args(args, &prices, account.pending_credit, !account.initialized).build();
+        let callback = [CallbackAccount { pubkey: key, is_writable: true }];
+        queue_computation(
+            $ctx.accounts,
+            $offset,
+            args,
+            vec![DarkExecuteV2Callback::callback_ix($offset, &$ctx.accounts.mxe_account, &callback)?],
+            1,
+            0,
+            0,
+        )?;
+        emit!(DarkRequest { account: key, kind: PENDING_EXECUTE, slot: now });
+        Ok(())
+    }};
 }
 
 #[arcium_program]
@@ -202,33 +248,99 @@ pub mod shroud_dark {
         nonce: u128,
         order: [[u8; 32]; 6],
     ) -> Result<()> {
+        queue_order!(ctx, computation_offset, nonce, order)
+    }
+
+    /// `execute` signed by the owner's session key instead of the owner (see `open_session`).
+    ///
+    /// Replay protection: the order's nonce must be the session key's tag (its first 8 bytes) in the high 64 bits and
+    /// a sequence above every earlier one in the low 64 bits. A stolen session key could otherwise resend ciphertexts
+    /// from the owner's public history (it cannot make new ones without the viewing key). The rising sequence also
+    /// keeps nonces unique under the owner's encryption key, across all of their accounts.
+    pub fn execute_session(
+        ctx: Context<ExecuteSession>,
+        computation_offset: u64,
+        nonce: u128,
+        order: [[u8; 32]; 6],
+    ) -> Result<()> {
         let now = Clock::get()?.slot;
-        let key = ctx.accounts.account.key();
-        let prices = read_prices(&ctx.accounts.config, ctx.remaining_accounts, now)?;
-        let account = &mut ctx.accounts.account;
-        account.begin(PENDING_EXECUTE, computation_offset, now)?;
-        let [kind, market, is_long, lots, stop, take] = order;
-        let args = state_args(account, key)
-            .x25519_pubkey(account.x25519)
-            .plaintext_u128(nonce)
-            .encrypted_u8(kind)
-            .encrypted_u8(market)
-            .encrypted_bool(is_long)
-            .encrypted_u64(lots)
-            .encrypted_u64(stop)
-            .encrypted_u64(take);
-        let args = price_args(args, &prices, account.pending_credit, !account.initialized).build();
-        let callback = [CallbackAccount { pubkey: key, is_writable: true }];
-        queue_computation(
-            ctx.accounts,
-            computation_offset,
-            args,
-            vec![DarkExecuteV2Callback::callback_ix(computation_offset, &ctx.accounts.mxe_account, &callback)?],
-            1,
-            0,
-            0,
-        )?;
-        emit!(DarkRequest { account: key, kind: PENDING_EXECUTE, slot: now });
+        let session = &mut ctx.accounts.session;
+        require!(now < session.expires_slot, ErrorCode::SessionExpired);
+        require!(now >= session.next_order_slot, ErrorCode::SessionRateLimited);
+        require!(session.orders_left > 0, ErrorCode::SessionBudgetExhausted);
+        let seq = nonce as u64;
+        require!((nonce >> 64) as u64 == session_tag(&session.key) && seq > session.seq, ErrorCode::StaleSessionNonce);
+        session.seq = seq;
+        session.orders_left -= 1;
+        session.next_order_slot = now.saturating_add(1);
+        queue_order!(ctx, computation_offset, nonce, order)
+    }
+
+    /// Authorizes `session_key`, a key held in the owner's browser (it signs too), to send `execute_session` orders
+    /// (trades, triggers, closes) on all of the owner's dark accounts for `ttl_slots`, at most `order_budget` of them and
+    /// one per slot. It cannot open accounts, deposit, withdraw or claim: funds only ever leave to the owner's own token
+    /// account. `top_up_lamports` pays the key's fees (zero skips the transfer). Replaces any current session; the same
+    /// key keeps its nonce sequence and rate limit.
+    pub fn open_session(ctx: Context<OpenSession>, ttl_slots: u64, top_up_lamports: u64, order_budget: u32) -> Result<()> {
+        require!((MIN_SESSION_TTL_SLOTS..=MAX_SESSION_TTL_SLOTS).contains(&ttl_slots), ErrorCode::InvalidParams);
+        require!(top_up_lamports <= MAX_SESSION_TOP_UP_LAMPORTS, ErrorCode::InvalidParams);
+        require!((1..=MAX_SESSION_ORDERS).contains(&order_budget), ErrorCode::InvalidParams);
+        let now = Clock::get()?.slot;
+        if top_up_lamports > 0 {
+            system_program::transfer(
+                CpiContext::new(
+                    ctx.accounts.system_program.key(),
+                    system_program::Transfer {
+                        from: ctx.accounts.owner.to_account_info(),
+                        to: ctx.accounts.session_key.to_account_info(),
+                    },
+                ),
+                top_up_lamports,
+            )?;
+            require!(
+                ctx.accounts.session_key.lamports()
+                    >= Rent::get()?.minimum_balance(0).saturating_add(SESSION_FEE_RESERVE_LAMPORTS),
+                ErrorCode::SessionUnderfunded
+            );
+        }
+        let key = ctx.accounts.session_key.key();
+        let session = &ctx.accounts.session;
+        // A new key starts a new nonce space (its own tag); the same key must never restart its sequence.
+        let seq = if session.key == key { session.seq } else { 0 };
+        let next_order_slot = session.next_order_slot;
+        ctx.accounts.session.set_inner(DarkSession {
+            owner: ctx.accounts.owner.key(),
+            key,
+            expires_slot: now.checked_add(ttl_slots).ok_or(ErrorCode::MathOverflow)?,
+            seq,
+            next_order_slot,
+            orders_left: order_budget,
+            bump: ctx.bumps.session,
+        });
+        Ok(())
+    }
+
+    /// The owner can end the session any time; anyone can once it expired. The rent returns to the owner. If the
+    /// session key signs too, its SOL goes back to the owner in the same instruction.
+    pub fn close_session(ctx: Context<CloseSession>) -> Result<()> {
+        require!(
+            ctx.accounts.caller.key() == ctx.accounts.owner.key()
+                || Clock::get()?.slot >= ctx.accounts.session.expires_slot,
+            ErrorCode::Unauthorized
+        );
+        if let (Some(key), Some(system)) = (&ctx.accounts.session_key, &ctx.accounts.system_program) {
+            require_keys_eq!(key.key(), ctx.accounts.session.key, ErrorCode::InvalidSessionKey);
+            let lamports = key.lamports();
+            if lamports > 0 {
+                system_program::transfer(
+                    CpiContext::new(
+                        system.key(),
+                        system_program::Transfer { from: key.to_account_info(), to: ctx.accounts.owner.to_account_info() },
+                    ),
+                    lamports,
+                )?;
+            }
+        }
         Ok(())
     }
 
@@ -408,6 +520,26 @@ pub struct DarkConfig {
     pub bump: u8,
     pub mint_bump: u8,
     pub vault_bump: u8,
+}
+
+/// An owner's order session: `key` may send `execute_session` for the owner's accounts until `expires_slot`.
+#[account]
+#[derive(InitSpace)]
+pub struct DarkSession {
+    pub owner: Pubkey,
+    pub key: Pubkey,
+    pub expires_slot: u64,
+    /// The last order nonce's sequence (see `execute_session`).
+    pub seq: u64,
+    pub next_order_slot: u64,
+    pub orders_left: u32,
+    pub bump: u8,
+}
+
+/// The high 64 bits a session order's nonce must carry: the session key's first 8 bytes.
+fn session_tag(key: &Pubkey) -> u64 {
+    let bytes = key.to_bytes();
+    u64::from_le_bytes([bytes[0], bytes[1], bytes[2], bytes[3], bytes[4], bytes[5], bytes[6], bytes[7]])
 }
 
 /// `state` must stay first: the Arx nodes read it at `STATE_OFFSET`.
@@ -621,6 +753,73 @@ pub struct Execute<'info> {
     pub clock_account: Box<Account<'info, ClockAccount>>,
     pub system_program: Program<'info, System>,
     pub arcium_program: Program<'info, Arcium>,
+}
+
+#[queue_computation_accounts("dark_execute_v2", session_key)]
+#[derive(Accounts)]
+#[instruction(computation_offset: u64)]
+pub struct ExecuteSession<'info> {
+    #[account(mut)]
+    pub session_key: Signer<'info>,
+    #[account(mut, seeds = [SESSION_SEED, account.owner.as_ref()], bump = session.bump,
+        constraint = session.key == session_key.key() @ ErrorCode::Unauthorized)]
+    pub session: Box<Account<'info, DarkSession>>,
+    #[account(seeds = [CONFIG_SEED], bump = config.bump)]
+    pub config: Box<Account<'info, DarkConfig>>,
+    #[account(mut)]
+    pub account: Box<Account<'info, DarkAccount>>,
+    #[account(mut, seeds = [&SIGN_PDA_SEED], bump = sign_pda_account.bump, address = derive_sign_pda!())]
+    pub sign_pda_account: Account<'info, ArciumSignerAccount>,
+    #[account(address = derive_mxe_pda!())]
+    pub mxe_account: Box<Account<'info, MXEAccount>>,
+    /// CHECK: Validated by the Arcium program.
+    #[account(mut, address = derive_mempool_pda!(mxe_account))]
+    pub mempool_account: UncheckedAccount<'info>,
+    /// CHECK: Validated by the Arcium program.
+    #[account(mut, address = derive_execpool_pda!(mxe_account))]
+    pub executing_pool: UncheckedAccount<'info>,
+    /// CHECK: Arcium initializes the computation account here.
+    #[account(mut, address = derive_comp_pda!(computation_offset, mxe_account))]
+    pub computation_account: UncheckedAccount<'info>,
+    #[account(address = derive_comp_def_pda!(COMP_DEF_OFFSET_EXECUTE))]
+    pub comp_def_account: Box<Account<'info, ComputationDefinitionAccount>>,
+    #[account(mut, address = derive_cluster_pda!(mxe_account))]
+    pub cluster_account: Box<Account<'info, Cluster>>,
+    #[account(mut, address = ARCIUM_FEE_POOL_ACCOUNT_ADDRESS)]
+    pub pool_account: Box<Account<'info, FeePool>>,
+    #[account(mut, address = ARCIUM_CLOCK_ACCOUNT_ADDRESS)]
+    pub clock_account: Box<Account<'info, ClockAccount>>,
+    pub system_program: Program<'info, System>,
+    pub arcium_program: Program<'info, Arcium>,
+}
+
+#[derive(Accounts)]
+pub struct OpenSession<'info> {
+    #[account(mut)]
+    pub owner: Signer<'info>,
+    #[account(init_if_needed, payer = owner, space = 8 + DarkSession::INIT_SPACE,
+        seeds = [SESSION_SEED, owner.key().as_ref()], bump)]
+    pub session: Account<'info, DarkSession>,
+    /// Signs to prove the browser holds it; a plain system account, so it can only pay fees.
+    #[account(mut, owner = system_program::ID @ ErrorCode::InvalidSessionKey,
+        constraint = session_key.data_is_empty() @ ErrorCode::InvalidSessionKey)]
+    pub session_key: Signer<'info>,
+    pub system_program: Program<'info, System>,
+}
+
+#[derive(Accounts)]
+pub struct CloseSession<'info> {
+    #[account(mut, close = owner, seeds = [SESSION_SEED, owner.key().as_ref()], bump = session.bump,
+        has_one = owner @ ErrorCode::Unauthorized)]
+    pub session: Account<'info, DarkSession>,
+    /// CHECK: The session's owner, checked by `has_one`; receives the rent.
+    #[account(mut)]
+    pub owner: UncheckedAccount<'info>,
+    pub caller: Signer<'info>,
+    /// Optional: when the session key signs, its SOL returns to the owner.
+    #[account(mut)]
+    pub session_key: Option<Signer<'info>>,
+    pub system_program: Option<Program<'info, System>>,
 }
 
 #[queue_computation_accounts("dark_check_v2", payer)]
@@ -856,4 +1055,16 @@ pub enum ErrorCode {
     UnclaimedPayout,
     #[msg("No approved withdrawal to claim")]
     NothingToClaim,
+    #[msg("The session has expired")]
+    SessionExpired,
+    #[msg("The session key needs more SOL for fees")]
+    SessionUnderfunded,
+    #[msg("The session key must be an empty system account that signs")]
+    InvalidSessionKey,
+    #[msg("One session order per slot")]
+    SessionRateLimited,
+    #[msg("The session's order budget is used up")]
+    SessionBudgetExhausted,
+    #[msg("Session order nonce is stale or not from this session")]
+    StaleSessionNonce,
 }

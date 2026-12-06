@@ -65,7 +65,7 @@ Later:
 - [x] Hidden mode inside the trade terminal (replaces the separate `#dark` page, which now redirects): Standard / Hidden switch on the order ticket, auto-picked hidden account per market, post-order leverage and liquidation, Hidden tab in the bottom panel and phone Positions, decrypted levels on the chart in hidden mode only, own side state (nothing hidden goes to storage, URLs or analytics)
 - [x] `pnpm e2e:dark` on devnet; devnet smoke script (`onchain/shroud_dark/scripts/smoke.ts`); 5–7 s per computation
 - [ ] Localnet `arcium test` (blocked: host ufw drops Docker bridge → validator; needs `ufw allow from 172.20.0.0/16 to any port 8899:8900`)
-- [ ] Session key so orders do not need a wallet prompt each time (owner-delegated signer)
+- [x] One-click hidden orders: `open_session` authorizes a browser-held key (it co-signs, 24 h max, funded for fees in the same instruction) to send `execute_session` on all of the owner's hidden accounts; it cannot open, deposit, withdraw or claim; owner closes any time, anyone after expiry; Turn off returns the key's SOL (devnet test `scripts/session.ts`, e2e checks zero wallet signatures)
 - [ ] Per-epoch aggregate open interest and solvency proofs; batching to blur request timing; cross-margin across markets
 
 ## P5: Mainnet path (see shroud-mainnet-plan)

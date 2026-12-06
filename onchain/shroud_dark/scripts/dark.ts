@@ -87,12 +87,19 @@ export function marketAccounts(markets: PublicKey[], count: number) {
   return markets.slice(0, count).map((pubkey) => ({ pubkey, isSigner: false, isWritable: false }));
 }
 
+/** A session order's nonce: the sequence (little-endian) in the low 8 bytes, the session key's first 8 bytes above. */
+export function sessionNonce(key: PublicKey, seq: bigint) {
+  const bytes = new Uint8Array(16);
+  new DataView(bytes.buffer).setBigUint64(0, seq, true);
+  bytes.set(key.toBytes().slice(0, 8), 8);
+  return bytes;
+}
+
 export type Order = { kind: number; market: number; isLong: boolean; lots: bigint; stop: bigint; take: bigint };
 
 /** Encrypts an order with the owner's x25519 secret; returns the nonce and the six ciphertexts. */
-export function encryptOrder(secret: Uint8Array, mxeKey: Uint8Array, order: Order) {
+export function encryptOrder(secret: Uint8Array, mxeKey: Uint8Array, order: Order, nonce: Uint8Array = randomBytes(16)) {
   const cipher = new RescueCipher(x25519.getSharedSecret(secret, mxeKey));
-  const nonce = randomBytes(16);
   const ciphertexts = cipher.encrypt(
     [BigInt(order.kind), BigInt(order.market), BigInt(order.isLong), order.lots, order.stop, order.take],
     nonce,

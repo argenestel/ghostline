@@ -1,14 +1,19 @@
 import { useCallback, useEffect, useMemo, useRef, useState } from 'react'
 import { useAnchorWallet, useWallet } from '@solana/wallet-adapter-react'
 import { Program } from '@anchor-lang/core'
-import type { PublicKey } from '@solana/web3.js'
+import { Keypair, LAMPORTS_PER_SOL, SystemProgram, Transaction, type PublicKey } from '@solana/web3.js'
 import { errText } from '../format'
 import { notifications } from '../notifications'
-import { connection, makeWalletProvider, readonlyProvider } from '../wallet'
+import { connection, makeKeeperProvider, makeWalletProvider, readonlyProvider } from '../wallet'
+import {
+  DARK_SESSION_FALLBACK, DARK_SESSION_LOW_SOL, DARK_SESSION_MIN_SOL, DARK_SESSION_ORDER_BUDGET, DARK_SESSION_TOP_UP_SOL,
+  DARK_SESSION_TTL_SLOTS, errorDetail, forgetDarkSessionKey, loadDarkSessionKey, saveDarkSessionKey,
+} from '../darkSession'
+import { SLOT_MS } from '../oneClick'
 import venueIdl from '../idl/paper_perps.json'
 import type { PaperPerps } from '../idl/paper_perps'
 import {
-  ACCOUNT_SLOTS, darkAccountAddress, darkConfig, darkConfigured, darkProgram, darkTokenAccount, decryptView, deriveViewingKey,
+  ACCOUNT_SLOTS, darkAccountAddress, darkConfig, darkSessionAddress, darkConfigured, darkProgram, darkTokenAccount, decryptView, deriveViewingKey,
   DarkClient, ownsKey, type DarkAccountState, type DarkOrder, type DarkSettings,
 } from '../dark'
 import { isRejection, STATUS_TEXT, type DarkView } from '../darkMath'
@@ -66,10 +71,17 @@ export function useDark(active = true) {
     [ownerKey, unlocked],
   )
   const setSecret = (key: Uint8Array | null) => { if (ownerKey) setUnlocked({ owner: ownerKey, key }) }
-  const [loaded, setLoaded] = useState<{ owner: string; slots: DarkSlot[]; tokens: bigint } | null>(null)
+  const [loaded, setLoaded] = useState<{ owner: string; slots: DarkSlot[]; tokens: bigint; session: Session } | null>(null)
   const current = ownerKey && loaded?.owner === ownerKey ? loaded : null
   const slots = current?.slots ?? null
   const tokens = current?.tokens ?? null
+  // One-click: the session key this browser holds for the wallet (bumped when it changes).
+  const [keyVersion, setKeyVersion] = useState(0)
+  const sessionKey = useMemo(
+    () => (owner ? loadDarkSessionKey(owner) : null),
+    // eslint-disable-next-line react-hooks/exhaustive-deps
+    [ownerKey, keyVersion],
+  )
   const [settings, setSettings] = useState<DarkSettings | null>(null)
   const [prices, setPrices] = useState<DarkPrice[] | null>(null)
   const [busy, setBusy] = useState<string | null>(null)
@@ -104,9 +116,12 @@ export function useDark(active = true) {
           return
         }
         const addresses = Array.from({ length: ACCOUNT_SLOTS }, (_, index) => darkAccountAddress(owner, index))
-        const [states, balance] = await Promise.all([
+        const [states, balance, session, sessionLamports] = await Promise.all([
           program.account.darkAccount.fetchMultiple(addresses, 'confirmed'),
           connection.getTokenAccountBalance(darkTokenAccount(owner), 'confirmed').then((r) => BigInt(r.value.amount), () => 0n),
+          // Not caught: a failed read keeps the last snapshot rather than showing the session as gone.
+          program.account.darkSession.fetchNullable(darkSessionAddress(owner), 'confirmed'),
+          sessionKey ? connection.getBalance(sessionKey.publicKey, 'confirmed') : Promise.resolve(0),
         ])
         const timeout = config.pendingTimeoutSlots.toNumber()
         const next = await Promise.all(states.map(async (state, index): Promise<DarkSlot> => {
@@ -123,7 +138,13 @@ export function useDark(active = true) {
         // A slower, older poll must not overwrite a newer one.
         if (!live || request !== generation.current) return
         setPrices(nextPrices)
-        setLoaded({ owner: owner.toBase58(), slots: next, tokens: balance })
+        setLoaded({
+          owner: owner.toBase58(), slots: next, tokens: balance,
+          session: {
+            key: session?.key ?? null, expiresSlot: session?.expiresSlot.toNumber() ?? 0, slot, lamports: sessionLamports,
+            seq: session ? BigInt(session.seq.toString()) : 0n, ordersLeft: session?.ordersLeft ?? 0,
+          },
+        })
         setError(null)
         for (const item of next) announce(item)
       } catch (e) {
@@ -134,7 +155,7 @@ export function useDark(active = true) {
     const timer = setInterval(load, pending || awaiting.current.byIndex.size ? 2_500 : active ? 10_000 : 20_000)
     return () => { live = false; clearInterval(timer) }
     // eslint-disable-next-line react-hooks/exhaustive-deps
-  }, [ownerKey, provider, secret, pending, tick, settings, active])
+  }, [ownerKey, provider, secret, pending, tick, settings, active, sessionKey])
 
   /** Toasts the result of a computation this browser queued, once its callback lands. */
   function announce(slot: DarkSlot) {
@@ -185,7 +206,7 @@ export function useDark(active = true) {
         result = await action()
       } catch (e) {
         // The keeper's periodic check holds the account for a few seconds: wait for it, then send once more.
-        if (index === undefined || !/Another computation for this account is pending|\bPending\b/.test(errText(e))) throw e
+        if (index === undefined || !/Another computation for this account is pending|\bPending\b/.test(errorDetail(e))) throw e
         setBusy(`${label}: waiting for a keeper check to finish`)
         if (!await waitIdle(index)) throw e
         updates = await before()
@@ -196,19 +217,134 @@ export function useDark(active = true) {
       } else {
         notifications.show({ title: label, message: 'Confirmed', color: 'long' })
       }
-      refresh()
       return result
     } catch (e) {
-      notifications.show({ title: label, message: errText(e), color: 'short', autoClose: 8000 })
+      notifications.show({ title: label, message: errText(e) || 'The transaction failed.', color: 'short', autoClose: 8000 })
       return null
     } finally {
       running.current = false
       setBusy(null)
+      // Also after a failure: part of an action (e.g. closing a session before a sweep) may have landed.
+      refresh()
     }
   }
 
   const markets = settings ? settings.markets.slice(0, settings.marketCount) : null
   const client = wallet && markets ? new DarkClient(provider, markets) : null
+
+  // One-click hidden orders: usable while the on-chain session names this browser's key, is unexpired, and the key can
+  // pay for an order. Anything else goes through the wallet.
+  const session = current?.session ?? null
+  const sessionActive = !!sessionKey && !!session?.key && session.key.equals(sessionKey.publicKey) && session.slot < session.expiresSlot
+  const sessionUsable = sessionActive && session.lamports >= DARK_SESSION_MIN_SOL * LAMPORTS_PER_SOL && session.ordersLeft > 0
+    && session.seq < 0xffff_ffff_ffff_ffffn
+  const topUpLamports = Math.round(DARK_SESSION_TOP_UP_SOL * LAMPORTS_PER_SOL)
+  const keyLamports = session?.lamports ?? 0
+  // A key this browser still holds whose session ended (expired, closed, or replaced elsewhere): offer to recover it.
+  const sessionStale = !!sessionKey && !!session && !sessionActive
+  const budgetGone = sessionActive && session.ordersLeft === 0
+  const oneClick = {
+    available: darkConfigured && !!client,
+    active: sessionActive,
+    stale: sessionStale,
+    usable: sessionUsable,
+    hoursLeft: sessionActive ? Math.max(0, (session.expiresSlot - session.slot) * SLOT_MS / 3_600_000) : 0,
+    sol: sessionKey ? keyLamports / LAMPORTS_PER_SOL : 0,
+    ordersLeft: sessionActive ? session.ordersLeft : 0,
+    /** Worth a top-up: little SOL left on the key, or the order budget used up. */
+    low: sessionActive && (keyLamports < DARK_SESSION_LOW_SOL * LAMPORTS_PER_SOL || budgetGone),
+    /** Too little SOL on the key for an order: orders use the wallet until a top-up. */
+    empty: sessionActive && keyLamports < DARK_SESSION_MIN_SOL * LAMPORTS_PER_SOL,
+    budgetGone,
+    /** SOL the wallet needs to turn it on or top up: the transfer, plus rent and fees. */
+    cost: DARK_SESSION_TOP_UP_SOL + 0.003,
+    /**
+     * One wallet approval: a new key in this browser, authorized for 24 h and funded for about 10 orders. An old key's
+     * SOL comes back first (signed by that key, no prompt); if that fails nothing changes. The new key is kept even if
+     * the approval fails (it may have landed late): an empty one is dropped by the next poll.
+     */
+    enable: async () => {
+      if (!client || !owner) return
+      await run('Turn on one-click', async () => {
+        if (sessionKey) await sweep(sessionKey, owner)
+        const key = Keypair.generate()
+        try { saveDarkSessionKey(owner, key) } catch { throw new Error('This browser cannot store the session key.') }
+        fresh.current = { key: key.publicKey.toBase58(), at: Date.now() }
+        localSeq.current = 0n
+        setKeyVersion((v) => v + 1)
+        return client.openSession(key, DARK_SESSION_TTL_SLOTS, topUpLamports, DARK_SESSION_ORDER_BUDGET)
+      })
+    },
+    /** Renews the session for 24 h, resets its order budget and adds fees: only while the session is this key's. */
+    topUp: async () => {
+      if (!client || !owner || !sessionKey) return
+      await run('Top up one-click', async () => {
+        const onChain = await client.program.account.darkSession.fetchNullable(darkSessionAddress(owner), 'confirmed')
+        // A closed session's key must not be reused: its order sequence would restart.
+        if (!onChain?.key.equals(sessionKey.publicKey)) throw new Error('The session ended. Turn one-click on again.')
+        return client.openSession(sessionKey, DARK_SESSION_TTL_SLOTS, topUpLamports, DARK_SESSION_ORDER_BUDGET)
+      })
+    },
+    /**
+     * Ends this browser's session and returns its key's SOL in one instruction, then forgets the key. A session another
+     * device opened is left alone.
+     */
+    disable: async () => {
+      if (!client || !owner || !sessionKey) return
+      const key = sessionKey
+      const done = await run('Turn off one-click', async () => {
+        const onChain = await client.program.account.darkSession.fetchNullable(darkSessionAddress(owner), 'confirmed')
+        if (onChain?.key.equals(key.publicKey)) await client.closeSession(key)
+        await sweep(key, owner)
+        return true
+      })
+      if (done !== null) { forgetDarkSessionKey(owner); setKeyVersion((v) => v + 1) }
+    },
+    /** Returns the SOL of a key whose session ended (no wallet prompt: the key signs), then forgets it. */
+    recover: async () => {
+      if (!owner || !sessionKey) return
+      const key = sessionKey
+      const done = await run('Return session SOL', () => sweep(key, owner).then(() => true))
+      if (done !== null) { forgetDarkSessionKey(owner); setKeyVersion((v) => v + 1) }
+    },
+  }
+
+  // Drop a stored key that is empty and has no session (never one this tab made in the last two minutes: its
+  // approval may still land).
+  const fresh = useRef<{ key: string; at: number } | null>(null)
+  useEffect(() => {
+    if (!owner || !sessionKey || !sessionStale || keyLamports > 0 || busy) return
+    const recent = fresh.current?.key === sessionKey.publicKey.toBase58() && Date.now() - fresh.current.at < 120_000
+    if (recent) return
+    forgetDarkSessionKey(owner)
+    setKeyVersion((v) => v + 1)
+  }, [owner, sessionKey, sessionStale, keyLamports, busy])
+
+  // The highest session sequence this tab has sent; the next order goes above it and above the chain's.
+  const localSeq = useRef(0n)
+  /**
+   * The action for an order: with the session key when it can, else (or once the session refused it, also on the
+   * retry after a keeper check) with the wallet.
+   */
+  const orderAction = (c: DarkClient, s: Uint8Array, index: number, order: DarkOrder) => {
+    let viaWallet = !(sessionUsable && sessionKey)
+    return async () => {
+      if (!viaWallet && sessionKey && session) {
+        // Microseconds since the epoch: above anything sent earlier from any device, without reading the chain first.
+        const floor = BigInt(Date.now()) * 1000n
+        const seq = [floor, session.seq + 1n, localSeq.current + 1n].reduce((a, b) => (a > b ? a : b))
+        localSeq.current = seq
+        try {
+          return await c.executeSession(sessionKey, index, s, order, seq)
+        } catch (e) {
+          if (!DARK_SESSION_FALLBACK.test(errorDetail(e))) throw e
+          viaWallet = true
+          notifications.show({ title: 'One-click', message: 'The session could not send this order; confirm it in your wallet.', color: 'short' })
+        }
+      }
+      return c.execute(index, s, order)
+    }
+  }
 
   return {
     configured: darkConfigured,
@@ -222,6 +358,7 @@ export function useDark(active = true) {
     busy,
     error,
     refresh,
+    oneClick,
     unlock: async () => {
       if (!owner || !signMessage) {
         notifications.show({ title: 'Viewing key', message: 'This wallet cannot sign messages.', color: 'short' })
@@ -250,7 +387,7 @@ export function useDark(active = true) {
     faucet: (amount: bigint) => client ? run('Test dUSDC', () => client.faucet(amount)) : null,
     deposit: (index: number, amount: bigint) => client ? run('Deposit', () => client.deposit(index, amount)) : null,
     execute: (index: number, order: DarkOrder, label: string) =>
-      client && secret ? run(label, () => client.execute(index, secret, order), index) : null,
+      client && secret ? run(label, orderAction(client, secret, index, order), index) : null,
     check: (index: number) => client ? run('Check', () => client.check(index), index) : null,
     withdraw: (index: number, amount: bigint) => client ? run('Withdraw', () => client.withdraw(index, amount), index) : null,
     claim: (index: number) => client ? run('Claim withdrawal', () => client.claim(index)) : null,
@@ -258,3 +395,15 @@ export function useDark(active = true) {
   }
 }
 export type Dark = ReturnType<typeof useDark>
+
+type Session = { key: PublicKey | null; expiresSlot: number; slot: number; lamports: number; seq: bigint; ordersLeft: number }
+
+/** Returns a session key's SOL to the wallet (less the fee), signed by the key. */
+async function sweep(key: Keypair, owner: PublicKey) {
+  const lamports = await connection.getBalance(key.publicKey, 'confirmed')
+  const fee = 5_000
+  // Below the fee there is nothing to recover (and nothing lost).
+  if (lamports <= fee) return
+  await makeKeeperProvider(key).sendAndConfirm(new Transaction().add(
+    SystemProgram.transfer({ fromPubkey: key.publicKey, toPubkey: owner, lamports: lamports - fee })))
+}

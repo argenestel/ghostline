@@ -122,3 +122,25 @@ The operator's opt-in `dark` role is the keeper (`onchain/ghostline_mxe/scripts/
    account picked and the decrypted views are never written to storage, URLs or analytics, and locking the viewing key
    clears them. Decrypted levels are drawn on the chart only in hidden mode.
 5. Review, hardening, E2E.
+
+## One-click hidden orders (sessions)
+
+`open_session(ttl_slots, top_up_lamports)` (owner signs, and so does the session key, which must be an empty system
+account) records `DarkSession { owner, key, expires_slot }` at `["dark_session", owner]` and moves up to 0.1 SOL to the
+key for fees. `execute_session` queues exactly the computation `execute` does, signed and paid for by the key, for any
+of the owner's accounts until `expires_slot` (at most ~24 h). The key cannot open accounts, deposit, withdraw or claim, so
+funds only ever leave to the owner's own token account, and it cannot read positions (that takes the viewing key). The
+owner closes the session any time; anyone can close an expired one, and the rent returns to the owner. In the app the
+key lives in localStorage per wallet, orders fall back to the wallet once if the session refuses them, and Turn off
+closes the session and sweeps the key's SOL back. On-chain, a session links the key to the owner, which is no new
+information (every dark account names its owner). Each hidden order costs the key about 0.003 SOL (devnet).
+
+Limits on a session key: one order per slot; an owner-set order budget (the app uses 200, the program allows 1,000;
+a top-up resets it); and replay protection. Each session order's nonce must carry the key's tag (its first 8 bytes) in
+the high 64 bits and a sequence above every earlier one in the low 64 bits, so a stolen key cannot resend ciphertexts
+from the owner's public history, and nonces stay unique under the owner's encryption key. The app uses microseconds
+since the epoch as the sequence. A stolen key alone cannot build new orders (that takes the viewing key); with both,
+it can trade the owner's hidden accounts within the global caps until the owner closes the session. Not covered: an
+order whose transaction failed on-chain can be resent once, until the next session order. That order was one the owner
+already chose to send. There are no per-order size caps for sessions, because they would need a new circuit version.
+`close_session` takes the session key as an optional signer and returns its SOL to the owner in the same instruction.
