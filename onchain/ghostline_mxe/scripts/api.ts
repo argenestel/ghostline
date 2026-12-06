@@ -7,8 +7,12 @@
 //   GET /api/candles  ?market=SYM&tf=60|300|900|3600|14400&limit=N  OHLC from on-chain marks, volume from on-chain fills
 //   GET /api/trades   ?trader=WALLET&market=SYM|all&limit=N  fills (without trader: selected market's public tape)
 //   GET /api/bots     the labelled bot accounts
-//   GET /api/hidden   ?limit=N  Shroud Dark activity: when encrypted orders etc. happened (nothing else is public)
-//   GET /api/analytics  protocol totals: volume, estimated fees, liquidations, open interest, hidden-venue usage
+//   GET /api/hidden   ?limit=N&kind=all|order|open|deposit|withdraw|claim  Shroud Dark activity, newest first: when
+//                     encrypted orders etc. happened (nothing else is public). `kind=order` for an order tape.
+//   GET /api/analytics  protocol totals: volume, estimated fees, liquidations, open interest, hidden-venue usage.
+//                     Every `*7d` total covers the same window as `daily`: the last 7 UTC days, today included.
+//                     `openInterestUsd` is long plus short notional at each market's mark (the venue is the
+//                     counterparty of both sides), as in /api/stats `openInterest.long + short`.
 //   GET /api/health   mark ages and degraded services
 //   POST /api/event   browser usage and error events
 //   GET /api/funnel   ?days=14  anonymous daily counts and top browser errors
@@ -26,9 +30,10 @@ import { starterWallet, type Funding } from "./funding";
 import { createAnalytics, EventBodyError, eventIp, eventLimiter, parseEvent, readEvent } from "./analytics";
 import { aggregateHourly, fillStart, FOUR_HOURS, marketHealth, notional, tradeRows, traderKey, type Candle, type FillRec } from "./apiData";
 import { clientIp, readStarterWallet, StarterBodyTimeout } from "./starter";
-import { createHiddenIndex } from "./hiddenIndex";
+import { createHiddenIndex, HIDDEN_KINDS, type HiddenKind } from "./hiddenIndex";
+import { darkAccountAddress } from "../../shroud_dark/scripts/dark";
 
-const DARK_IDL = require("../../shroud_dark/target/idl/shroud_dark.json") as { address: string; accounts: { name: string; discriminator: number[] }[] };
+const DARK_IDL = require("../../shroud_dark/target/idl/shroud_dark.json") as anchor.Idl & { accounts: { name: string; discriminator: number[] }[] };
 
 /** `m` is the market symbol; records written before multi-market support have none and belong to SOL-PERP. */
 export type MarkRec = { t: number; price: number; m?: string };
@@ -375,23 +380,54 @@ export async function startApi(connection: Connection, opts: { port: number; dat
       .map((t) => ({ owner: t.authority, trader: t.address, name: "E2E test", strategy: "test" }))];
   }
 
-  // Shroud Dark: public activity (times and kinds only), hidden TVL and account count.
+  // Shroud Dark: public activity (times and kinds only), hidden TVL and account count. Hidden bots (dark-bots.json)
+  // are recognised by owner or by their dark account (index 0), at record time; records keep no wallet.
+  const darkId = new PublicKey(DARK_IDL.address);
+  let darkBotMemo: { owners: string[]; keys: Set<string> } | undefined;
+  const darkBotKeys = () => {
+    const owners = readJson<string[]>("dark-bots.json", (v) => (v.bots ?? []).map((b: { owner: string }) => b.owner), []);
+    if (darkBotMemo?.owners !== owners) {
+      const keys = new Set<string>();
+      for (const owner of owners) {
+        try { keys.add(owner); keys.add(darkAccountAddress(darkId, new PublicKey(owner), 0).toBase58()); } catch { /* not a key */ }
+      }
+      darkBotMemo = { owners, keys };
+    }
+    return darkBotMemo.keys;
+  };
   const hidden = createHiddenIndex({
-    connection, dataDir, darkId: new PublicKey(DARK_IDL.address), pace, log,
+    connection, dataDir, darkId, idl: DARK_IDL, pace, log,
     accountDiscriminator: DARK_IDL.accounts.find((a) => a.name === "DarkAccount")!.discriminator,
+    isBot: (keys) => { const bots = darkBotKeys(); return keys.some((k) => bots.has(k)); },
   });
-  const darkBotOwners = () => new Set(readJson<string[]>("dark-bots.json", (v) => (v.bots ?? []).map((b: { owner: string }) => b.owner), []));
 
-  /** Protocol totals for the analytics page. Fees are estimated from each market's current half-spread. */
+  /**
+   * Protocol totals for the analytics page, cached 15 s. Fees are estimated from each market's current half-spread.
+   * `*7d` totals cover the 7 UTC days of `daily` (today included); `*24h` values are the rolling last 24 hours.
+   * Bots are matched by trader account or owner (bots.json and test-wallets.json, like the rest of the API).
+   */
+  let analyticsCache: { at: number; body: ReturnType<typeof computeAnalytics> } | undefined;
   function protocolAnalytics() {
+    if (analyticsCache && Date.now() - analyticsCache.at < 15_000) return analyticsCache.body;
+    const body = computeAnalytics();
+    analyticsCache = { at: Date.now(), body };
+    return body;
+  }
+  function computeAnalytics() {
     const now = Date.now();
-    const bots = new Set(botRegistry().map((b) => b.trader));
-    const week = fills.slice(fillStart(fills, now - 7 * DAY));
+    const registry = botRegistry();
+    const botTraders = new Set(registry.map((b) => b.trader));
+    const botOwners = new Set([...registry.map((b) => b.owner), ...testWallets()]);
+    const ownerOf = new Map(traders.map((t) => [t.address, t.authority]));
+    const isBot = (trader: string) => botTraders.has(trader) || botOwners.has(ownerOf.get(trader) ?? "");
+    const today = Math.floor(now / DAY) * DAY;
+    const weekFrom = today - 6 * DAY;
+    const week = fills.slice(fillStart(fills, weekFrom));
+    const weekLiqs = liqs.filter((l) => l.t >= weekFrom);
     const spreadOf = (symbol?: string) => (symbol ? marketState.get(symbol)?.halfSpreadBps : undefined) ?? 0;
     const fee = (f: FillRec) => notional(f) * spreadOf(fillMarket(f)) / 10_000;
     const sum = (list: FillRec[], value: (f: FillRec) => number) => list.reduce((total, f) => total + value(f), 0);
-    const day = week.filter((f) => f.t >= now - DAY);
-    const today = Math.floor(now / DAY) * DAY;
+    const day = fills.slice(fillStart(fills, now - DAY));
     const daily = Array.from({ length: 7 }, (_, i) => {
       const start = today - (6 - i) * DAY;
       const list = week.filter((f) => f.t >= start && f.t < start + DAY);
@@ -401,7 +437,8 @@ export async function startApi(connection: Connection, opts: { port: number; dat
       const list = day.filter((f) => fillMarket(f) === symbol);
       const state = marketState.get(symbol);
       const mine = traders.filter((t) => t.m === symbol);
-      const oiLots = mine.reduce((total, t) => total + Math.abs(t.lots), 0) / 2;
+      // Long plus short: the venue is the counterparty, so sides do not net (same as /api/stats and the market bar).
+      const oiLots = mine.reduce((total, t) => total + Math.abs(t.lots), 0);
       return {
         symbol, listed: !!state, mark: state?.mark ?? null, halfSpreadBps: state?.halfSpreadBps ?? null,
         volume24h: sum(list, notional), fees24h: sum(list, fee), trades24h: list.length,
@@ -415,12 +452,13 @@ export async function startApi(connection: Connection, opts: { port: number; dat
         volume24h: sum(day, notional), volume7d: sum(week, notional),
         fees24h: sum(day, fee), fees7d: sum(week, fee),
         liquidationPenalties7d: sum(week, (f) => (f.fee ?? 0) / 1e6),
-        liquidations7d: liqs.filter((l) => l.t >= now - 7 * DAY).length,
-        badDebt7d: liqs.filter((l) => l.t >= now - 7 * DAY).reduce((total, l) => total + l.badDebt / 1e6, 0),
+        liquidations7d: weekLiqs.length,
+        badDebt7d: weekLiqs.reduce((total, l) => total + l.badDebt / 1e6, 0),
         trades24h: day.length, privateStopFills24h: day.filter((f) => f.via === "private-stop").length,
         traders24h: new Set(day.map((f) => f.trader)).size,
-        humanTraders24h: new Set(day.filter((f) => !bots.has(f.trader)).map((f) => f.trader)).size,
-        botVolumeShare24h: sum(day, notional) ? sum(day.filter((f) => bots.has(f.trader)), notional) / sum(day, notional) : 0,
+        humanTraders24h: new Set(day.filter((f) => !isBot(f.trader)).map((f) => f.trader)).size,
+        // null with no volume: there is no share to report.
+        botVolumeShare24h: sum(day, notional) ? sum(day.filter((f) => isBot(f.trader)), notional) / sum(day, notional) : null,
         openInterestUsd: markets.reduce((total, m) => total + m.openInterestUsd, 0),
         insurance: markets.reduce((total, m) => total + m.insurance, 0),
         daily, markets,
@@ -712,7 +750,14 @@ export async function startApi(connection: Connection, opts: { port: number; dat
           try { return send(200, getAnalytics().funnel(int("days", 14, 90)), 30); }
           catch { return send(503, { error: "analytics unavailable" }, 0); }
         }
-        case "/api/hidden": return send(200, { note: "Times of encrypted Shroud Dark activity. Market, side and size are private.", activity: hidden.recent(int("limit", 50, 200), darkBotOwners()), ...hidden.summary(Date.now()) }, 5);
+        case "/api/hidden": {
+          const kind = url.searchParams.get("kind") ?? "all";
+          if (kind !== "all" && !HIDDEN_KINDS.includes(kind as HiddenKind)) return send(400, { error: "invalid kind" }, 0);
+          return send(200, {
+            note: "Times of encrypted Shroud Dark activity. Market, side and size are private.",
+            kind, activity: hidden.recent(int("limit", 50, 200), kind === "all" ? undefined : kind as HiddenKind), ...hidden.summary(Date.now()),
+          }, 5);
+        }
         case "/api/analytics": return send(200, protocolAnalytics(), 15);
         case "/api/bots": return send(200, { note: "Shroud devnet trading bots. Activity is automated and labelled in the app.", bots: botRegistry() }, 30);
         case "/api/health": return send(200, healthReport(), 0);

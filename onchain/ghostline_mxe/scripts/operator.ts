@@ -16,7 +16,8 @@
 //   RPC_URL=<dedicated devnet RPC> yarn ts-node scripts/operator.ts
 // Env: ADMIN_KEYPAIR (funds starter grants, service wallets and bots), ORACLE_KEYPAIR, KEEPER_KEYPAIR, BOTS (default 16), CLUSTER_OFFSET (456),
 //      ROLES (comma list of relayer,keeper,bots,api,dark,darkbots; default relayer,keeper,bots,api)
-//      DARK_BOTS (3), DARK_BOT_ORDERS_PER_HOUR (8, across all hidden bots: each order is an Arcium fee, ~0.003 SOL)
+//      DARK_BOTS (3, at most 10), DARK_BOT_ORDERS_PER_HOUR (8, at most 60, across all hidden bots: each order is an
+//      Arcium fee, ~0.003 SOL; checked at startup)
 //      PORT (8787), DATA_DIR (../data),
 //      KEYS_DIR (../../../.keys), BOT_CHECKS_PER_HOUR (90; MPC checks spent on bot stops, ~0.0018 SOL each),
 //      DARK_CHECKS_PER_HOUR (12; MPC checks spent on dark accounts, ~0.0025 SOL each),
@@ -53,7 +54,7 @@ import {
 } from "./client";
 import { connectionWithFallback } from "./rpc";
 import { darkKeeper } from "./dark-keeper";
-import { darkBots } from "./dark-bots";
+import { DARK_BOT_ORDERS_PER_HOUR_MAX, DARK_BOTS_MAX, darkBots, positiveInt } from "./dark-bots";
 import { Funding, fundingConfig, SPL_TOKEN_ACCOUNT_SIZE } from "./funding";
 
 const RPC_URL = process.env.RPC_URL || "https://api.devnet.solana.com";
@@ -63,6 +64,10 @@ const ROLES = new Set((process.env.ROLES || "relayer,keeper,bots,api").split(","
 const KEYS = process.env.KEYS_DIR || join(__dirname, "../../../.keys");
 const DATA_DIR = process.env.DATA_DIR || join(__dirname, "../data");
 const BOT_CHECKS_PER_HOUR = Number(process.env.BOT_CHECKS_PER_HOUR ?? 90);
+// Hidden bots spend SOL on every order: a bad value must stop startup rather than loop (NaN delays resolve at once).
+const DARK_BOTS = ROLES.has("darkbots") ? positiveInt("DARK_BOTS", process.env.DARK_BOTS, 3, DARK_BOTS_MAX) : 0;
+const DARK_BOT_ORDERS_PER_HOUR = ROLES.has("darkbots")
+  ? positiveInt("DARK_BOT_ORDERS_PER_HOUR", process.env.DARK_BOT_ORDERS_PER_HOUR, 8, DARK_BOT_ORDERS_PER_HOUR_MAX) : 0;
 const OPTS = { commitment: "confirmed", preflightCommitment: "confirmed" } as const;
 const ARMED = 1, PENDING = 2, FIRED = 3;
 const INITIAL_STOP_RETRY_MS = 5_000;
@@ -614,7 +619,8 @@ async function main() {
   const keeperKey = ROLES.has("keeper") || ROLES.has("dark") ? loadKeypair(process.env.KEEPER_KEYPAIR || join(KEYS, "keeper.json")) : undefined;
   const api = ROLES.has("api");
   const runBots = ROLES.has("bots");
-  if (api || runBots || keeperKey || oracle) {
+  const runDarkBots = ROLES.has("darkbots");
+  if (api || runBots || keeperKey || oracle || runDarkBots) {
     const admin = loadKeypair(process.env.ADMIN_KEYPAIR || "~/.config/solana/id.json");
     const funding = new Funding(connection, admin, DATA_DIR, fundingConfig(), (...args) => log("funding", ...args), {
       oracle: oracle?.publicKey, keeper: keeperKey?.publicKey,
@@ -633,12 +639,12 @@ async function main() {
       }
     })());
     if (runBots) tasks.push(bots(admin, Number(process.env.BOTS ?? "16"), funding));
-    if (ROLES.has("darkbots")) {
+    if (runDarkBots) {
       // Keys live in KEYS/dark-bots (read-only in Docker: create them on the host first).
       const venue = getPaperPerpsProgram(provider(admin));
       tasks.push(darkBots({
-        count: Number(process.env.DARK_BOTS ?? 3),
-        ordersPerHour: Number(process.env.DARK_BOT_ORDERS_PER_HOUR ?? 8),
+        count: DARK_BOTS,
+        ordersPerHour: DARK_BOT_ORDERS_PER_HOUR,
         clusterOffset: CLUSTER_OFFSET,
         keyFor: (i) => loadKeypair(join(KEYS, "dark-bots", `dark-${i}.json`)),
         provider,
