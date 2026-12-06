@@ -127,7 +127,8 @@
   font-weight: 550;
   font-variant-numeric: tabular-nums;
 }
-:is(.ticket, .alerts-popover) .decimal-field input:focus-visible { outline: 0; }
+/* Beats theme.css's global focus ring (its :is() counts as (0,2,0)): the field's border shows focus instead. */
+.radix-themes :is(.ticket, .alerts-popover) .decimal-field input:focus-visible { outline: none; }
 :is(.ticket, .alerts-popover) .field-unit, :is(.ticket, .alerts-popover) .rt-TextFieldSlot.label { white-space: nowrap; }
 :is(.ticket, .alerts-popover) .field-unit { gap: 0; padding-inline: 8px 10px; color: var(--muted); font-size: 12px; font-weight: 600; }
 .ticket .size-field .decimal-field { --text-field-height: 40px; }

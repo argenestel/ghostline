@@ -189,6 +189,38 @@ export async function startApi(connection: Connection, opts: { port: number; dat
     backfilledAt.set(symbol, Date.now());
   }
 
+  // History before the first backfill: walks each market's signatures backwards, one page per call, down to the
+  // retention horizon, keeping its place in history-<symbol>.json. The first run only read the newest 2,500
+  // transactions per market, which busy bots fill within hours, so older trades were missing from profiles.
+  const historyFile = (symbol: string) => join(dataDir, `history-${symbol}.json`);
+  async function backfillOlder(symbol: string): Promise<boolean> {
+    const file = historyFile(symbol);
+    const state = existsSync(file) ? JSON.parse(readFileSync(file, "utf8")) as { before?: string; done?: boolean } : {};
+    if (state.done) return false;
+    const page = await connection.getSignaturesForAddress(addressOf.get(symbol)!, { before: state.before, limit: 1000 }, "confirmed");
+    const horizonSec = (Date.now() - 7 * DAY) / 1000;
+    const inRange = page.filter((s) => (s.blockTime ?? Infinity) >= horizonSec);
+    const todo = inRange.filter((s) => !s.err && !seenTx.has(s.signature));
+    if (todo.length) log(`history ${symbol}: reading ${todo.length} older transactions`);
+    for (const s of todo) {
+      for (let attempt = 0; attempt < 4; attempt++) {
+        try {
+          const tx = await connection.getTransaction(s.signature, { commitment: "confirmed", maxSupportedTransactionVersion: 0 });
+          if (!tx) throw new Error("Transaction is not available yet");
+          if (tx.meta?.logMessages && !tx.meta.err) ingest(s.signature, tx.meta.logMessages, (tx.blockTime ?? s.blockTime ?? Date.now() / 1000) * 1000, symbol);
+          break;
+        } catch {
+          await delay(1_500 * (attempt + 1));
+        }
+      }
+      await delay(400 * pace);
+    }
+    const done = page.length < 1000 || inRange.length < page.length;
+    writeFileSync(file, JSON.stringify({ before: page.at(-1)?.signature ?? state.before, done }));
+    if (done) log(`history ${symbol}: complete back to the ${7}-day horizon`);
+    return !done;
+  }
+
   // Trader accounts of every market: open interest by side, owner lookup and each fill's market, refreshed every 30s.
   type TraderRow = { address: string; authority: string; lots: number; entry: number; volume: number; m: string };
   let traders: TraderRow[] = [];
@@ -646,6 +678,10 @@ export async function startApi(connection: Connection, opts: { port: number; dat
       await delay(45_000);
       for (const m of MARKETS) {
         try { await backfill(m.symbol, 400); } catch { /* next round */ }
+      }
+      // Then a page of older history per market until each reaches the horizon.
+      for (const m of MARKETS) {
+        try { await backfillOlder(m.symbol); } catch (e) { log(`history ${m.symbol} failed`, String(e).slice(0, 120)); }
       }
     }
   })();

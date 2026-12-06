@@ -91,6 +91,7 @@ export function TraderProfile({ app, wallet }: { app: Shroud; wallet: string }) 
       {failed && !accounts && <p className={s.empty} role="status">Could not load this trader’s accounts. Retrying…</p>}
 
       <h2 className={s.sectionTitle}>Open positions</h2>
+      {you && <p className={s.emptyLine}><LockKeyhole size={12} aria-hidden="true" className="private" /> Public profiles show Standard trading only. Your hidden positions and trades stay private: see them in Trade → Hidden.</p>}
       {stats && stats.open.length === 0 ? <p className={s.emptyLine}>No open positions.</p> : (
         <div className={s.scrollX} role="region" aria-label="Open positions" tabIndex={0}><Table.Root size="1" className={`${s.table} ${s.profileTable}`}>
           <Table.Header><Table.Row>
