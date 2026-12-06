@@ -109,6 +109,20 @@ smoke flow costs about 0.013 SOL, mostly rent for the dark account and token acc
 
 The operator's opt-in `dark` role is the keeper (`onchain/ghostline_mxe/scripts/dark-keeper.ts`).
 
+The opt-in `darkbots` role (`scripts/dark-bots.ts`) runs a few devnet wallets that trade the hidden venue, so hidden
+mode has live activity. Each bot derives its own viewing key from its wallet and encrypts its orders like a person
+would. The operator can read the bots' positions only because it holds their keys; it logs only that an order was
+sent. Settings: `DARK_BOTS` (3) and `DARK_BOT_ORDERS_PER_HOUR` (8 across all of them, about 0.6 SOL a day in Arcium
+fees). Their keypairs live in `KEYS_DIR/dark-bots/dark-N.json`, which must exist on the host because Docker mounts
+the keys read-only.
+
+The API indexes what the chain shows of the hidden venue (`GET /api/hidden`): when encrypted orders, openings,
+deposits, withdrawals and claims happened, which wallets signed them (only to label bots), and the public deposit and
+claim amounts. It never sees a market, side, size or price. The app shows these orders on the trades tape as
+"Hidden" rows and counts them under the order book. Hidden orders never rest on the book: they fill against the
+oracle mark plus or minus the spread inside MPC. `GET /api/analytics` adds the hidden counts to the protocol totals.
+The vault balance includes the house liquidity that pays hidden traders' profits, so it is not user TVL.
+
 ## Batches
 
 1. Circuits with unit tests (Arcis `eval`, no network).
