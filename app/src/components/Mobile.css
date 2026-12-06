@@ -39,8 +39,8 @@
 
 /* Trade: the ticket fills the view; its fields scroll and the submit row stays at the bottom. */
 .m-view[data-tab='trade'] { overflow: hidden; }
-/* Account setup (no ticket yet) scrolls as a page. */
-.m-view[data-tab='trade']:not(:has(> .ticket)) { overflow-y: auto; }
+/* Account setup (a setup panel, not the order form) scrolls: the view as a page, and the panel's own content. */
+.m-view[data-tab='trade']:not(:has(.ticket-form)) { overflow-y: auto; }
 .m-view[data-tab='trade'] > .ticket, .m-sheet .ticket { flex: 1; min-height: 0; display: flex; flex-direction: column; border: 0; }
 .m-layout .ticket-form { height: 100%; flex: 1; min-height: 0; }
 .m-layout .ticket-content { flex: 1; min-height: 0; overflow-y: auto; overscroll-behavior: contain; }
@@ -232,7 +232,16 @@
 .m-layout .presets .rt-Button { height: 44px; }
 .m-layout .ticket .rt-SelectTrigger { --select-trigger-height: 44px; }
 .m-layout .rt-SliderRoot { min-height: 44px; --slider-thumb-size: 18px; }
-.m-layout .help-button { min-width: 44px; min-height: 44px; margin: -14px -12px; }
+/* border-box: the ghost icon button is content-box with 4 px padding, which made the hit area 52 px, not 44. */
+.m-layout .help-button { box-sizing: border-box; min-width: 44px; min-height: 44px; margin: -14px -12px; }
+/* A help button's 44 px hit area overhangs its line by 14 px each way: rows that carry one (the ticket's option rows,
+   the order summary's label lines) are made tall enough to hold it, so neighbouring hit areas never overlap. */
+.m-layout .ticket-options > :is(div, label) { min-height: 44px; align-content: center; }
+.m-layout .ticket-options { gap: 0; }
+.m-layout .ticket-exits > .rt-Flex:first-child { min-height: 44px; margin-block: -4px; }
+.m-layout .submit-wrap .order-summary { row-gap: 2px; }
+.m-layout .submit-wrap .order-summary dt { min-height: 30px; }
+.m-layout .submit-wrap .order-summary .help-button { margin-block: -7px; }
 .m-layout .m-view .rt-TabsTrigger { min-height: 44px; }
 .m-layout .rt-SwitchRoot { position: relative; }
 .m-layout .rt-SwitchRoot::after { content: ''; position: absolute; inset: -14px -10px; }

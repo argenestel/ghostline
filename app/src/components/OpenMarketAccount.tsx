@@ -5,9 +5,11 @@ import { dollars } from '../format'
 import type { Shroud } from '../hooks/useShroud'
 import { market } from '../markets'
 import { withdrawableCents } from '../orderMath'
+import { FAUCET_AMOUNT } from '../venue'
 import { DecimalField } from './Controls'
 import { Funding } from './Header'
 import { ModeSwitch } from './dark/parts'
+import { scrollEdges } from './scrollEdges'
 
 const amountFor = (value: string) => /^\d*\.?\d{0,6}$/.test(value) && Number.isSafeInteger(Math.round(Number(value) * MICRO)) ? Number(value) : 0
 
@@ -22,14 +24,16 @@ export function OpenMarketAccount({ app }: { app: Shroud }) {
   const blocked = !app.market || !!app.busy || !!feeReason || moving
   const walletActionsBlocked = blocked || (moveRetry && !app.me)
   // On devnet with an empty wallet the one next step is the faucet; otherwise it is the deposit.
+  // app.claim() registers the account if needed, mints FAUCET_AMOUNT test dUSDC and deposits all of it, in one transaction.
+  const claimAmount = FAUCET_AMOUNT.toLocaleString('en-US')
   const claimFirst = isDevnet && walletAmount <= 0
   const claim = isDevnet && <div className="fund-market-action">
-    {claimFirst && <Text size="1" className="muted">Your wallet has no {ticker} yet. Claim free test dollars first, then deposit them.</Text>}
-    <Button type="button" size="2" color="cyan" variant={claimFirst ? 'solid' : 'soft'} highContrast={claimFirst} disabled={walletActionsBlocked} onClick={() => void app.claim()}>Claim test dUSDC</Button>
+    {claimFirst && <Text size="1" className="muted">Your wallet has no {ticker} yet. One approval claims {claimAmount} free test {ticker}, deposits it here and opens the account.</Text>}
+    <Button type="button" size="2" color="cyan" variant={claimFirst ? 'solid' : 'soft'} highContrast={claimFirst} disabled={walletActionsBlocked} onClick={() => void app.claim()}>Claim &amp; deposit {claimAmount} test {ticker}</Button>
   </div>
   return <aside className="ticket new-market-panel" aria-labelledby="new-market-title">
     <Heading as="h2" size="3" id="new-market-title" className="ticket-heading">Open a {instrument.label} account</Heading>
-    <div className="onboarding-content">
+    <div className="onboarding-content" ref={scrollEdges}>
       <ModeSwitch />
       <Text size="2" className="muted">Each market has its own collateral. Fund this {instrument.label} account to start trading.</Text>
       {moveRetry && <Text size="1" className="muted" role="status">The account is open, but collateral was not moved. Retry the move or continue to the order ticket.</Text>}

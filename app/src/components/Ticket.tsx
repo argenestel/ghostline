@@ -18,6 +18,7 @@ import { fmtPrice as px, market } from '../markets'
 import { Collateral } from './Collateral'
 import { OpenMarketAccount } from './OpenMarketAccount'
 import { InlineStopEditor, StopFields } from './PrivateStopEditor'
+import { scrollEdges } from './scrollEdges'
 import './Ticket.css'
 
 export function Ticket({ app, dark }: { app: Shroud; dark: Dark }) {
@@ -94,7 +95,7 @@ export function Ticket({ app, dark }: { app: Shroud; dark: Dark }) {
             </Dialog.Content>
           </Dialog.Root>
         </Heading>
-        <div className="ticket-content">
+        <div className="ticket-content" ref={scrollEdges}>
           <ModeSwitch />
           {suggested && <Text className="suggested-trade" size="1">Suggested first trade. Review the size and private stop before submitting.</Text>}
           {app.onboarding.awaitingCollateral && app.needsCollateral && <Text className="muted" size="1" role="status">Setup confirmed. Waiting for your collateral balance to refresh…</Text>}
@@ -125,6 +126,20 @@ export function Ticket({ app, dark }: { app: Shroud; dark: Dark }) {
             </div>
             {app.leverageHint && <Text size="1" className="muted" role="status" id="leverage-hint">{app.leverageHint}</Text>}
           </div>
+          <div className="ticket-options">
+            <Flex justify="between" align="center" gap="2">
+              <Text as="label" htmlFor="order-slippage" className="label">Max slippage</Text><Choice id="order-slippage" value={String(app.slippage)} onChange={(next) => app.setSlippage(Number(next))} options={SLIPPAGE_OPTIONS} />
+            </Flex>
+            <Flex justify="between" align="center" gap="2" className="spread-row">
+              <Flex align="center" gap="1">
+                <Text className="label">Spread cost</Text>
+                <Help label="About the spread" text="Cost versus the current mark. There is no separate trading fee." />
+              </Flex>
+              <Text className="spread-value">{spread === undefined ? '—' : `${(spread / 100).toFixed(2)}%${app.lots && app.mark ? ` · ${dollars(notionalUsd(app.lots, Math.abs(app.mark - fill)))}` : ''}`}</Text>
+            </Flex>
+            {!!pos && <Text as="label" size="1" className="reduce-only label"><Checkbox size="1" color="gray" checked={app.reduceOnly} onCheckedChange={(next) => app.setReduceOnly(next === true)} /> Reduce-only</Text>}
+            <OneClickRow app={app} />
+          </div>
           <section className="private-ticket ticket-exits" data-active={attach || live || undefined} aria-labelledby="private-ticket-title">
             <Flex justify="between" align="center" gap="2">
               <Flex align="center" gap="2" className={attach || live ? 'private' : 'muted'}><LockKeyhole size={14} aria-hidden="true" />
@@ -145,13 +160,6 @@ export function Ticket({ app, dark }: { app: Shroud; dark: Dark }) {
             </> : attachStop ? <StopFields draft={orderStop} referenceLabel="estimated fill" />
                 : attach && <Text size="1" className="muted">No stop is added to a reduce-only or closing order.</Text>}
           </section>
-          <div className="ticket-options">
-            <Flex justify="between" align="center" gap="2">
-              <Text as="label" htmlFor="order-slippage" className="label">Max slippage</Text><Choice id="order-slippage" value={String(app.slippage)} onChange={(next) => app.setSlippage(Number(next))} options={SLIPPAGE_OPTIONS} />
-            </Flex>
-            {!!pos && <Text as="label" size="1" className="reduce-only label"><Checkbox size="1" color="gray" checked={app.reduceOnly} onCheckedChange={(next) => app.setReduceOnly(next === true)} /> Reduce-only</Text>}
-            <OneClickRow app={app} />
-          </div>
         </div>
         <div className="submit-wrap">
           <Flex className="ticket-equity" justify="between" align="center" gap="2">
@@ -163,9 +171,8 @@ export function Ticket({ app, dark }: { app: Shroud; dark: Dark }) {
           <dl className="ticket-metrics order-summary" aria-label="Order summary">
             <div><dt>Est. fill price</dt><dd>{fill ? px(fill) : '—'}</dd></div>
             <div><dt>Order value</dt><dd>{fill ? dollars(notional) : '—'}</dd></div>
+            <div><dt>Liquidation <Help label="About liquidation" text="Estimated mark where the position falls below maintenance margin." /></dt><dd className={immediateLiquidation ? 'short' : liqAfter !== null ? 'liquidation' : 'muted'}>{liquidationValue}</dd></div>
             <div><dt>Margin / free <Help label="About margin" text="Margin the position holds after this order, and the collateral left free in this market account." /></dt><dd>{fill && equity > 0 ? `${dollars(marginUsed)} / ${dollars(app.freeMargin)}` : '—'}</dd></div>
-            <div><dt>Liquidation price <Help label="About liquidation" text="Estimated mark where the position falls below maintenance margin." /></dt><dd className={immediateLiquidation ? 'short' : liqAfter !== null ? 'liquidation' : 'muted'}>{liquidationValue}</dd></div>
-            <div><dt>Spread cost <Help label="About the spread" text="Cost versus the current mark. There is no separate trading fee." /></dt><dd>{spread === undefined ? '—' : `${(spread / 100).toFixed(2)}% · ${dollars(notionalUsd(app.lots, Math.abs(app.mark - fill)))}`}</dd></div>
           </dl>
           {needsWallet ? <Button size="2" color="gray" variant="solid" highContrast type="button" disabled={app.connecting} onClick={connectWallet}><Wallet size={15} aria-hidden="true" />{app.connecting ? 'Connecting…' : 'Connect wallet to trade'}</Button>
             : <Button className={suggested ? 'suggested-submit' : undefined} size="2" color={app.cancelPrivateStop ? 'amber' : side === 0 ? 'jade' : 'tomato'} highContrast type="button" onClick={() => void app.submitOrder()} disabled={!!submitReason} aria-describedby={submitReason ? 'order-reason' : undefined}>

@@ -76,6 +76,38 @@ export function openingMargin(lots: bigint, mark: bigint, halfSpreadBps: bigint)
   return initialMargin(lots, mark) + spreadCost
 }
 
+/**
+ * The account after a trade of `lots` at `fill`, as the circuit's `apply` computes it. `collateral` includes deposits the
+ * computation credits first; `here` is the position in this market (null when flat). The same side adds at a weighted
+ * entry; the other side reduces, closes or flips, realizing PnL at `fill` (spread included) on the closed part, and a
+ * loss past the collateral leaves 0. A close returns a flat account (0 lots, NO_MARKET).
+ */
+export function projectTrade(collateral: bigint, here: Pick<DarkView, 'isLong' | 'lots' | 'entry'> | null, market: number, buy: boolean, lots: bigint, fill: bigint): DarkView {
+  const base = { stop: 0n, take: 0n, status: 'nothing', event: 'nothing', fill: 0n } as const
+  const held = here?.lots ?? 0n
+  if (!here || held === 0n || here.isLong === buy) {
+    const total = held + lots
+    return { ...base, collateral, market, isLong: buy, lots: total, entry: total ? (held * (here?.entry ?? 0n) + lots * fill) / total : 0n }
+  }
+  const closed = lots < held ? lots : held
+  const realized = collateral + pnl({ lots: closed, entry: here.entry, isLong: here.isLong }, fill)
+  const after = realized > 0n ? realized : 0n
+  if (held > closed) return { ...base, collateral: after, market, isLong: here.isLong, lots: held - closed, entry: here.entry }
+  if (lots > closed) return { ...base, collateral: after, market, isLong: buy, lots: lots - closed, entry: fill }
+  return { ...base, collateral: after, market: NO_MARKET, isLong: false, lots: 0n, entry: 0n }
+}
+
+/**
+ * Collateral missing for the circuit's margin check on the account after a trade (equity at the mark at least 10% of
+ * the notional at the mark), rounded up; 0n when it passes. The circuit skips the check for a pure reduction.
+ */
+export function marginShortfall(after: DarkView, mark: bigint) {
+  if (after.lots === 0n) return 0n
+  const required = notional(after.lots, mark) * IM_BPS
+  const value = equity(after, mark) * BPS
+  return value >= required ? 0n : (required - value + BPS - 1n) / BPS
+}
+
 /** Collateral free to withdraw at `mark`: min(collateral, equity - initial margin), as the circuit computes it. */
 export function withdrawable(view: DarkView, mark: bigint | null) {
   if (view.lots === 0n || view.market === NO_MARKET) return view.collateral

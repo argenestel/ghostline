@@ -1,18 +1,20 @@
-import { useState } from 'react'
+import { useEffect, useState } from 'react'
 import { Badge, Button, Callout, Flex, Heading, SegmentedControl, Select, Slider, Spinner, Switch, Text } from '@radix-ui/themes'
-import { ArrowDownRight, ArrowUpRight, EyeOff, KeyRound, ShieldCheck, Wallet, Zap } from 'lucide-react'
+import { ArrowDownRight, ArrowUpRight, Droplet, EyeOff, KeyRound, ShieldCheck, Wallet, Zap } from 'lucide-react'
 import { isDevnet } from '../../config'
 import { fmtPrice, market as currentMarket, MARKETS, selectMarket } from '../../markets'
 import { ORDER, PENDING_KIND } from '../../dark'
 import {
-  BPS, equity, IM_BPS, LOTS, leverage, liquidationPrice, notional, openingMargin, parseScaled, pnl, quote, type DarkView,
+  BPS, equity, IM_BPS, initialMargin, LOTS, leverage, liquidationPrice, marginShortfall, notional, parseScaled, pnl, projectTrade,
+  quote, type DarkView,
 } from '../../darkMath'
 import type { Dark, DarkSlot } from '../../hooks/useDark'
 import type { Shroud } from '../../hooks/useShroud'
-import { hiddenSizeUnit, setHiddenSide, setHiddenSizeUnit, useHiddenTicket } from '../../tradeMode'
+import { hiddenSizeUnit, requestHiddenAccount, setHiddenSide, setHiddenSizeUnit, useHiddenTicket } from '../../tradeMode'
 import { DARK_SESSION_TOP_UP_SOL } from '../../darkSession'
 import { DecimalField, Help } from '../Controls'
 import { Funding, useConnectWallet } from '../Header'
+import { scrollEdges } from '../scrollEdges'
 import { FundsDialog, Gate, ModeSwitch, Stat } from './parts'
 import { Triggers, type TriggerKind } from './Triggers'
 import {
@@ -59,6 +61,12 @@ export function HiddenTicket({ app, dark }: { app: Shroud; dark: Dark }) {
     : picked !== null && slots[picked] ? slots[picked]
     : requested !== null && fits(slots[requested], index) ? slots[requested]
     : pickAccount(slots, index)
+  // The Hidden tab's request applies once, to the ticket it opened: latch it here (state adjusted during render), then
+  // clear it, so a later market switch (the terminal remounts per market) picks that market's own account.
+  if (requested !== null && slots && requested !== picked && index >= 0 && fits(slots[requested], index)) setPicked(requested)
+  useEffect(() => {
+    if (requested !== null && slots) requestHiddenAccount(null)
+  }, [requested, slots])
 
   let body
   if (index < 0) {
@@ -92,7 +100,7 @@ export function HiddenTicket({ app, dark }: { app: Shroud; dark: Dark }) {
           Market order <Badge color="cyan" variant="soft"><EyeOff size={11} aria-hidden="true" />Encrypted</Badge>
           <Help label="About hidden mode" text={ABOUT} />
         </Heading>
-        {body !== null ? <div className="ticket-content"><ModeSwitch />{body}</div>
+        {body !== null ? <div className="ticket-content" ref={scrollEdges}><ModeSwitch />{body}</div>
           // Remounted per account so a draft never carries over to another account.
           : slot && <AccountOrder key={`${m.symbol}:${slot.index}`} app={app} dark={dark} slot={slot} index={index} onPick={setPicked} />}
       </div>
@@ -162,23 +170,30 @@ function AccountOrder({ app, dark, slot, index, onPick }: { app: Shroud; dark: D
     take: closing || takeIn === null ? '' : triggerProblem(resultLong, mark, 0n, orderTake ?? 0n, m),
   }
   const problem = problems.stop || problems.take
-  // Margin for the new exposure: the whole order when opening or adding, the part past flat when flipping.
-  const newLots = !lots ? null : flipping ? lots - here!.lots : reducing ? null : lots
-  const margin = newLots && mark ? openingMargin(newLots, mark, spread) : null
-  // Flipping first closes the position, which frees its equity.
-  const available = flipping && mark ? equity(here!, mark) + uncredited : free
   const buyingPower = mark ? free * LOTS * BPS / (mark * (IM_BPS + spread)) : 0n
-  const projected = lots && fill && mark ? project(view, here, index, buy, lots, fill, uncredited) : null
-  const liqAfter = projected ? liquidationPrice(projected) : null
+  // The account after the order (the current position when no size is entered), as the circuit computes it: the PnL
+  // realized on a close or flip includes the spread, and deposits not yet credited count.
+  const after = fill && mark ? projectTrade((view?.collateral ?? 0n) + uncredited, here, index, buy, lots ?? 0n, fill) : null
+  const projected = lots && after && after.lots > 0n ? after : null
+  // Margin the position holds after the order and the collateral left free, like the standard ticket.
+  const marginAfter = after && mark ? initialMargin(after.lots, mark) : null
+  const freeAfter = after && mark && marginAfter !== null ? equity(after, mark) - marginAfter : null
+  // The circuit rejects an order whose result is under 10% initial margin, except a pure reduction.
+  const shortfall = lots && after && mark && !(reducing && !flipping) ? marginShortfall(after, mark) : 0n
+  // An account with no collateral and no position: nothing to measure yet, so no warnings, just the way to fund it.
+  const unfunded = !here && !elsewhere && free === 0n
+  const liqAfter = projected && !unfunded ? liquidationPrice(projected) : null
   const levAfter = projected && mark ? leverage(projected, mark) : null
-  // A liquidation level already past the mark: the order would be liquidated at once (an unfunded account, say).
+  // A liquidation level already past the mark: the order would be liquidated at once.
   const liqNow = !!liqAfter && !!mark && !!projected && (projected.isLong ? liqAfter >= mark : liqAfter <= mark)
   // With one-click on, the session key pays for orders, not the wallet.
   const sessionPays = dark.oneClick.usable
   const lowSol = !sessionPays && app.balance !== null && app.balance < DARK_SOL_MIN
   const verb = buy ? 'Buy' : 'Sell'
-  // The single next step for an empty account: deposit (when the wallet has dUSDC to deposit).
-  const needsFunds = !!state && !slot.foreignKey && !slot.unreadable && !pending && !here && free === 0n && !!dark.tokens && dark.tokens > 0n
+  // The single next step for an empty account: deposit when the wallet has dUSDC, else (devnet) the test faucet.
+  const empty = !!state && !slot.foreignKey && !slot.unreadable && !pending && unfunded
+  const needsFunds = empty && !!dark.tokens && dark.tokens > 0n
+  const needsFaucet = empty && isDevnet && dark.tokens === 0n
   const canClear = !!here && !stop && !take && !cleared.stop && !cleared.take && (here.stop > 0n || here.take > 0n)
 
   const reason = !state ? '' : slot.foreignKey ? 'Opened with another viewing key'
@@ -193,7 +208,7 @@ function AccountOrder({ app, dark, slot, index, onPick }: { app: Shroud; dark: D
     : !lots ? unit === 'base' ? 'Size: a positive amount, at most 3 decimals'
       : usdIn === null ? 'Size in USD: at most 2 decimals' : minUsd ? `Size: at least ${usd(minUsd)}` : 'Loading prices…'
     : problem ? problem
-    : margin !== null && margin > available ? available === 0n ? 'Deposit dUSDC to trade' : `Needs ≈ ${usd(margin)}; ${usd(available)} free`
+    : shortfall > 0n ? unfunded ? 'Deposit dUSDC to trade' : `Not enough margin: ≈ ${usd(shortfall)} short. Lower the size or deposit.`
     : ''
 
   // Leverage: the size that brings the account to `lev`× its equity (a position on the other side is reduced with
@@ -235,7 +250,7 @@ function AccountOrder({ app, dark, slot, index, onPick }: { app: Shroud; dark: D
 
   return (
     <form className="hidden-form" onSubmit={(event) => { event.preventDefault(); submit() }}>
-      <div className="ticket-content">
+      <div className="ticket-content" ref={scrollEdges}>
         <ModeSwitch />
         <div className="dark-field">
           <Flex align="center" gap="1">
@@ -294,7 +309,7 @@ function AccountOrder({ app, dark, slot, index, onPick }: { app: Shroud; dark: D
               <Help label="Order size and collateral" text={`The size is your ${m.ticker} exposure (or its USD value). You do not pay for it in full: margin, at least 10% of the notional, is set aside from this hidden account’s ${isDevnet ? 'dUSDC' : 'USDC'} collateral, and profit or loss settles in it.${isDevnet ? ' dUSDC is the devnet stand-in for USDC: free test dollars.' : ''}`} />
             </Flex>
             <DecimalField id="dark-size" value={size} unit={unit === 'usd' ? 'USD' : m.ticker} onChange={setSize} describedBy="hidden-reason dark-size-hint"
-              invalid={(!!size && !lots) || (margin !== null && margin > available)}
+              invalid={(!!size && !lots) || (shortfall > 0n && !unfunded)}
               unitControl={<Button type="button" size="1" variant="ghost" color="gray" className="unit-toggle" onClick={switchUnit}
                 aria-label={`Size in ${unit === 'usd' ? 'USD' : m.ticker}; switch to ${unit === 'usd' ? m.ticker : 'USD'}`}>{unit === 'usd' ? 'USD' : m.ticker} ⇄</Button>} />
             {lots && fillPrice && <Text id="dark-size-hint" size="1" className="muted size-hint">
@@ -319,25 +334,32 @@ function AccountOrder({ app, dark, slot, index, onPick }: { app: Shroud; dark: D
                 aria-pressed={levAfter !== null && Math.abs(levAfter - lev) < 0.05} onClick={() => setLeverage(lev)}>{lev}×</Button>)}
             </div>
             {reducing && <Text size="1" className="muted">This order reduces your {here.isLong ? 'long' : 'short'}; use the size presets.</Text>}
-            {!reducing && equityNow === 0n && !needsFunds && <Text size="1" className="muted">Deposit dUSDC to set leverage.</Text>}
+            {!reducing && equityNow === 0n && !needsFunds && !needsFaucet && <Text size="1" className="muted">Deposit dUSDC to set leverage.</Text>}
           </div>
-          <Triggers m={m} isLong={resultLong} mark={mark} spread={spread}
-            entry={projected?.entry ?? here?.entry ?? fill} lots={projected?.lots ?? here?.lots ?? lots}
-            collateral={projected?.collateral ?? (view?.collateral ?? 0n) + uncredited}
-            current={here && !closing && !flipping ? { stop: here.stop, take: here.take } : null}
-            liquidation={liqAfter ?? (here ? liquidationPrice(here) : null)}
-            text={{ stop, take }} setText={(kind, value) => (kind === 'stop' ? setStop : setTake)(value)}
-            parsed={{ stop: stopIn, take: takeIn }} problems={problems}
-            cleared={cleared} setCleared={(kind, value) => { onPick(slot.index); setClearedState((now) => ({ ...now, [kind]: value })) }}
-            disabled={closing ? 'Closing to flat removes the take-profit and stop-loss.' : undefined} />
-          {flipping && (here.stop > 0n || here.take > 0n) && <Text size="1" className="muted">Flipping drops the old take-profit and stop-loss; set new ones for the new side.</Text>}
           <div className="ticket-options">
+            <Flex justify="between" align="center" gap="2" className="spread-row">
+              <Flex align="center" gap="1">
+                <Text className="label">Spread cost</Text>
+                <Help label="About the spread" text="Cost versus the oracle mark. There is no separate trading fee; MPC fees are paid in SOL." />
+              </Flex>
+              <Text className="spread-value">{!mark || !fill ? '—' : `${(Number(spread) / 100).toFixed(2)}%${lots ? ` · ${usd(notional(lots, fill > mark ? fill - mark : mark - fill))}` : ''}`}</Text>
+            </Flex>
             <HiddenOneClick dark={dark} balance={app.balance} />
             {isDevnet && <Flex justify="between" align="center" gap="2" className="dark-wallet">
               <Text size="1" className="label">Wallet {tokens(dark.tokens)} dUSDC</Text>
               <Button type="button" size="1" variant="ghost" color="cyan" disabled={!!dark.busy} onClick={() => dark.faucet(FAUCET)}>Get 1,000 test dUSDC</Button>
             </Flex>}
           </div>
+          <Triggers m={m} isLong={resultLong} mark={mark} spread={spread}
+            entry={projected?.entry ?? here?.entry ?? fill} lots={projected?.lots ?? here?.lots ?? lots}
+            collateral={projected?.collateral ?? (view?.collateral ?? 0n) + uncredited}
+            current={here && !closing && !flipping ? { stop: here.stop, take: here.take } : null}
+            liquidation={unfunded ? null : liqAfter ?? (here ? liquidationPrice(here) : null)}
+            text={{ stop, take }} setText={(kind, value) => (kind === 'stop' ? setStop : setTake)(value)}
+            parsed={{ stop: stopIn, take: takeIn }} problems={problems}
+            cleared={cleared} setCleared={(kind, value) => { onPick(slot.index); setClearedState((now) => ({ ...now, [kind]: value })) }}
+            disabled={closing ? 'Closing to flat removes the take-profit and stop-loss.' : undefined} />
+          {flipping && (here.stop > 0n || here.take > 0n) && <Text size="1" className="muted">Flipping drops the old take-profit and stop-loss; set new ones for the new side.</Text>}
         </>}
       </div>
 
@@ -351,37 +373,27 @@ function AccountOrder({ app, dark, slot, index, onPick }: { app: Shroud; dark: D
         {state && !slot.foreignKey && <dl className="ticket-metrics order-summary" aria-label="Order summary">
           <div><dt>Est. fill price</dt><dd>{fill === null ? '—' : fmtPrice(fill, m)}</dd></div>
           <div><dt>Order value</dt><dd>{lots && fill ? usd(notional(lots, fill)) : '—'}</dd></div>
-          <div><dt>Margin / free <Help label="About margin" text="Margin this order sets aside (at least 10% of the new exposure), and the collateral free in this hidden account." /></dt><dd>{margin !== null ? `${usd(margin)} / ${usd(available)}` : reducing && lots ? `None / ${usd(available)}` : `— / ${usd(available)}`}</dd></div>
-          <div><dt>Liquidation price <Help label="About liquidation" text="Estimated mark where the position falls below 5% maintenance margin. MPC checks it privately." /></dt><dd className={liqNow ? 'short' : liqAfter ? 'liquidation' : 'muted'}>{closing ? '—' : liqAfter === null ? '—' : liqNow ? 'Immediate' : liqAfter === 0n ? 'None' : fmtPrice(liqAfter, m)}</dd></div>
-          <div><dt>Spread cost <Help label="About the spread" text="Cost versus the oracle mark. There is no separate trading fee; MPC fees are paid in SOL." /></dt><dd>{!mark || !fill ? '—' : `${(Number(spread) / 100).toFixed(2)}%${lots ? ` · ${usd(notional(lots, fill > mark ? fill - mark : mark - fill))}` : ''}`}</dd></div>
+          <div><dt>Liquidation <Help label="About liquidation" text="Estimated mark where the position falls below 5% maintenance margin. MPC checks it privately." /></dt>
+            <dd className={liqNow ? 'short' : liqAfter ? 'liquidation' : 'muted'}>{closing || liqAfter === null ? '—' : liqNow ? 'Immediate' : liqAfter === 0n ? 'None' : fmtPrice(liqAfter, m)}</dd></div>
+          <div><dt>Margin / free <Help label="About margin" text="Initial margin (10%) the position holds after this order, and the collateral left free in this hidden account." /></dt>
+            <dd>{unfunded || elsewhere || marginAfter === null || freeAfter === null ? '—' : `${usd(marginAfter)} / ${usd(freeAfter)}`}</dd></div>
         </dl>}
         {needsFunds ? <FundsDialog dark={dark} slot={slot} trigger={<Button type="button" size="2" color="cyan" variant="solid" highContrast>
           <Wallet size={15} aria-hidden="true" />Deposit dUSDC to trade
         </Button>} />
+          : needsFaucet ? <Button type="button" size="2" color="cyan" variant="solid" highContrast disabled={!!dark.busy} aria-describedby="hidden-reason" onClick={() => dark.faucet(FAUCET)}>
+            <Droplet size={15} aria-hidden="true" />Get test dUSDC
+          </Button>
           : state && !slot.foreignKey && <Button type="submit" size="2" highContrast color={triggersOnly ? 'cyan' : buy ? 'jade' : 'tomato'} disabled={!!reason}
             aria-describedby="hidden-reason">
             <ShieldCheck size={15} aria-hidden="true" />
             {triggersOnly ? 'Update stop / take-profit' : closing ? `Close ${units(lots!)} ${m.ticker} hidden` : `${verb} ${lots ? `${units(lots)} ${m.ticker} ` : ''}hidden`}
           </Button>}
-        <Text size="1" className="label submit-reason" id="hidden-reason" aria-live="polite">{needsFunds ? 'This hidden account has no collateral yet.' : reason}</Text>
+        <Text size="1" className="label submit-reason" id="hidden-reason" aria-live="polite">{needsFunds ? 'This hidden account has no collateral yet.'
+          : needsFaucet ? `This hidden account has no collateral yet, and your wallet has no dUSDC. Get ${tokens(FAUCET).replace(/\.00$/, '')} free test dUSDC, then deposit it.` : reason}</Text>
       </div>
     </form>
   )
-}
-
-/** The position after the order, for the leverage and liquidation estimates (the circuits decide the real one). */
-function project(view: DarkView | null, here: DarkView | null, index: number, buy: boolean, lots: bigint, fill: bigint, uncredited: bigint): DarkView | null {
-  const base = { market: index, stop: 0n, take: 0n, status: 'nothing', event: 'nothing', fill: 0n } as const
-  const collateral = (view?.collateral ?? 0n) + uncredited
-  if (!here) return { ...base, collateral, isLong: buy, lots, entry: fill }
-  if (here.isLong === buy) {
-    const total = here.lots + lots
-    return { ...base, collateral, isLong: buy, lots: total, entry: (here.entry * here.lots + fill * lots) / total }
-  }
-  const realized = pnl(here, fill) * (lots < here.lots ? lots : here.lots) / here.lots
-  if (lots < here.lots) return { ...base, collateral: collateral + realized, isLong: here.isLong, lots: here.lots - lots, entry: here.entry }
-  if (lots === here.lots) return null
-  return { ...base, collateral: collateral + realized, isLong: buy, lots: lots - here.lots, entry: fill }
 }
 
 /** The account's position in this market, decrypted in the browser. */
