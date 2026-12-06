@@ -29,6 +29,7 @@ export function Ticket({ app, dark }: { app: Shroud; dark: Dark }) {
   const instrument = market()
   const tradeSide = side === 0 ? 'Long' : 'Short'
   const liquidationValue = immediateLiquidation ? 'Immediate' : liqAfter !== null ? px(liqAfter) : app.market && app.afterLots && equity > 0 ? 'None' : '—'
+  const leverageText = !fill || equity <= 0 ? '—' : leverage > 0 && leverage < 0.01 ? '<0.01×' : `${Number(leverage.toFixed(2))}×`
   const sliderValue = Math.min(10, app.leverageTarget ?? Math.max(app.currentLeverage, Math.round(leverage * 10) / 10))
   const canSize = !!fill && equity > 0 && !app.opposite && !app.reduceOnly
   const leverageSlider = <Slider aria-label="Target account leverage" aria-describedby={app.leverageHint ? 'leverage-hint' : undefined}
@@ -105,13 +106,13 @@ export function Ticket({ app, dark }: { app: Shroud; dark: Dark }) {
             <Text as="label" className="label" htmlFor="order-size">Order size</Text>
             <DecimalField id="order-size" value={size} onChange={setSize} unit={instrument.ticker}
               invalid={app.oversized || (!needsWallet && /^(Enter a size|Use increments|Insufficient margin)/.test(submitReason))}
-              unitControl={<Button type="button" size="1" color="gray" variant="ghost" aria-label={`Size unit: ${app.unit === 'base' ? instrument.ticker : 'USD'}. Switch unit`} onClick={app.setUnit}>{app.unit === 'base' ? instrument.ticker : 'USD'} ⇄</Button>} />
+              unitControl={<Button type="button" size="1" color="gray" variant="ghost" className="unit-toggle" aria-label={`Size unit: ${app.unit === 'base' ? instrument.ticker : 'USD'}. Switch unit`} onClick={app.setUnit}>{app.unit === 'base' ? instrument.ticker : 'USD'} ⇄</Button>} />
             <div className="presets" role="group" aria-label={app.opposite ? 'Close percent of position' : 'Percent of available buying power'}>
               {SIZE_PRESETS.map((pct) => <Button key={pct} size="1" type="button" disabled={!app.buyingPowerLots} aria-pressed={!!app.sizing && 'percent' in app.sizing && app.sizing.percent === pct} onClick={() => app.setPercent(pct)}>{pct}%</Button>)}
             </div>
           </div>
           <div className="leverage">
-            <Flex justify="between" align="baseline" gap="2"><Text className="label">Account leverage after trade</Text><output>{fill && equity > 0 ? `${Number(leverage.toFixed(2))}×` : '—'}</output></Flex>
+            <Flex justify="between" align="baseline" gap="2"><Text className="label">Leverage after order</Text><output>{leverageText}</output></Flex>
             {app.opposite ? <Tip content={app.leverageHint}>
               <div tabIndex={0}>{leverageSlider}</div>
             </Tip> : leverageSlider}
@@ -124,22 +125,11 @@ export function Ticket({ app, dark }: { app: Shroud; dark: Dark }) {
             </div>
             {app.leverageHint && <Text size="1" className="muted" role="status" id="leverage-hint">{app.leverageHint}</Text>}
           </div>
-          <dl className="ticket-metrics">
-            <div><dt>Order notional</dt><dd>{fill ? dollars(notional) : '—'}</dd></div>
-            <div><dt>Position margin / free</dt><dd>{fill && equity > 0 ? `${dollars(marginUsed)} / ${dollars(app.freeMargin)}` : '—'}</dd></div>
-            <div><dt>Liquidation <Help label="About liquidation" text="Estimated mark where the position falls below maintenance margin." /></dt><dd className={immediateLiquidation ? 'short' : liqAfter !== null ? 'liquidation' : 'muted'}>{liquidationValue}</dd></div>
-            <div><dt>Spread <Help label="About the spread" text="Cost versus the current mark. There is no separate trading fee." /></dt><dd>{spread === undefined ? '—' : `${(spread / 100).toFixed(2)}% · ${dollars(notionalUsd(app.lots, Math.abs(app.mark - fill)))}`}</dd></div>
-          </dl>
-          <Flex justify="between" align="center" gap="2">
-            <Text as="label" htmlFor="order-slippage" className="label">Market slippage</Text><Choice id="order-slippage" value={String(app.slippage)} onChange={(next) => app.setSlippage(Number(next))} options={SLIPPAGE_OPTIONS} />
-          </Flex>
-          <OneClickRow app={app} />
-          {!!pos && <Text as="label" size="1" className="reduce-only"><Checkbox size="1" color="gray" checked={app.reduceOnly} onCheckedChange={(next) => app.setReduceOnly(next === true)} /> Reduce-only</Text>}
-          <section className="private-ticket" data-active={attach || live || undefined} aria-labelledby="private-ticket-title">
+          <section className="private-ticket ticket-exits" data-active={attach || live || undefined} aria-labelledby="private-ticket-title">
             <Flex justify="between" align="center" gap="2">
-              <Flex align="center" gap="2" className={attach || live ? 'private' : 'muted'}><LockKeyhole size={15} aria-hidden="true" />
-                <Heading as="h3" size="3" id="private-ticket-title">{protectPosition ? 'Private stop' : <label htmlFor="private-stop-toggle">Private stop</label>}</Heading>
-                <Help label="About private stops" text="One trigger per market position. Arcium checks the encrypted trigger without seeing its price." />
+              <Flex align="center" gap="2" className={attach || live ? 'private' : 'muted'}><LockKeyhole size={14} aria-hidden="true" />
+                <Heading as="h3" size="2" id="private-ticket-title">{protectPosition ? 'Private stop' : <label htmlFor="private-stop-toggle">Private stop</label>}</Heading>
+                <Help label="About private stops" text="One encrypted stop-loss or take-profit per market position. Arcium checks the trigger without anyone seeing its price." />
               </Flex>
               {app.pendingStop ? <Badge color="cyan" variant="soft">{app.pendingStop.kind === 'arming' ? 'Arming…' : 'Canceling…'}</Badge>
                 : protectPosition && live && stop ? <Badge color={app.stopMatchesPosition ? 'cyan' : 'gray'} variant="soft">{app.stopMatchesPosition ? stopStatusLabel(stop, app.slot) : 'Ended'}</Badge>
@@ -155,6 +145,13 @@ export function Ticket({ app, dark }: { app: Shroud; dark: Dark }) {
             </> : attachStop ? <StopFields draft={orderStop} referenceLabel="estimated fill" />
                 : attach && <Text size="1" className="muted">No stop is added to a reduce-only or closing order.</Text>}
           </section>
+          <div className="ticket-options">
+            <Flex justify="between" align="center" gap="2">
+              <Text as="label" htmlFor="order-slippage" className="label">Max slippage</Text><Choice id="order-slippage" value={String(app.slippage)} onChange={(next) => app.setSlippage(Number(next))} options={SLIPPAGE_OPTIONS} />
+            </Flex>
+            {!!pos && <Text as="label" size="1" className="reduce-only label"><Checkbox size="1" color="gray" checked={app.reduceOnly} onCheckedChange={(next) => app.setReduceOnly(next === true)} /> Reduce-only</Text>}
+            <OneClickRow app={app} />
+          </div>
         </div>
         <div className="submit-wrap">
           <Flex className="ticket-equity" justify="between" align="center" gap="2">
@@ -163,11 +160,18 @@ export function Ticket({ app, dark }: { app: Shroud; dark: Dark }) {
             {!needsWallet && <Collateral key={app.owner?.toBase58()} app={app} />}
           </Flex>
           {isDevnet && <Funding app={app} />}
-          {needsWallet ? <Button size="2" color="gray" variant="solid" highContrast type="button" disabled={app.connecting} onClick={connectWallet}><Wallet size={15} aria-hidden="true" />{app.connecting ? 'Connecting…' : 'Connect wallet'}</Button>
+          <dl className="ticket-metrics order-summary" aria-label="Order summary">
+            <div><dt>Est. fill price</dt><dd>{fill ? px(fill) : '—'}</dd></div>
+            <div><dt>Order value</dt><dd>{fill ? dollars(notional) : '—'}</dd></div>
+            <div><dt>Margin / free <Help label="About margin" text="Margin the position holds after this order, and the collateral left free in this market account." /></dt><dd>{fill && equity > 0 ? `${dollars(marginUsed)} / ${dollars(app.freeMargin)}` : '—'}</dd></div>
+            <div><dt>Liquidation price <Help label="About liquidation" text="Estimated mark where the position falls below maintenance margin." /></dt><dd className={immediateLiquidation ? 'short' : liqAfter !== null ? 'liquidation' : 'muted'}>{liquidationValue}</dd></div>
+            <div><dt>Spread cost <Help label="About the spread" text="Cost versus the current mark. There is no separate trading fee." /></dt><dd>{spread === undefined ? '—' : `${(spread / 100).toFixed(2)}% · ${dollars(notionalUsd(app.lots, Math.abs(app.mark - fill)))}`}</dd></div>
+          </dl>
+          {needsWallet ? <Button size="2" color="gray" variant="solid" highContrast type="button" disabled={app.connecting} onClick={connectWallet}><Wallet size={15} aria-hidden="true" />{app.connecting ? 'Connecting…' : 'Connect wallet to trade'}</Button>
             : <Button className={suggested ? 'suggested-submit' : undefined} size="2" color={app.cancelPrivateStop ? 'amber' : side === 0 ? 'jade' : 'tomato'} highContrast type="button" onClick={() => void app.submitOrder()} disabled={!!submitReason} aria-describedby={submitReason ? 'order-reason' : undefined}>
               {busy ? 'Transaction pending…' : app.submitLabel}
             </Button>}
-          {(!needsWallet && submitReason || app.oversized) && <Text className="label" id="order-reason" aria-live="polite">{app.oversized ? 'Size too large' : submitReason}</Text>}
+          {(!needsWallet && submitReason || app.oversized) && <Text className="label submit-reason" id="order-reason" aria-live="polite">{app.oversized ? 'Size too large' : submitReason}</Text>}
         </div>
       </div>
     </aside>

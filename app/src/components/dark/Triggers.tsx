@@ -1,5 +1,6 @@
 import { useState } from 'react'
 import { Button, Flex, Switch, Text } from '@radix-ui/themes'
+import { LockKeyhole } from 'lucide-react'
 import { fmtPrice, type Market } from '../../markets'
 import { parseScaled, pnl, quote } from '../../darkMath'
 import { DecimalField, Help } from '../Controls'
@@ -109,10 +110,11 @@ export function Triggers(props: Props) {
   }
 
   return (
-    <div className="dark-triggers" data-open={open || undefined}>
+    <div className="dark-triggers ticket-exits" data-open={open || undefined}>
       <Flex justify="between" align="center" gap="2">
-        <Flex align="center" gap="1">
-          <Text as="label" size="1" htmlFor="dark-triggers-toggle" className="label">Take-profit / stop-loss</Text>
+        <Flex align="center" gap="2" className="dark-triggers-title">
+          <LockKeyhole size={14} aria-hidden="true" />
+          <Text as="label" htmlFor="dark-triggers-toggle">Take-profit / stop-loss</Text>
           <Help label="About hidden take-profit and stop-loss" text="Optional exits stored encrypted with your position. Every few seconds Arcium MPC compares them with the mark; when one is crossed, the position closes at the mark less the spread. Nobody, including the keeper, sees the levels. The PnL shown is that exit; the percentage is of the account’s collateral." />
         </Flex>
         <Switch id="dark-triggers-toggle" size="1" checked={open} disabled={!!disabled} aria-describedby={disabled ? 'dark-triggers-note' : undefined} onCheckedChange={toggle} />

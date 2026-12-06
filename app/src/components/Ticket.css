@@ -144,6 +144,13 @@
 .leverage .rt-SliderThumb[data-disabled]::after { background: var(--muted); }
 
 .ticket-metrics { border-top: 1px solid var(--rule); padding-top: 7px; }
+/* The order summary sits in the pinned footer, right above the submit button, so it stays in view while editing. */
+.submit-wrap .order-summary { padding-top: 6px; }
+.submit-wrap .order-summary > div { min-height: 21px; }
+.submit-wrap .order-summary dt { font-size: 12px; gap: 4px; }
+.submit-wrap .order-summary dd { font-size: 13px; font-variant-numeric: tabular-nums; }
+.order-summary .help-button { margin-block: -4px; }
+.submit-reason { text-align: center; }
 .ticket-metrics > div {
   display: grid;
   grid-template-columns: minmax(0, 1fr) auto;
@@ -155,13 +162,18 @@
 .ticket-metrics dd { font-size: 14px; font-weight: 550; text-align: right; }
 .ticket .rt-IconButton { color: var(--muted); }
 
-.private-ticket {
+/* Exits (private stop here, take-profit / stop-loss in hidden mode) share one boxed section style. */
+.ticket-exits, .dark-triggers {
   display: grid;
   gap: 8px;
-  border-top: 1px solid var(--rule);
-  padding-top: 12px;
+  padding: 8px 10px;
+  border: 1px solid var(--rule);
+  border-radius: var(--radius, 4px);
 }
-.private-ticket h3 { color: var(--text); font-size: 15px; letter-spacing: -.015em; font-weight: 620; }
+.ticket-exits[data-active], .dark-triggers[data-open] { border-color: var(--rule-strong); }
+.private-ticket h3 { color: var(--text); font-size: 13px; letter-spacing: -.01em; font-weight: 600; }
+.ticket-options { display: grid; gap: 6px; }
+.ticket-options .label { font-size: 12px; }
 .private-ticket h3 label { cursor: pointer; }
 .private-ticket .rt-SwitchRoot { --switch-height: 16px; --switch-thumb-inset: 3px; }
 .private-ticket .rt-SwitchRoot::before { background: var(--raised); border: 1px solid var(--rule); box-shadow: none; }
@@ -198,28 +210,31 @@
   border-top: 1px solid var(--rule);
   background: var(--panel);
 }
-.submit-wrap > .rt-Button { height: 36px; font-weight: 650; }
+.submit-wrap > .rt-Button { height: 38px; font-weight: 650; }
 .submit-wrap > .rt-Button:disabled { color: var(--muted); }
 @media (min-width: 820px) {
   .ticket { container: order-ticket / size; }
 }
 @container order-ticket (max-height: 765px) {
   .ticket-content { gap: 7px; padding-block: 10px 14px; }
-  .private-ticket { gap: 5px; padding-top: 8px; }
+  .private-ticket { gap: 6px; }
+  .submit-wrap .order-summary > div { min-height: 20px; }
 }
 @container order-ticket (max-height: 630px) {
   .ticket-content { gap: 6px; padding-block: 8px 14px; }
   .ticket .size-field .decimal-field { --text-field-height: 36px; }
   .ticket-metrics { padding-top: 5px; }
   .ticket-metrics > div { min-height: 22px; }
-  .private-ticket { gap: 6px; padding-top: 8px; }
-  .submit-wrap { padding-block: 8px 12px; }
+  .private-ticket { gap: 6px; padding-block: 6px; }
+  .submit-wrap { gap: 6px; padding-block: 8px 12px; }
+  .submit-wrap .order-summary > div { min-height: 19px; }
 }
 @container order-ticket (max-height: 565px) {
   .ticket-content { gap: 5px; padding-block: 6px; }
   .ticket-metrics > div { min-height: 20px; }
   .private-ticket { gap: 4px; }
   .submit-wrap { padding-block: 6px 10px; }
+  .submit-wrap > .rt-Button { height: 34px; }
 }
 @media (width < 820px) {
   .ticket { order: 2; border-left: 0; border-top: 1px solid var(--rule); }

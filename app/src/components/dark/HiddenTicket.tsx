@@ -20,6 +20,8 @@ import {
 } from './helpers'
 
 const PRESETS = [25, 50, 75, 100] as const
+/** Leverage as text: two decimals, and never a misleading 0× for a tiny position. */
+const times = (lev: number) => lev > 0 && lev < 0.01 ? '<0.01×' : `${lev.toFixed(2)}×`
 const LEVERAGES = [1, 2, 5, 10] as const
 
 /** A price field: blank is "none" (0), anything else must be a positive price with up to 6 decimals. */
@@ -66,13 +68,15 @@ export function HiddenTicket({ app, dark }: { app: Shroud; dark: Dark }) {
       {listed.map((item, i) => <span key={item.symbol}>{i ? ', ' : ''}<button type="button" className="link-button" onClick={() => selectMarket(item.symbol)}>{item.label}</button></span>)}.
     </Callout.Text></Callout.Root>
   } else if (!dark.owner) {
-    body = <Gate icon={<Wallet size={18} aria-hidden="true" />} title="Connect a wallet" body="Hidden accounts belong to your wallet. Only your wallet can decrypt them.">
-      <Button type="button" onClick={connectWallet}>Connect wallet</Button>
+    body = <Gate icon={<Wallet size={16} aria-hidden="true" />} title="Connect a wallet" body="Hidden accounts belong to your wallet, and only it can decrypt them.">
+      <Button type="button" size="2" color="gray" variant="solid" highContrast disabled={app.connecting} onClick={connectWallet}>
+        <Wallet size={15} aria-hidden="true" />{app.connecting ? 'Connecting…' : 'Connect wallet'}
+      </Button>
     </Gate>
   } else if (!dark.secret) {
-    body = <Gate icon={<KeyRound size={18} aria-hidden="true" />} title="Unlock your viewing key"
-      body="Sign a message (not a transaction) to derive the key that encrypts your orders and decrypts your positions in this browser. The same wallet gives the same key on any device; it is never sent anywhere.">
-      {dark.canSign ? <Button type="button" onClick={dark.unlock}>Sign to unlock</Button>
+    body = <Gate icon={<KeyRound size={16} aria-hidden="true" />} title="Unlock your viewing key"
+      body="Sign a message (free, not a transaction). It creates the key that encrypts your orders and reads your positions, in this browser only. The same wallet gives the same key on any device.">
+      {dark.canSign ? <Button type="button" size="2" color="cyan" variant="solid" highContrast onClick={dark.unlock}><KeyRound size={15} aria-hidden="true" />Sign to unlock</Button>
         : <Text size="1" className="dark-warn">This wallet cannot sign messages. Use Phantom, Solflare or Backpack for hidden mode.</Text>}
     </Gate>
   } else if (!slots || !slot) {
@@ -85,7 +89,7 @@ export function HiddenTicket({ app, dark }: { app: Shroud; dark: Dark }) {
     <aside className="ticket hidden-ticket" aria-labelledby="ticket-heading">
       <div className="ticket-form">
         <Heading as="h2" size="3" id="ticket-heading" className="ticket-heading">
-          Hidden order <Badge color="cyan" variant="soft"><EyeOff size={11} aria-hidden="true" />Encrypted</Badge>
+          Market order <Badge color="cyan" variant="soft"><EyeOff size={11} aria-hidden="true" />Encrypted</Badge>
           <Help label="About hidden mode" text={ABOUT} />
         </Heading>
         {body !== null ? <div className="ticket-content"><ModeSwitch />{body}</div>
@@ -167,10 +171,14 @@ function AccountOrder({ app, dark, slot, index, onPick }: { app: Shroud; dark: D
   const projected = lots && fill && mark ? project(view, here, index, buy, lots, fill, uncredited) : null
   const liqAfter = projected ? liquidationPrice(projected) : null
   const levAfter = projected && mark ? leverage(projected, mark) : null
+  // A liquidation level already past the mark: the order would be liquidated at once (an unfunded account, say).
+  const liqNow = !!liqAfter && !!mark && !!projected && (projected.isLong ? liqAfter >= mark : liqAfter <= mark)
   // With one-click on, the session key pays for orders, not the wallet.
   const sessionPays = dark.oneClick.usable
   const lowSol = !sessionPays && app.balance !== null && app.balance < DARK_SOL_MIN
   const verb = buy ? 'Buy' : 'Sell'
+  // The single next step for an empty account: deposit (when the wallet has dUSDC to deposit).
+  const needsFunds = !!state && !slot.foreignKey && !slot.unreadable && !pending && !here && free === 0n && !!dark.tokens && dark.tokens > 0n
   const canClear = !!here && !stop && !take && !cleared.stop && !cleared.take && (here.stop > 0n || here.take > 0n)
 
   const reason = !state ? '' : slot.foreignKey ? 'Opened with another viewing key'
@@ -230,9 +238,12 @@ function AccountOrder({ app, dark, slot, index, onPick }: { app: Shroud; dark: D
       <div className="ticket-content">
         <ModeSwitch />
         <div className="dark-field">
-          <Text size="1" className="label" id="hidden-account-label">Hidden account</Text>
-          <Select.Root value={String(slot.index)} onValueChange={(next) => onPick(Number(next))}>
-            <Select.Trigger aria-labelledby="hidden-account-label" />
+          <Flex align="center" gap="1">
+            <Text size="1" className="label" id="hidden-account-label">Hidden account</Text>
+            <Help label="About hidden accounts" text="Each hidden account holds one encrypted position and its own dUSDC collateral. Use another account to hold a second position." />
+          </Flex>
+          <Select.Root value={String(slot.index)} onValueChange={(next) => onPick(Number(next))} size="1">
+            <Select.Trigger aria-labelledby="hidden-account-label" color="gray" variant="surface" />
             <Select.Content>{choices.map((item) => (
               <Select.Item key={item.index} value={String(item.index)} disabled={!fits(item, index)}>
                 #{item.index + 1} · {item.state ? slotLabel(item) : 'New account'}
@@ -243,7 +254,7 @@ function AccountOrder({ app, dark, slot, index, onPick }: { app: Shroud; dark: D
 
         {!state ? <div className="dark-gate">
           <Text size="2">Account #{slot.index + 1} is not opened yet. Each hidden account holds one position.</Text>
-          <Button type="button" disabled={!!dark.busy || (app.balance !== null && app.balance < OPEN_SOL_MIN)} onClick={() => dark.open(slot.index)}>Open hidden account</Button>
+          <Button type="button" size="2" color="cyan" variant="solid" highContrast disabled={!!dark.busy || (app.balance !== null && app.balance < OPEN_SOL_MIN)} onClick={() => dark.open(slot.index)}>Open hidden account</Button>
           <Text size="1" className={app.balance !== null && app.balance < OPEN_SOL_MIN ? 'dark-warn' : 'muted'}>
             {app.balance !== null && app.balance < OPEN_SOL_MIN
               ? `Needs ≈ ${OPEN_SOL_MIN} SOL in your wallet (account rent and the first fees).`
@@ -299,7 +310,7 @@ function AccountOrder({ app, dark, slot, index, onPick }: { app: Shroud; dark: D
           <div className="leverage">
             <Flex justify="between" align="baseline" gap="2">
               <Text className="label">Leverage after order</Text>
-              <output>{closing ? 'Flat' : levAfter === null ? levNow ? `${levNow.toFixed(2)}×` : '—' : `${levAfter.toFixed(2)}×`}</output>
+              <output>{closing ? 'Flat' : levAfter === null ? levNow ? times(levNow) : '—' : times(levAfter)}</output>
             </Flex>
             <Slider aria-label="Target leverage" size="1" color="gray" min={0} max={10} step={0.1} disabled={!canLever}
               value={[sliderValue]} onValueChange={([next]) => setLeverage(next)} />
@@ -308,7 +319,7 @@ function AccountOrder({ app, dark, slot, index, onPick }: { app: Shroud; dark: D
                 aria-pressed={levAfter !== null && Math.abs(levAfter - lev) < 0.05} onClick={() => setLeverage(lev)}>{lev}×</Button>)}
             </div>
             {reducing && <Text size="1" className="muted">This order reduces your {here.isLong ? 'long' : 'short'}; use the size presets.</Text>}
-            {!reducing && equityNow === 0n && <Text size="1" className="muted">Deposit dUSDC to set leverage.</Text>}
+            {!reducing && equityNow === 0n && !needsFunds && <Text size="1" className="muted">Deposit dUSDC to set leverage.</Text>}
           </div>
           <Triggers m={m} isLong={resultLong} mark={mark} spread={spread}
             entry={projected?.entry ?? here?.entry ?? fill} lots={projected?.lots ?? here?.lots ?? lots}
@@ -320,33 +331,39 @@ function AccountOrder({ app, dark, slot, index, onPick }: { app: Shroud; dark: D
             cleared={cleared} setCleared={(kind, value) => { onPick(slot.index); setClearedState((now) => ({ ...now, [kind]: value })) }}
             disabled={closing ? 'Closing to flat removes the take-profit and stop-loss.' : undefined} />
           {flipping && (here.stop > 0n || here.take > 0n) && <Text size="1" className="muted">Flipping drops the old take-profit and stop-loss; set new ones for the new side.</Text>}
-          <dl className="ticket-metrics">
-            <div><dt>Fill ≈</dt><dd>{fill === null ? '—' : fmtPrice(fill, m)}</dd></div>
-            <div><dt>Order notional</dt><dd>{lots && fill ? usd(notional(lots, fill)) : '—'}</dd></div>
-            <div><dt>Margin / free</dt><dd>{margin !== null ? `${usd(margin)} / ${usd(available)}` : reducing && lots ? `None / ${usd(available)}` : `— / ${usd(available)}`}</dd></div>
-            <div><dt>Liquidation ≈</dt><dd className={liqAfter ? 'liquidation' : 'muted'}>{closing ? '—' : liqAfter === null ? '—' : liqAfter === 0n ? 'None' : fmtPrice(liqAfter, m)}</dd></div>
-          </dl>
-          <HiddenOneClick dark={dark} balance={app.balance} />
-          {isDevnet && <Flex justify="between" align="center" gap="2" className="dark-wallet">
-            <Text size="1" className="muted">Wallet {tokens(dark.tokens)} dUSDC</Text>
-            <Button type="button" size="1" variant="ghost" color="cyan" disabled={!!dark.busy} onClick={() => dark.faucet(FAUCET)}>Get 1,000 test dUSDC</Button>
-          </Flex>}
+          <div className="ticket-options">
+            <HiddenOneClick dark={dark} balance={app.balance} />
+            {isDevnet && <Flex justify="between" align="center" gap="2" className="dark-wallet">
+              <Text size="1" className="label">Wallet {tokens(dark.tokens)} dUSDC</Text>
+              <Button type="button" size="1" variant="ghost" color="cyan" disabled={!!dark.busy} onClick={() => dark.faucet(FAUCET)}>Get 1,000 test dUSDC</Button>
+            </Flex>}
+          </div>
         </>}
       </div>
 
       <div className="submit-wrap hidden-footer">
-        {state && !slot.foreignKey && <Flex justify="between" align="center" gap="2">
-          <Text className="label">Hidden collateral</Text>
+        {state && !slot.foreignKey && <Flex className="ticket-equity" justify="between" align="center" gap="2">
+          <Text className="label">Account #{slot.index + 1} equity</Text>
           <Text className="ticket-number">{slot.unreadable ? '—' : usd((here && mark ? equity(here, mark) : view?.collateral ?? 0n) + uncredited)}</Text>
           <FundsDialog dark={dark} slot={slot} trigger={<Button type="button" size="1" variant="soft" color="gray">Deposit / withdraw</Button>} />
         </Flex>}
         {isDevnet && lowSol && <Funding app={app} />}
-        {state && !slot.foreignKey && <Button type="submit" size="2" highContrast color={triggersOnly ? 'cyan' : buy ? 'jade' : 'tomato'} disabled={!!reason}
-          aria-describedby="hidden-reason">
-          <ShieldCheck size={15} aria-hidden="true" />
-          {triggersOnly ? 'Update stop / take-profit' : closing ? `Close ${units(lots!)} ${m.ticker} hidden` : `${verb} ${lots ? `${units(lots)} ${m.ticker} ` : ''}hidden`}
-        </Button>}
-        <Text size="1" className="label" id="hidden-reason" aria-live="polite">{reason}</Text>
+        {state && !slot.foreignKey && <dl className="ticket-metrics order-summary" aria-label="Order summary">
+          <div><dt>Est. fill price</dt><dd>{fill === null ? '—' : fmtPrice(fill, m)}</dd></div>
+          <div><dt>Order value</dt><dd>{lots && fill ? usd(notional(lots, fill)) : '—'}</dd></div>
+          <div><dt>Margin / free <Help label="About margin" text="Margin this order sets aside (at least 10% of the new exposure), and the collateral free in this hidden account." /></dt><dd>{margin !== null ? `${usd(margin)} / ${usd(available)}` : reducing && lots ? `None / ${usd(available)}` : `— / ${usd(available)}`}</dd></div>
+          <div><dt>Liquidation price <Help label="About liquidation" text="Estimated mark where the position falls below 5% maintenance margin. MPC checks it privately." /></dt><dd className={liqNow ? 'short' : liqAfter ? 'liquidation' : 'muted'}>{closing ? '—' : liqAfter === null ? '—' : liqNow ? 'Immediate' : liqAfter === 0n ? 'None' : fmtPrice(liqAfter, m)}</dd></div>
+          <div><dt>Spread cost <Help label="About the spread" text="Cost versus the oracle mark. There is no separate trading fee; MPC fees are paid in SOL." /></dt><dd>{!mark || !fill ? '—' : `${(Number(spread) / 100).toFixed(2)}%${lots ? ` · ${usd(notional(lots, fill > mark ? fill - mark : mark - fill))}` : ''}`}</dd></div>
+        </dl>}
+        {needsFunds ? <FundsDialog dark={dark} slot={slot} trigger={<Button type="button" size="2" color="cyan" variant="solid" highContrast>
+          <Wallet size={15} aria-hidden="true" />Deposit dUSDC to trade
+        </Button>} />
+          : state && !slot.foreignKey && <Button type="submit" size="2" highContrast color={triggersOnly ? 'cyan' : buy ? 'jade' : 'tomato'} disabled={!!reason}
+            aria-describedby="hidden-reason">
+            <ShieldCheck size={15} aria-hidden="true" />
+            {triggersOnly ? 'Update stop / take-profit' : closing ? `Close ${units(lots!)} ${m.ticker} hidden` : `${verb} ${lots ? `${units(lots)} ${m.ticker} ` : ''}hidden`}
+          </Button>}
+        <Text size="1" className="label submit-reason" id="hidden-reason" aria-live="polite">{needsFunds ? 'This hidden account has no collateral yet.' : reason}</Text>
       </div>
     </form>
   )

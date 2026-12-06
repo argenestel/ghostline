@@ -11,24 +11,33 @@ import { exact, hasPosition, priceOf, tokens, usd } from './helpers'
 import { DecimalField } from '../Controls'
 import './Dark.css'
 
+/** What each trading mode means, in one line under the switch. */
+const MODE_NOTE = {
+  standard: 'Public position, with an optional encrypted stop.',
+  hidden: 'Market, side, size and exits stay encrypted.',
+} as const
+
 /** Standard or hidden trading, at the top of the order ticket. Absent where the dark venue is not deployed. */
 export function ModeSwitch() {
   const mode = useTradeMode()
   if (!darkConfigured) return null
   return (
-    <SegmentedControl.Root className="mode-switch" size="1" radius="small" aria-label="Trading mode" value={mode}
-      onValueChange={(next) => setTradeMode(next === 'hidden' ? 'hidden' : 'standard')}>
-      <SegmentedControl.Item value="standard">Standard</SegmentedControl.Item>
-      <SegmentedControl.Item value="hidden"><EyeOff size={13} aria-hidden="true" />Hidden</SegmentedControl.Item>
-    </SegmentedControl.Root>
+    <div className="mode-switch-wrap">
+      <SegmentedControl.Root className="mode-switch" size="1" radius="small" aria-label="Trading mode" aria-describedby="mode-note" data-mode={mode} value={mode}
+        onValueChange={(next) => setTradeMode(next === 'hidden' ? 'hidden' : 'standard')}>
+        <SegmentedControl.Item value="standard">Standard</SegmentedControl.Item>
+        <SegmentedControl.Item value="hidden"><EyeOff size={13} aria-hidden="true" />Hidden</SegmentedControl.Item>
+      </SegmentedControl.Root>
+      <Text as="p" size="1" className="mode-note" id="mode-note">{MODE_NOTE[mode]}</Text>
+    </div>
   )
 }
 
+/** One gate in front of the hidden ticket: what is missing, why, and the single action that fixes it. */
 export function Gate({ icon, title, body, children }: { icon: ReactNode; title: string; body: string; children: ReactNode }) {
   return (
     <div className="dark-gate">
-      {icon}
-      <Heading as="h3" size="2">{title}</Heading>
+      <Flex align="center" gap="2">{icon}<Heading as="h3" size="2">{title}</Heading></Flex>
       <Text as="p" size="1" className="muted">{body}</Text>
       {children}
     </div>
