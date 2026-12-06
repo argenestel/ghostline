@@ -1,5 +1,5 @@
 import { useState } from 'react'
-import { Badge, Button, Callout, Flex, Heading, SegmentedControl, Select, Spinner, Switch, Text } from '@radix-ui/themes'
+import { Badge, Button, Callout, Flex, Heading, SegmentedControl, Select, Slider, Spinner, Switch, Text } from '@radix-ui/themes'
 import { ArrowDownRight, ArrowUpRight, EyeOff, KeyRound, ShieldCheck, Wallet, Zap } from 'lucide-react'
 import { isDevnet } from '../../config'
 import { fmtPrice, market as currentMarket, MARKETS, selectMarket } from '../../markets'
@@ -20,6 +20,7 @@ import {
 } from './helpers'
 
 const PRESETS = [25, 50, 75, 100] as const
+const LEVERAGES = [1, 2, 5, 10] as const
 
 /** A price field: blank is "none" (0), anything else must be a positive price with up to 6 decimals. */
 const parsePrice = (text: string) => !text ? 0n : parseScaled(text, 6) || null
@@ -187,6 +188,23 @@ function AccountOrder({ app, dark, slot, index, onPick }: { app: Shroud; dark: D
     : margin !== null && margin > available ? available === 0n ? 'Deposit dUSDC to trade' : `Needs ≈ ${usd(margin)}; ${usd(available)} free`
     : ''
 
+  // Leverage: the size that brings the account to `lev`× its equity (a position on the other side is reduced with
+  // the presets instead). Capped at what the margin allows, spread included.
+  const equityNow = here && mark ? equity(here, mark) + uncredited : free
+  const canLever = !reducing && equityNow > 0n && !!fillPrice && !!mark
+  const lotsFor = (lev: number) => {
+    if (!canLever) return 0n
+    const total = BigInt(Math.round(lev * 100)) * equityNow * LOTS / (100n * fillPrice!)
+    const most = equityNow * LOTS * BPS / (mark! * (IM_BPS + spread))
+    return (total < most ? total : most) - (here?.lots ?? 0n)
+  }
+  const setLeverage = (lev: number) => {
+    const next = lotsFor(lev)
+    setSize(next > 0n ? sizeText(next) : '')
+  }
+  const levNow = (here && mark ? leverage(here, mark) : null) ?? 0
+  const sliderValue = Math.min(10, levAfter ?? levNow)
+
   const reset = () => { setSizeText(''); setStopText(''); setTakeText(''); setClearedState({ stop: false, take: false }) }
   /** Size text for `next` lots in the current unit (USD rounded up to the cent, so it buys at least that). */
   const sizeText = (next: bigint) => unit === 'base' || !fillPrice ? units(next).replace(/,/g, '')
@@ -278,6 +296,20 @@ function AccountOrder({ app, dark, slot, index, onPick }: { app: Shroud; dark: D
               })}
             </div>
           </div>
+          <div className="leverage">
+            <Flex justify="between" align="baseline" gap="2">
+              <Text className="label">Leverage after order</Text>
+              <output>{closing ? 'Flat' : levAfter === null ? levNow ? `${levNow.toFixed(2)}×` : '—' : `${levAfter.toFixed(2)}×`}</output>
+            </Flex>
+            <Slider aria-label="Target leverage" size="1" color="gray" min={0} max={10} step={0.1} disabled={!canLever}
+              value={[sliderValue]} onValueChange={([next]) => setLeverage(next)} />
+            <div className="presets" role="group" aria-label="Target leverage presets">
+              {LEVERAGES.map((lev) => <Button key={lev} size="1" type="button" disabled={!canLever || lotsFor(lev) <= 0n}
+                aria-pressed={levAfter !== null && Math.abs(levAfter - lev) < 0.05} onClick={() => setLeverage(lev)}>{lev}×</Button>)}
+            </div>
+            {reducing && <Text size="1" className="muted">This order reduces your {here.isLong ? 'long' : 'short'}; use the size presets.</Text>}
+            {!reducing && equityNow === 0n && <Text size="1" className="muted">Deposit dUSDC to set leverage.</Text>}
+          </div>
           <Triggers m={m} isLong={resultLong} mark={mark} spread={spread}
             entry={projected?.entry ?? here?.entry ?? fill} lots={projected?.lots ?? here?.lots ?? lots}
             collateral={projected?.collateral ?? (view?.collateral ?? 0n) + uncredited}
@@ -292,7 +324,6 @@ function AccountOrder({ app, dark, slot, index, onPick }: { app: Shroud; dark: D
             <div><dt>Fill ≈</dt><dd>{fill === null ? '—' : fmtPrice(fill, m)}</dd></div>
             <div><dt>Order notional</dt><dd>{lots && fill ? usd(notional(lots, fill)) : '—'}</dd></div>
             <div><dt>Margin / free</dt><dd>{margin !== null ? `${usd(margin)} / ${usd(available)}` : reducing && lots ? `None / ${usd(available)}` : `— / ${usd(available)}`}</dd></div>
-            <div><dt>Leverage after</dt><dd>{closing ? 'Flat' : levAfter === null ? '—' : `${levAfter.toFixed(2)}×`}</dd></div>
             <div><dt>Liquidation ≈</dt><dd className={liqAfter ? 'liquidation' : 'muted'}>{closing ? '—' : liqAfter === null ? '—' : liqAfter === 0n ? 'None' : fmtPrice(liqAfter, m)}</dd></div>
           </dl>
           <HiddenOneClick dark={dark} balance={app.balance} />
