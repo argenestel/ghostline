@@ -22,8 +22,12 @@ const fetchWithFallback: typeof fetch = async (input, init) => {
   return fetch(RPC_FALLBACK_URL, init)
 }
 
+const hasFallback = !!RPC_FALLBACK_URL && RPC_FALLBACK_URL !== RPC_URL
+
 export const CONNECTION_CONFIG: ConnectionConfig = {
   commitment: 'confirmed',
-  disableRetryOnRateLimit: true,
-  ...(RPC_FALLBACK_URL && RPC_FALLBACK_URL !== RPC_URL ? { fetch: fetchWithFallback } : {}),
+  // With a fallback, a 429 switches RPC at once; without one (production on the public devnet RPC), web3.js retries
+  // it with backoff (up to five times) instead of failing the action.
+  disableRetryOnRateLimit: hasFallback,
+  ...(hasFallback ? { fetch: fetchWithFallback } : {}),
 }

@@ -70,6 +70,19 @@ export async function start() {
   const page = await browser.newPage({ viewport: { width: 1440, height: 900 } })
   const errors = []
   page.on('pageerror', (error) => errors.push(error.message))
+  // Toasts vanish after a few seconds: keep their text for the report.
+  const toasts = []
+  page.on('console', (message) => { if (message.text().startsWith('[toast] ')) toasts.push(message.text().slice(8, 300)) })
+  await page.addInitScript(() => {
+    const seen = new WeakSet()
+    new MutationObserver(() => {
+      for (const node of document.querySelectorAll('.transaction-toast')) {
+        if (seen.has(node)) continue
+        seen.add(node)
+        setTimeout(() => console.log(`[toast] ${node.textContent?.replace(/\s+/g, ' ').trim()}`), 50)
+      }
+    }).observe(document, { childList: true, subtree: true })
+  })
   if (process.env.E2E_DEBUG) page.on('console', (message) => console.log(`[${message.type()}] ${message.text().slice(0, 300)}`))
   const origin = new URL(BASE).origin
   const stats = { signatures: 0 }
@@ -119,6 +132,7 @@ export async function start() {
     console.log(`Test wallet ${keypair.publicKey.toBase58()} · ${stats.signatures} signatures`)
     for (const line of steps) console.log(line)
     if (errors.length) console.log(`Page errors:\n  ${errors.join('\n  ')}`)
+    if (toasts.length) console.log(`Toasts:\n  ${toasts.join('\n  ')}`)
     process.exitCode = failed || errors.length ? 1 : 0
   }
   return { page, keypair, step, connectWallet, finish, signatures: () => stats.signatures }
