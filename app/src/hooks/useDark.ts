@@ -1,6 +1,6 @@
 import { useCallback, useEffect, useMemo, useRef, useState } from 'react'
 import { useAnchorWallet, useWallet } from '@solana/wallet-adapter-react'
-import { Program } from '@anchor-lang/core'
+import { Program, type BN } from '@anchor-lang/core'
 import { Keypair, LAMPORTS_PER_SOL, SystemProgram, Transaction, type PublicKey } from '@solana/web3.js'
 import { errText } from '../format'
 import { notifications } from '../notifications'
@@ -121,13 +121,19 @@ export function useDark(active = true) {
           return
         }
         const addresses = Array.from({ length: ACCOUNT_SLOTS }, (_, index) => darkAccountAddress(owner, index))
-        const [states, balance, session, sessionLamports] = await Promise.all([
-          program.account.darkAccount.fetchMultiple(addresses, 'confirmed'),
-          connection.getTokenAccountBalance(darkTokenAccount(owner), 'confirmed').then((r) => BigInt(r.value.amount), () => 0n),
-          // Not caught: a failed read keeps the last snapshot rather than showing the session as gone.
-          program.account.darkSession.fetchNullable(darkSessionAddress(owner), 'confirmed'),
-          sessionKey ? connection.getBalance(sessionKey.publicKey, 'confirmed') : Promise.resolve(0),
-        ])
+        // One RPC call for the accounts, the wallet's dUSDC, the session and the session key (the public devnet RPC
+        // rate-limits hard). A failed read keeps the last snapshot rather than showing anything as gone.
+        const infos = await connection.getMultipleAccountsInfo(
+          [...addresses, darkTokenAccount(owner), darkSessionAddress(owner), ...(sessionKey ? [sessionKey.publicKey] : [])],
+          'confirmed')
+        const decode = <T,>(name: 'darkAccount' | 'darkSession', data: Buffer | undefined): T | null =>
+          data ? program.coder.accounts.decode(name, data) as T : null
+        const states = infos.slice(0, ACCOUNT_SLOTS).map((info) => decode<DarkAccountState>('darkAccount', info?.data))
+        const tokenInfo = infos[ACCOUNT_SLOTS]
+        // An SPL token account's amount: a u64 after the mint and owner.
+        const balance = tokenInfo && tokenInfo.data.length >= 72 ? tokenInfo.data.readBigUInt64LE(64) : 0n
+        const session = decode<{ key: PublicKey; expiresSlot: BN; seq: BN; ordersLeft: number }>('darkSession', infos[ACCOUNT_SLOTS + 1]?.data)
+        const sessionLamports = sessionKey ? infos[ACCOUNT_SLOTS + 2]?.lamports ?? 0 : 0
         const timeout = config.pendingTimeoutSlots.toNumber()
         const next = await Promise.all(states.map(async (state, index): Promise<DarkSlot> => {
           const base = { index, address: addresses[index], state, view: null, foreignKey: false, unreadable: false,
