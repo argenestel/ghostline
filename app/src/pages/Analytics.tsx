@@ -19,17 +19,21 @@ type Analytics = {
   generatedAt?: number
   standard?: {
     volume24h?: number; volume7d?: number; fees24h?: number; fees7d?: number; liquidationPenalties7d?: number; liquidations7d?: number
-    trades24h?: number; privateStopFills24h?: number; traders24h?: number; humanTraders24h?: number; botVolumeShare24h?: number
+    trades24h?: number; privateStopFills24h?: number; traders24h?: number; humanTraders24h?: number
+    /** Null when there was no 24h volume to divide. */
+    botVolumeShare24h?: number | null
     openInterestUsd?: number; insurance?: number; daily?: Day[]; markets?: MarketRow[]
   } | null
   hidden?: {
     tvl?: number | null; accounts?: number | null; orders24h?: number; orders7d?: number; opens7d?: number; deposits7d?: number
-    withdrawals7d?: number; depositedUsd7d?: number | null; claimedUsd7d?: number | null; daily?: { day: number; orders?: number }[]; keeperChecks?: number | null
+    /** `withdrawals7d` counts withdraw requests; `claims7d` (newer operators) counts the claims behind `claimedUsd7d`. */
+    withdrawals7d?: number; claims7d?: number; depositedUsd7d?: number | null; claimedUsd7d?: number | null; daily?: { day: number; orders?: number }[]; keeperChecks?: number | null
   } | null
 }
 
 const FEE_NOTE = 'Estimated: each fill’s notional × its market’s current half-spread. The venue charges no explicit trading fee; the spread is its revenue.'
 const VAULT_NOTE = 'dUSDC in the hidden venue’s vault. Includes the house liquidity that pays hidden traders’ profits, so it is not user deposits alone.'
+const HIDDEN_ORDERS_NOTE = 'Encrypted requests submitted to the hidden venue: new orders, closes and TP/SL changes, on any market. Some may be rejected inside MPC. Only the count and time are public.'
 const PRIVACY_NOTE = 'Hidden orders are counted, never described. Market, side and size stay encrypted by design; only counts and times are public.'
 
 const num = (value: unknown): number | null => typeof value === 'number' && Number.isFinite(value) ? value : null
@@ -68,7 +72,10 @@ export function AnalyticsView() {
   const markets = (Array.isArray(standard?.markets) ? standard.markets : []).filter((row) => row && typeof row.symbol === 'string')
   const daily = Array.isArray(standard?.daily) ? standard.daily : []
   const hiddenDaily = Array.isArray(hidden?.daily) ? hidden.daily : []
-  const botShare = num(standard?.botVolumeShare24h)
+  const volume24h = num(standard?.volume24h)
+  // An older operator reports a 0 share for a day with no volume at all: that is no volume, not 0% bots.
+  const botShare = volume24h === 0 ? null : num(standard?.botVolumeShare24h)
+  const claims = num(hidden?.claims7d)
   const listed = markets.filter((row) => row.listed !== false).length
 
   return (
@@ -96,13 +103,13 @@ export function AnalyticsView() {
       )}
 
       <dl className={s.kpis} aria-label="Key metrics" aria-busy={loading}>
-        <Kpi label="24h volume" loading={loading} value={kUsd(num(standard?.volume24h))}
+        <Kpi label="24h volume" loading={loading} value={kUsd(volume24h)}
           sub={<>7d {kUsd(num(standard?.volume7d))}</>}
           hint={isDevnet ? 'Notional of every devnet fill in the last 24 hours, including labelled bots.' : 'Notional of every fill in the last 24 hours.'} />
         <Kpi label="24h est. fees" loading={loading} value={kUsd(num(standard?.fees24h))} sub={<>7d {kUsd(num(standard?.fees7d))}</>} hint={FEE_NOTE} />
         <Kpi label="Open interest" loading={loading} value={kUsd(num(standard?.openInterestUsd))}
           sub={<>Insurance {kUsd(num(standard?.insurance))}</>}
-          hint="One side of every open position at each market’s mark: long and short sizes net to the venue as counterparty." />
+          hint="Sum of open long and short notional across markets, at each market’s mark." />
         <Kpi label="Traders 24h" loading={loading} value={n(num(standard?.traders24h))}
           sub={<>{n(num(standard?.humanTraders24h))} human · {plural(num(standard?.trades24h), 'trade')}</>}
           hint={isDevnet ? 'Distinct trader accounts with a fill in the last 24 hours. Human excludes registered Shroud bots.' : 'Distinct trader accounts with a fill in the last 24 hours.'} />
@@ -111,7 +118,7 @@ export function AnalyticsView() {
           hint={`${VAULT_NOTE} Balances per account are encrypted.`} />
         <Kpi label="Hidden orders 24h" tone="private" loading={loading} value={n(num(hidden?.orders24h))}
           sub={<>7d {n(num(hidden?.orders7d))}</>}
-          hint="Encrypted orders submitted to the hidden venue. Only the count and time are public." />
+          hint={HIDDEN_ORDERS_NOTE} />
       </dl>
 
       <div className={s.split}>
@@ -131,6 +138,10 @@ export function AnalyticsView() {
             <Row label="Liquidations" value={n(num(standard?.liquidations7d))} loading={loading} />
             <Row label={<TipLabel hint="Penalties collected from liquidated accounts, paid into each market’s insurance fund.">Liquidation penalties</TipLabel>}
               value={kUsd(num(standard?.liquidationPenalties7d))} loading={loading} />
+          </dl>
+          {/* Not 7-day values: a 24h count and on-chain balances as of now. */}
+          <header className={`${s.panelHead} ${s.subHead}`}><h3 id="current-title">Current</h3><span className={s.legendText}>24h · on-chain now</span></header>
+          <dl className={s.rows} aria-labelledby="current-title">
             <Row label="Private stops filled 24h" value={n(num(standard?.privateStopFills24h))} tone="private" loading={loading} />
             <Row label="Insurance funds" value={kUsd(num(standard?.insurance))} loading={loading} />
             <Row label="Bad debt" value={kUsd(markets.length ? markets.reduce((sum, row) => sum + (num(row.badDebt) ?? 0), 0) : null)} loading={loading} />
@@ -155,13 +166,14 @@ export function AnalyticsView() {
           <dl className={s.hiddenStats} aria-label="Hidden venue metrics" aria-busy={loading}>
             <Cell label="Vault balance" hint={VAULT_NOTE} value={kUsd(num(hidden?.tvl))} loading={loading} />
             <Cell label="Accounts" value={n(num(hidden?.accounts))} loading={loading} />
-            <Cell label="Orders 24h" value={n(num(hidden?.orders24h))} loading={loading} />
+            <Cell label="Orders 24h" hint={HIDDEN_ORDERS_NOTE} value={n(num(hidden?.orders24h))} loading={loading} />
             <Cell label="Orders 7d" value={n(num(hidden?.orders7d))} loading={loading} />
             <Cell label="Accounts opened 7d" value={n(num(hidden?.opens7d))} loading={loading} />
             <Cell label="Deposited 7d" hint="Public deposit amounts into the hidden venue. What each account does with them stays encrypted."
               value={kUsd(num(hidden?.depositedUsd7d))} sub={plural(num(hidden?.deposits7d), 'deposit')} loading={loading} />
             <Cell label="Withdrawn 7d" hint="Public withdrawal (claim) amounts out of the hidden venue."
-              value={kUsd(num(hidden?.claimedUsd7d))} sub={plural(num(hidden?.withdrawals7d), 'withdrawal')} loading={loading} />
+              value={kUsd(num(hidden?.claimedUsd7d))}
+              sub={claims !== null ? plural(claims, 'claim') : plural(num(hidden?.withdrawals7d), 'request')} loading={loading} />
             <Cell label="Keeper checks" hint="Encrypted comparisons the hidden-venue keeper has run against live marks since it last started." value={n(num(hidden?.keeperChecks))} loading={loading} />
           </dl>
           <div className={s.panel}>
@@ -172,15 +184,18 @@ export function AnalyticsView() {
       </section>
 
       <p className={b.note}>
-        {botShare !== null && isDevnet && <><strong className={s.strong}>{botShare > 0.999 && botShare < 1 ? '>99.9%' : pct.format(botShare)}</strong> of 24h devnet volume came from registered Shroud market-making bots; the rest is from people. </>}
+        {isDevnet && (botShare !== null
+          ? <><strong className={s.strong}>{botShare > 0.999 && botShare < 1 ? '>99.9%' : pct.format(botShare)}</strong> of 24h devnet volume came from registered Shroud market-making bots; the rest is from people. </>
+          : volume24h === 0 ? <>No devnet volume in the last 24 hours. </> : null)}
         Fees are estimates from each market’s half-spread, not collected fees. Open interest and insurance are read from on-chain market accounts; days are UTC.
       </p>
     </section>
   )
 }
 
+/** A label with a hint: a real button, so it opens by keyboard (focus) and by tap on touch screens. */
 function TipLabel({ hint, children }: { hint: string; children: ReactNode }) {
-  return <Tip content={hint}><span tabIndex={0} className={s.hint}>{children}</span></Tip>
+  return <Tip content={hint}><button type="button" className={s.hint}>{children}</button></Tip>
 }
 
 function Kpi({ label, value, sub, hint, tone, loading }: { label: string; value: ReactNode; sub: ReactNode; hint?: string; tone?: 'private'; loading: boolean }) {
@@ -240,7 +255,7 @@ function DailyChart({ days, loading, down }: { days: Day[]; loading: boolean; do
         </tr>
         <tr className={s.textRow}>
           <th scope="row">Trades</th>
-          {days.map((day) => <td key={day.day}>{n(num(day.trades))}</td>)}
+          {days.map((day) => { const value = num(day.trades); return <td key={day.day} data-zero={!value || undefined}>{n(value)}</td> })}
         </tr>
         <tr className={s.textRow}>
           <th scope="row"><span className={s.full}>Liquidations</span><abbr className={s.abbr} title="Liquidations">Liqs</abbr></th>
@@ -281,7 +296,9 @@ function MarketsTable({ rows, loading, down }: { rows: MarketRow[]; loading: boo
   const sorted = [...rows].sort((a, c) => Number(c.listed !== false) - Number(a.listed !== false) || (num(c.volume24h) ?? 0) - (num(a.volume24h) ?? 0))
   const totalVolume = rows.reduce((sum, row) => sum + (num(row.volume24h) ?? 0), 0)
   const total = (key: 'volume24h' | 'fees24h' | 'trades24h' | 'openInterestUsd' | 'insurance') => rows.reduce((sum, row) => sum + (num(row[key]) ?? 0), 0)
-  return <>
+  // No header row over nothing: while loading or when the feed is down, only the status line shows.
+  if (!rows.length) return <p className={b.empty} role="status">{loading ? 'Loading markets…' : down ? 'Market data unavailable.' : 'No market data yet.'}</p>
+  return (
     <div className={`${b.scrollX} ${s.tableScroll}`} tabIndex={0} role="region" aria-label="Markets table, scrolls sideways">
       <Table.Root size="1" className={`${b.table} ${s.markets}`}>
         <Table.Header>
@@ -343,6 +360,5 @@ function MarketsTable({ rows, loading, down }: { rows: MarketRow[]; loading: boo
         </tfoot>}
       </Table.Root>
     </div>
-    {!rows.length && <p className={b.empty} role="status">{loading ? 'Loading markets…' : down ? 'Market data unavailable.' : 'No market data yet.'}</p>}
-  </>
+  )
 }

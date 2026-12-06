@@ -1,7 +1,8 @@
-import { useEffect, useState } from 'react'
+import { useCallback, useEffect, useState, useSyncExternalStore } from 'react'
 
 import { API_BASE, deploymentConfigured } from './deployment'
 import { market } from './markets'
+import { HIDDEN_ORDERS_PATH } from './hiddenTape'
 
 export type Timeframe = 60 | 300 | 900 | 3600 | 14400
 export type Candle = { t: number; o: number; h: number; l: number; c: number; v: number; vb: number; vs: number; n: number; first?: number; ref?: true }
@@ -65,20 +66,72 @@ export function useTrades(limit = 80) {
 }
 
 export type HiddenKind = 'order' | 'open' | 'deposit' | 'withdraw' | 'claim'
-/** One Shroud Dark transaction: only that it happened, when, and what kind. Market, side and size are ciphertext. */
-export type HiddenEvent = { t: number; sig: string; kind: HiddenKind; bot: boolean }
+/**
+ * One Shroud Dark transaction: only that it happened, when, and what kind. Market, side and size are ciphertext.
+ * An `order` is a submitted encrypted request (a new order, a close or a TP/SL change), not a confirmed fill: MPC may
+ * still reject it.
+ */
+/** `id` is unique per row (one transaction can carry several requests); older operators omit it, one row per tx. */
+export type HiddenEvent = { t: number; id?: string; sig: string; kind: HiddenKind; bot: boolean }
 export type HiddenActivity = {
   note?: string; activity: HiddenEvent[]; tvl: number | null; accounts: number | null
-  orders24h: number; orders7d: number; opens7d: number; deposits7d: number; withdrawals7d: number
+  orders24h: number; orders7d: number; opens7d: number; deposits7d: number; withdrawals7d: number; claims7d?: number
   daily: { day: number; orders: number }[]
 }
-/** The API's page cap; the tape and the book ask for the same page so the browser can share the cached response. */
-export const HIDDEN_PAGE = 200
-/** Venue-wide Shroud Dark activity (the same for every market). Null until it answers, or when the operator lacks it. */
-export function useHiddenActivity(limit = HIDDEN_PAGE) {
-  const poll = usePoll<HiddenActivity>(`/hidden?limit=${limit}`, 5_000)
+
+type PollState<T> = { data: T | null; error: boolean; at: number }
+type Feed = { state: PollState<unknown>; listeners: Set<() => void>; stop: (() => void) | null }
+const EMPTY: PollState<never> = { data: null, error: false, at: 0 }
+const feeds = new Map<string, Feed>()
+
+function startFeed(path: string, feed: Feed, everyMs: number) {
+  const controller = new AbortController()
+  let timer: ReturnType<typeof setTimeout>
+  const publish = (state: PollState<unknown>) => { feed.state = state; feed.listeners.forEach((listener) => listener()) }
+  const tick = async () => {
+    try {
+      const data = await get<unknown>(path, AbortSignal.any([controller.signal, AbortSignal.timeout(8_000)]))
+      if (controller.signal.aborted) return
+      publish({ data, error: false, at: Date.now() })
+    } catch {
+      if (controller.signal.aborted) return
+      publish({ ...feed.state, error: true })
+    }
+    timer = setTimeout(tick, document.hidden ? everyMs * 4 : everyMs)
+  }
+  // A remount (tab switch) within one interval reuses the cached page instead of fetching again at once.
+  const age = Date.now() - feed.state.at
+  timer = setTimeout(tick, feed.state.at && age < everyMs ? everyMs - age : 0)
+  return () => { controller.abort(); clearTimeout(timer) }
+}
+
+/** Like `usePoll`, but every component on the same path shares one request loop and its last good value. */
+function useSharedPoll<T>(path: string | null, everyMs: number): PollState<T> {
+  const subscribe = useCallback((onChange: () => void) => {
+    if (!path || !deploymentConfigured) return () => {}
+    let feed = feeds.get(path)
+    if (!feed) feeds.set(path, feed = { state: EMPTY, listeners: new Set(), stop: null })
+    feed.listeners.add(onChange)
+    feed.stop ??= startFeed(path, feed, everyMs)
+    return () => {
+      feed.listeners.delete(onChange)
+      if (!feed.listeners.size) { feed.stop?.(); feed.stop = null }
+    }
+  }, [path, everyMs])
+  const snapshot = () => (path && feeds.get(path)?.state) || EMPTY
+  return useSyncExternalStore(subscribe, snapshot, snapshot) as PollState<T>
+}
+
+/**
+ * Venue-wide Shroud Dark order requests (the same for every market: an order's market is private). The tape and the
+ * book share one poll. `kind=order` keeps deposits and claims from crowding orders out of the page; an operator that
+ * ignores it returns every kind, which `mergeTape` and `hiddenOrdersLastHour` filter. Null until it answers, or when
+ * the operator lacks the feed.
+ */
+export function useHiddenActivity() {
+  const poll = useSharedPoll<HiddenActivity>(HIDDEN_ORDERS_PATH, 5_000)
   const activity = Array.isArray(poll.data?.activity) ? poll.data.activity : null
-  return { activity, summary: activity ? poll.data : null, error: poll.error, at: poll.at }
+  return { activity, error: poll.error, at: poll.at }
 }
 
 export type WalletFill = Omit<Trade, 'pnl'> & { id: string; market: string | null; fee: number | null; pnl: number | null; closedSize?: number }

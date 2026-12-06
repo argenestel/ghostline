@@ -9,7 +9,8 @@ export function Tip({ content, children }: { content: ReactNode; children: React
   if (!coarse()) return <Tooltip content={content}>{children}</Tooltip>
   return <Popover.Root>
     <Popover.Trigger>{children}</Popover.Trigger>
-    <Popover.Content size="1" maxWidth="280px" className="tap-tip"><Text size="2">{content}</Text></Popover.Content>
+    {/* Radix sizes a popover at least as wide as its trigger; a full-width row trigger would push it off-screen. */}
+    <Popover.Content size="1" minWidth="0" maxWidth="min(280px, calc(100vw - 24px))" className="tap-tip"><Text size="2">{content}</Text></Popover.Content>
   </Popover.Root>
 }
 

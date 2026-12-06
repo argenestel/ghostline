@@ -104,7 +104,11 @@
 .tape-toggle:hover { color: var(--text); border-color: var(--rule-strong); }
 .tape-toggle[aria-pressed='true'] { color: var(--private); border-color: color-mix(in srgb, var(--private) 40%, transparent); background: color-mix(in srgb, var(--private) 9%, transparent); }
 .tape-toggle:focus-visible { outline-offset: 1px; }
+/* Narrow tapes keep the lock icon only; the button's aria-label still names it. */
 @container tape (width < 340px) { .tape-toggle-label { display: none; } }
+/* Phones: a finger-sized hit area that stays inside the header row (it must not cover the first trade). */
+.m-layout .trades-head { min-height: 36px; }
+.m-layout .trades-head .tape-toggle::after { inset: -9px -8px; }
 .trade-row[data-side='hidden'] a { background: color-mix(in srgb, var(--private) 4%, transparent); }
 .trade-row[data-side='hidden'] a:hover { background: color-mix(in srgb, var(--private) 10%, var(--raised)); }
 .trade-row[data-side='hidden'] .trade-price { color: var(--private); font-weight: 550; }
@@ -120,18 +124,38 @@
 .book-hidden {
   display: flex;
   align-items: center;
+  flex-wrap: wrap;
   justify-content: space-between;
-  gap: 8px;
+  gap: 0 8px;
+  box-sizing: border-box;
+  width: 100%;
   min-height: 26px;
-  padding-inline: 12px;
+  margin: 0;
+  padding: 0 12px;
+  border: 0;
   border-top: 1px dashed var(--rule);
+  background: transparent;
+  font: inherit;
   font-size: 12px;
+  line-height: 1.2;
+  text-align: left;
   white-space: nowrap;
   color: var(--muted);
   cursor: help;
 }
+.book-hidden:hover { background: var(--raised); }
 .book-hidden:focus-visible { outline-offset: -2px; }
-.book-hidden-label { display: inline-flex; align-items: center; gap: 5px; }
+.m-layout .book-hidden { min-height: 44px; }
+/* A narrow column wraps the count under the label instead of widening the book. */
+.book-hidden > span { padding-block: 4px; }
+.book-hidden-scope { color: var(--muted); font-size: 11px; }
+.stop-book { container: book / inline-size; }
+.book-hidden-scope[data-short] { display: none; }
+@container book (width < 290px) {
+  .book-hidden-scope[data-long] { display: none; }
+  .book-hidden-scope[data-short] { display: inline; }
+}
+.book-hidden-label { display: inline-flex; align-items: center; gap: 5px; color: var(--text); }
 .book-hidden-label svg { color: var(--private); }
 .book-hidden strong { color: var(--private); font-weight: 600; }
 .book-group { border-top: 1px solid var(--rule); }

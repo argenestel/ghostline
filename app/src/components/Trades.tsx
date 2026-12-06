@@ -4,13 +4,17 @@ import { useState } from 'react'
 import { Flex, ScrollArea, Skeleton, Text, Tooltip, VisuallyHidden } from '@radix-ui/themes'
 import { Eye, ListOrdered, LockKeyhole, TriangleAlert } from 'lucide-react'
 import { explorerTx, isDevnet } from '../config'
-import { HIDDEN_PAGE, useHiddenActivity, useTrades, type HiddenEvent, type Trade } from '../marketApi'
-import { mergeTape } from '../hiddenTape'
+import { useHiddenActivity, useTrades, type HiddenEvent, type Trade } from '../marketApi'
+import { HIDDEN_PAGE, mergeTape } from '../hiddenTape'
 import { fmtPrice as px, market } from '../markets'
 
 const TAPE = 80
 const HIDDEN_ROWS_KEY = 'shroud.tape.hidden'
-const HIDDEN_TIP = 'Encrypted Shroud Dark order. Market, side, size and price are private; it filled at the oracle mark ± spread.'
+const HIDDEN_TIP = 'Encrypted Shroud Dark request from any market, not necessarily this one. Market, side, size and price are private; it may be an order, a close or a TP/SL change, and MPC may reject it.'
+
+function readShowHidden() {
+  try { return localStorage.getItem(HIDDEN_ROWS_KEY) !== '0' } catch { return true }
+}
 
 const time = (t: number) => new Date(t).toLocaleTimeString(undefined, { hour12: false })
 const size = (value: number) => value.toLocaleString('en-US', { minimumFractionDigits: market().sizeDecimals, maximumFractionDigits: market().sizeDecimals })
@@ -36,7 +40,10 @@ function FillRow({ trade, isNew }: { trade: Trade; isNew: boolean }) {
   )
 }
 
-/** An encrypted order: the chain shows only that it happened and when, so that is all the row shows. */
+/**
+ * An encrypted request (new order, close or TP/SL change) on any market: the chain shows only that it was submitted
+ * and when, so that is all the row shows. It is not a confirmed fill.
+ */
 function HiddenRow({ event, isNew }: { event: HiddenEvent; isNew: boolean }) {
   // Labelled like public bot fills: devnet only.
   const bot = isDevnet && event.bot
@@ -44,8 +51,8 @@ function HiddenRow({ event, isNew }: { event: HiddenEvent; isNew: boolean }) {
     <li className="trade-row" data-side="hidden" data-new={isNew || undefined}>
       <Tooltip side="left" content={bot ? `${HIDDEN_TIP} Placed by a devnet bot.` : HIDDEN_TIP}>
         <a href={explorerTx(event.sig)} target="_blank" rel="noreferrer">
-          <span className="trade-price">Hidden<VisuallyHidden> order{bot ? ' (bot)' : ''}. Market, side, size and price are private.</VisuallyHidden></span>
-          <span className="trade-size"><LockKeyhole size={12} aria-hidden="true" />private</span>
+          <span className="trade-price">Hidden<VisuallyHidden> request{bot ? ' (bot)' : ''} on any market: an order, a close or a TP/SL change. Market, side, size and price are private.</VisuallyHidden></span>
+          <span className="trade-size" aria-hidden="true"><LockKeyhole size={12} />all mkts</span>
           <span className="trade-time">{time(event.t)}</span>
         </a>
       </Tooltip>
@@ -55,10 +62,13 @@ function HiddenRow({ event, isNew }: { event: HiddenEvent; isNew: boolean }) {
 
 export function Trades() {
   const { trades, error } = useTrades(TAPE)
-  // Venue-wide: an encrypted order's market is private, so every market's tape shows the same hidden orders.
-  const { activity } = useHiddenActivity(HIDDEN_PAGE)
-  const [showHidden, setShowHiddenState] = useState(() => localStorage.getItem(HIDDEN_ROWS_KEY) !== '0')
-  const setShowHidden = (value: boolean) => { localStorage.setItem(HIDDEN_ROWS_KEY, value ? '1' : '0'); setShowHiddenState(value) }
+  // Venue-wide: an encrypted request's market is private, so every market's tape shows the same hidden requests.
+  const { activity } = useHiddenActivity()
+  const [showHidden, setShowHiddenState] = useState(readShowHidden)
+  const setShowHidden = (value: boolean) => {
+    try { localStorage.setItem(HIDDEN_ROWS_KEY, value ? '1' : '0') } catch { /* storage blocked: the choice lasts this visit */ }
+    setShowHiddenState(value)
+  }
   // Fills newer than page load animate once when their row mounts; rows already on screen keep their DOM.
   const [since] = useState(() => Date.now())
   // Without the hidden feed (an operator that predates it, or offline) the tape is exactly the public one.
@@ -68,10 +78,10 @@ export function Trades() {
       <div className="trades-head">
         <span className="trades-head-price">
           {activity && (
-            <Tooltip content={showHidden ? 'Hide encrypted Shroud Dark orders from the tape' : 'Show encrypted Shroud Dark orders on the tape'}>
-              <button type="button" className="tape-toggle" aria-pressed={showHidden} onClick={() => setShowHidden(!showHidden)}>
-                <LockKeyhole size={11} aria-hidden="true" /><span className="tape-toggle-label">Hidden</span>
-                <VisuallyHidden> orders on the tape</VisuallyHidden>
+            // A plain hover/focus tooltip: on touch a tap must toggle, not open a hint (the state is in aria-pressed).
+            <Tooltip content={showHidden ? 'Hide encrypted Shroud Dark requests (all markets) from the tape' : 'Show encrypted Shroud Dark requests (all markets) on the tape'}>
+              <button type="button" className="tape-toggle" aria-pressed={showHidden} aria-label="Hidden requests on the tape" onClick={() => setShowHidden(!showHidden)}>
+                <LockKeyhole size={11} aria-hidden="true" /><span className="tape-toggle-label" aria-hidden="true">Hidden</span>
               </button>
             </Tooltip>
           )}

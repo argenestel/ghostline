@@ -1,6 +1,6 @@
 import assert from 'node:assert/strict'
 import { test } from 'node:test'
-import { hiddenOrdersLastHour, mergeTape } from '../src/hiddenTape.ts'
+import { HIDDEN_ORDERS_PATH, HIDDEN_PAGE, hiddenOrdersLastHour, mergeTape } from '../src/hiddenTape.ts'
 
 const fill = (t, sig = `f${t}`) => ({ t, sig, trader: 'T', owner: null, bot: null, side: 'buy', size: 1, price: 100, notional: 100, pnl: 0, via: 'order', closes: false })
 const hid = (t, kind = 'order', sig = `h${t}`) => ({ t, sig, kind, bot: false })
@@ -47,4 +47,32 @@ test('counts hidden orders in the last hour and flags a full page that may hold 
   const full = [hid(now - 1_000), hid(now - 2_000)]
   assert.deepEqual(hiddenOrdersLastHour(full, now, 2), { count: 2, more: true })
   assert.deepEqual(hiddenOrdersLastHour([], now, 200), { count: 0, more: false })
+})
+
+test('asks the operator for order requests only, one shared page', () => {
+  const url = new URL(HIDDEN_ORDERS_PATH, 'http://x')
+  assert.equal(url.pathname, '/hidden')
+  assert.equal(url.searchParams.get('kind'), 'order')
+  assert.equal(Number(url.searchParams.get('limit')), HIDDEN_PAGE)
+})
+
+test('an orders-only page reaches back past bursts of deposits and claims', () => {
+  // Server-filtered: a short page of orders is everything there is, so no horizon cuts older public fills.
+  const rows = mergeTape([fill(80), fill(20), fill(5)], [hid(60), hid(10)], { tradeLimit: 80, hiddenLimit: 3, limit: 80 })
+  assert.deepEqual(rows.map((r) => `${r.kind}:${r.t}`), ['fill:80', 'hidden:60', 'fill:20', 'hidden:10', 'fill:5'])
+})
+
+test('an operator that ignores kind=order still gets its other kinds filtered out', () => {
+  const now = 10 * 3_600_000
+  const page = [hid(now - 1_000, 'claim'), hid(now - 2_000), hid(now - 3_000, 'withdraw')]
+  assert.deepEqual(hiddenOrdersLastHour(page, now, 3), { count: 1, more: true })
+  assert.deepEqual(mergeTape([], page, opts).map((r) => r.t), [now - 2_000])
+})
+
+test('rows are keyed by id: one transaction can carry several requests; ids dedupe, sig is the fallback', () => {
+  const a = { t: 50, id: 'tx1:0', sig: 'tx1', kind: 'order', bot: false }
+  const b = { t: 50, id: 'tx1:1', sig: 'tx1', kind: 'order', bot: false }
+  const rows = mergeTape([fill(40)], [a, b, { ...a }, hid(30)], opts)
+  assert.deepEqual(rows.map((r) => r.key), ['h:tx1:0', 'h:tx1:1', 'f:f40:40', 'h:h30'])
+  assert.deepEqual(hiddenOrdersLastHour([a, b, { ...a }], 60, 200), { count: 2, more: false })
 })

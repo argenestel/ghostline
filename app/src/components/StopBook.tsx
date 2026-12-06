@@ -1,26 +1,33 @@
 import type { CSSProperties, ReactNode } from 'react'
-import { Badge, Box, Flex, Heading, Skeleton, Table, Text, Tooltip } from '@radix-ui/themes'
+import { Badge, Box, Flex, Heading, Skeleton, Table, Text } from '@radix-ui/themes'
 import { Eye, LockKeyhole } from 'lucide-react'
 import { short } from '../format'
 import type { Shroud } from '../hooks/useShroud'
 import { LIVE } from '../hooks/useShroudEngine'
 import { fmtPrice as px, fmtSize, market } from '../markets'
-import { HIDDEN_PAGE, useHiddenActivity } from '../marketApi'
-import { hiddenOrdersLastHour } from '../hiddenTape'
+import { useHiddenActivity } from '../marketApi'
+import { HIDDEN_PAGE, hiddenOrdersLastHour } from '../hiddenTape'
+import { Tip } from './Controls'
 
-/** Encrypted orders never rest as levels, so the book says how many filled lately instead (venue-wide; the market is private). */
+const HIDDEN_FLOW_TIP = 'Encrypted Shroud Dark requests submitted in the last hour, across all markets (a request’s market is private too): new orders, closes and TP/SL changes. They never rest on the book as levels, and some may be rejected inside Arcium MPC, so this counts requests, not fills.'
+
+/** Encrypted requests never rest as levels, so the book says how many were submitted lately instead (venue-wide). */
 function HiddenFlow() {
   // Counted at the poll that brought the page, so a re-render never shifts the hour.
-  const { activity, at } = useHiddenActivity(HIDDEN_PAGE)
+  const { activity, at } = useHiddenActivity()
   if (!activity) return null
   const { count, more } = hiddenOrdersLastHour(activity, at, HIDDEN_PAGE)
+  const noun = count === 1 && !more ? 'request' : 'requests'
   return (
-    <Tooltip side="left" content="Hidden (Shroud Dark) orders don’t rest on the book: each fills against the oracle mark ± spread inside Arcium MPC, so they never appear as levels. The count is venue-wide, since an order’s market is private too.">
-      <div className="book-hidden" tabIndex={0}>
-        <span className="book-hidden-label"><LockKeyhole size={12} aria-hidden="true" />Hidden flow</span>
-        <span><strong>{count}{more ? '+' : ''}</strong> {count === 1 && !more ? 'order' : 'orders'} · last 1h</span>
-      </div>
-    </Tooltip>
+    <Tip content={HIDDEN_FLOW_TIP}>
+      <button type="button" className="book-hidden" aria-label={`Hidden flow, all markets: ${count}${more ? ' or more' : ''} encrypted ${noun} in the last hour`}>
+        <span className="book-hidden-label" aria-hidden="true">
+          <LockKeyhole size={12} />Hidden flow
+          <span className="book-hidden-scope" data-long>(all markets)</span><span className="book-hidden-scope" data-short>(all mkts)</span>
+        </span>
+        <span aria-hidden="true"><strong>{count}{more ? '+' : ''}</strong> {noun} · 1h</span>
+      </button>
+    </Tip>
   )
 }
 

@@ -11,8 +11,9 @@ type Pane = 'trades' | 'book'
 
 /** Hyperliquid-style side column: the live trade feed and Shroud's stop book share one slot. */
 export function MarketColumn({ app }: { app: Shroud }) {
-  const [pane, setPaneState] = useState<Pane>(() => (localStorage.getItem('shroud.column') === 'book' ? 'book' : 'trades'))
-  const setPane = (value: Pane) => { localStorage.setItem('shroud.column', value); setPaneState(value) }
+  // Storage can be blocked (strict privacy settings): the choice then lasts for the visit.
+  const [pane, setPaneState] = useState<Pane>(() => { try { return localStorage.getItem('shroud.column') === 'book' ? 'book' : 'trades' } catch { return 'trades' } })
+  const setPane = (value: Pane) => { try { localStorage.setItem('shroud.column', value) } catch { /* not saved */ } setPaneState(value) }
   return (
     <Tabs.Root value={pane} onValueChange={(value) => setPane(value as Pane)} className="market-column">
       <div className="market-column-top">

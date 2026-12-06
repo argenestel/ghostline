@@ -14,10 +14,26 @@
 .strong { color: var(--text); font-weight: 600; }
 .muted { color: var(--muted); font-weight: 450; }
 
+/* Hinted labels are buttons (keyboard and tap open the hint) styled as the text they label. */
 .hint {
+  display: inline;
+  margin: 0;
+  padding: 0;
+  border: 0;
+  background: none;
+  color: inherit;
+  font: inherit;
+  letter-spacing: inherit;
+  text-align: inherit;
   cursor: help;
   text-decoration: underline dotted color-mix(in srgb, var(--muted) 60%, transparent);
   text-underline-offset: 3px;
+}
+.hint:focus-visible { outline: 2px solid var(--focus-8, var(--accent-8)); outline-offset: 2px; border-radius: 2px; }
+/* Touch: a taller hit area that stays within the label's own row padding. */
+@media (pointer: coarse) {
+  .hint { position: relative; }
+  .hint::after { content: ''; position: absolute; inset: -6px -4px; }
 }
 
 /* KPI row */
@@ -100,6 +116,8 @@
 .rows dt { color: var(--muted); }
 .rows dd { margin: 0; font-weight: 560; white-space: nowrap; }
 .rows dd[data-tone='private'] { color: var(--private); }
+/* The 24h / on-chain-now group under the 7-day totals. */
+.subHead { margin: 14px 0 6px; padding-top: 10px; border-top: 1px solid var(--rule-strong, var(--rule)); }
 
 /* Sections */
 .section { display: grid; gap: 10px; min-width: 0; margin-top: 8px; }
