@@ -62,12 +62,12 @@ function walletScript({ address, publicKey }) {
 }
 
 /** Launches the browser and returns the page with the signer bridge, plus step bookkeeping. */
-export async function start() {
+export async function start({ viewport = { width: 1440, height: 900 }, video } = {}) {
   const keypair = testWallet()
   // Ed25519 PKCS#8 wrapping of the 32-byte seed, for node:crypto.
   const signingKey = createPrivateKey({ key: Buffer.concat([Buffer.from('302e020100300506032b657004220420', 'hex'), Buffer.from(keypair.secretKey.slice(0, 32))]), format: 'der', type: 'pkcs8' })
   const browser = await chromium.launch({ executablePath: CHROMIUM, headless: process.env.E2E_HEADED !== '1' })
-  const page = await browser.newPage({ viewport: { width: 1440, height: 900 } })
+  const page = await browser.newPage({ viewport, ...(video ? { recordVideo: { dir: video, size: viewport } } : {}) })
   const errors = []
   page.on('pageerror', (error) => errors.push(error.message))
   // Toasts vanish after a few seconds: keep their text for the report.
