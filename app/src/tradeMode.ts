@@ -44,3 +44,8 @@ export const setHiddenSide = (side: 0 | 1) => setHiddenTicket({ side })
 export const requestHiddenAccount = (account: number | null) => setHiddenTicket({ account })
 const subscribeHidden = (listener: () => void) => { hiddenListeners.add(listener); return () => { hiddenListeners.delete(listener) } }
 export const useHiddenTicket = () => useSyncExternalStore(subscribeHidden, () => hiddenTicket)
+
+// The hidden ticket's size unit, kept across market and account switches (the order form remounts on those).
+let sizeUnit: 'base' | 'usd' = 'base'
+export const hiddenSizeUnit = () => sizeUnit
+export function setHiddenSizeUnit(next: 'base' | 'usd') { sizeUnit = next }

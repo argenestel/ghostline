@@ -119,7 +119,7 @@
   box-shadow: none;
 }
 :is(.ticket, .alerts-popover) .decimal-field:focus-within { border-color: var(--muted); outline: 1px solid var(--muted); outline-offset: 0; }
-:is(.ticket, .alerts-popover) .decimal-field:has([aria-invalid='true']) { border-color: var(--text); }
+:is(.ticket, .alerts-popover) .decimal-field:has([aria-invalid='true']) { border-color: var(--tomato-9); }
 :is(.ticket, .alerts-popover) .decimal-field input {
   min-width: 0;
   text-align: right;

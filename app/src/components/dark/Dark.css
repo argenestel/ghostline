@@ -8,7 +8,19 @@
 .hidden-ticket .ticket-heading .rt-Badge { gap: 4px; }
 .dark-field { display: grid; gap: 5px; }
 .dark-field .rt-SelectTrigger { width: 100%; }
-.dark-triggers { display: grid; grid-template-columns: repeat(2, minmax(0, 1fr)); gap: 8px; }
+.dark-triggers { display: grid; gap: 6px; padding: 8px 10px; border: 1px solid var(--rule); border-radius: var(--radius, 4px); }
+.dark-triggers[data-open] { border-color: var(--rule-strong); }
+.trigger-row { display: grid; gap: 4px; }
+.trigger-row + .trigger-row { padding-top: 4px; border-top: 1px solid var(--rule); }
+.trigger-outcome { min-height: 20px; font-variant-numeric: tabular-nums; }
+.trigger-outcome .rt-Button { height: 20px; padding: 0 4px; }
+.size-hint { font-variant-numeric: tabular-nums; }
+.ticket .unit-toggle { height: 24px; padding: 0 6px; margin-right: -4px; white-space: nowrap; }
+.hidden-ticket .rt-SwitchRoot { --switch-height: 16px; --switch-thumb-inset: 3px; }
+.hidden-ticket .rt-SwitchRoot::before { background: var(--raised); border: 1px solid var(--rule); box-shadow: none; }
+.hidden-ticket .rt-SwitchRoot[data-state='checked']::before { background: var(--private); border-color: transparent; }
+.hidden-ticket .rt-SwitchThumb { background: var(--muted); box-shadow: none; }
+.hidden-ticket .rt-SwitchThumb[data-state='checked'] { background: var(--ground); }
 .dark-gate { display: grid; justify-items: start; gap: 8px; padding: 14px; border: 1px solid var(--rule); border-radius: var(--radius); background: var(--ground); }
 .dark-gate p, .dark-gate h3 { margin: 0; }
 .dark-gate > svg { color: var(--private); }

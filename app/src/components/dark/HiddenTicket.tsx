@@ -9,16 +9,20 @@ import {
 } from '../../darkMath'
 import type { Dark, DarkSlot } from '../../hooks/useDark'
 import type { Shroud } from '../../hooks/useShroud'
-import { setHiddenSide, useHiddenTicket } from '../../tradeMode'
+import { hiddenSizeUnit, setHiddenSide, setHiddenSizeUnit, useHiddenTicket } from '../../tradeMode'
 import { DARK_SESSION_TOP_UP_SOL } from '../../darkSession'
 import { DecimalField, Help } from '../Controls'
 import { Funding, useConnectWallet } from '../Header'
 import { FundsDialog, Gate, ModeSwitch, Stat } from './parts'
+import { Triggers, type TriggerKind } from './Triggers'
 import {
   DARK_SOL_MIN, darkIndex, FAUCET, freeCollateral, hasPosition, priceOf, signedUsd, slotLabel, tokens, triggerProblem, units, usd,
 } from './helpers'
 
 const PRESETS = [25, 50, 75, 100] as const
+
+/** A price field: blank is "none" (0), anything else must be a positive price with up to 6 decimals. */
+const parsePrice = (text: string) => !text ? 0n : parseScaled(text, 6) || null
 /** SOL to open a hidden account: its rent plus the first computation's fees. */
 const OPEN_SOL_MIN = 0.008
 const ABOUT = 'Hidden mode trades from separate hidden accounts (one position each, funded in dUSDC). Market, side, size, '
@@ -97,6 +101,11 @@ function AccountOrder({ app, dark, slot, index, onPick }: { app: Shroud; dark: D
   const [size, setSizeText] = useState('')
   const [stop, setStopText] = useState('')
   const [take, setTakeText] = useState('')
+  // Levels the order removes from the position.
+  const [cleared, setClearedState] = useState<Record<TriggerKind, boolean>>({ stop: false, take: false })
+  // Size in the market's base unit (SOL) or in USD of notional.
+  const [unit, setUnitState] = useState(hiddenSizeUnit)
+  const setUnit = (next: 'base' | 'usd') => { setHiddenSizeUnit(next); setUnitState(next) }
   // Typing latches this account (see HiddenTicket).
   const edit = (set: (value: string) => void) => (value: string) => { onPick(slot.index); set(value) }
   const setSize = edit(setSizeText)
@@ -117,24 +126,37 @@ function AccountOrder({ app, dark, slot, index, onPick }: { app: Shroud; dark: D
   const buy = side === 0
   const pending = !!state && state.pending !== 0
   const busy = !!dark.busy || pending
-  const lots = size ? parseScaled(size, 3) : null
-  const stopIn = stop ? parseScaled(stop, 6) : 0n
-  const takeIn = take ? parseScaled(take, 6) : 0n
-  const triggersValid = stopIn !== null && takeIn !== null
+  const fillPrice = mark ? quote(mark, spread, side === 0) : null
+  const usdIn = unit === 'usd' && size ? parseScaled(size, 2) : null
+  // A USD size buys the lots it pays for at the expected fill (rounded down to 0.001).
+  const usdLots = usdIn && fillPrice ? (usdIn * 10_000n * LOTS / fillPrice) || null : null
+  const reducing = !!here && here.isLong !== buy
+  // A USD amount within 0.5% of the position closes it rather than flipping by a tick's worth.
+  const lots = !size ? null : unit === 'base' ? parseScaled(size, 3)
+    : usdLots && reducing && usdLots > here.lots && usdLots * 1000n <= here.lots * 1005n ? here.lots : usdLots
+  // The smallest USD size: one lot, rounded up to the cent.
+  const minUsd = fillPrice ? (notional(1n, fillPrice) + 9_999n) / 10_000n * 10_000n : null
+  const stopIn = parsePrice(stop)
+  const takeIn = parsePrice(take)
   const fill = mark ? quote(mark, spread, buy) : null
   const free = freeCollateral(slot, dark)
-  const triggersOnly = !!here && !size && (!!stop || !!take)
+  const triggersOnly = !!here && !size && (!!stop || !!take || cleared.stop || cleared.take)
 
   // What the order does to the position in this market.
-  const reducing = !!here && here.isLong !== buy
   const closing = reducing && lots !== null && lots === here.lots
+  // Closing to flat sets no levels, so whatever is in the fields does not matter.
+  const triggersValid = closing || (stopIn !== null && takeIn !== null)
   const flipping = reducing && lots !== null && lots > here.lots
   // Existing triggers carry over only while the position keeps its side; closing or flipping drops them.
   const inherit = !!here && !closing && !flipping
-  const orderStop = stopIn || (inherit ? here.stop : 0n)
-  const orderTake = takeIn || (inherit ? here.take : 0n)
+  const orderStop = closing || cleared.stop ? 0n : stopIn || (inherit ? here.stop : 0n)
+  const orderTake = closing || cleared.take ? 0n : takeIn || (inherit ? here.take : 0n)
   const resultLong = triggersOnly ? here.isLong : reducing && !flipping ? here.isLong : buy
-  const problem = closing || !triggersValid ? '' : triggerProblem(resultLong, mark, orderStop ?? 0n, orderTake ?? 0n, m)
+  const problems = {
+    stop: closing || stopIn === null ? '' : triggerProblem(resultLong, mark, orderStop ?? 0n, 0n, m),
+    take: closing || takeIn === null ? '' : triggerProblem(resultLong, mark, 0n, orderTake ?? 0n, m),
+  }
+  const problem = problems.stop || problems.take
   // Margin for the new exposure: the whole order when opening or adding, the part past flat when flipping.
   const newLots = !lots ? null : flipping ? lots - here!.lots : reducing ? null : lots
   const margin = newLots && mark ? openingMargin(newLots, mark, spread) : null
@@ -148,7 +170,7 @@ function AccountOrder({ app, dark, slot, index, onPick }: { app: Shroud; dark: D
   const sessionPays = dark.oneClick.usable
   const lowSol = !sessionPays && app.balance !== null && app.balance < DARK_SOL_MIN
   const verb = buy ? 'Buy' : 'Sell'
-  const canClear = !!here && !stop && !take && (here.stop > 0n || here.take > 0n)
+  const canClear = !!here && !stop && !take && !cleared.stop && !cleared.take && (here.stop > 0n || here.take > 0n)
 
   const reason = !state ? '' : slot.foreignKey ? 'Opened with another viewing key'
     : elsewhere ? `Holds a ${MARKETS[elsewhere.market]?.label} position`
@@ -156,15 +178,25 @@ function AccountOrder({ app, dark, slot, index, onPick }: { app: Shroud; dark: D
     : lowSol ? `Needs ≈ ${DARK_SOL_MIN} SOL for MPC fees`
     : !dark.prices ? 'Loading prices…'
     : !open ? `${m.label} is closed (stale mark)`
-    : !triggersValid ? 'Prices: up to 6 decimals'
+    : !triggersValid ? 'Take-profit / stop-loss: a price above 0, up to 6 decimals'
     : triggersOnly ? problem
     : !size ? 'Enter a size'
-    : !lots ? 'Size: a positive amount, at most 3 decimals'
+    : !lots ? unit === 'base' ? 'Size: a positive amount, at most 3 decimals'
+      : usdIn === null ? 'Size in USD: at most 2 decimals' : minUsd ? `Size: at least ${usd(minUsd)}` : 'Loading prices…'
     : problem ? problem
     : margin !== null && margin > available ? available === 0n ? 'Deposit dUSDC to trade' : `Needs ≈ ${usd(margin)}; ${usd(available)} free`
     : ''
 
-  const reset = () => { setSizeText(''); setStopText(''); setTakeText('') }
+  const reset = () => { setSizeText(''); setStopText(''); setTakeText(''); setClearedState({ stop: false, take: false }) }
+  /** Size text for `next` lots in the current unit (USD rounded up to the cent, so it buys at least that). */
+  const sizeText = (next: bigint) => unit === 'base' || !fillPrice ? units(next).replace(/,/g, '')
+    : (Number((notional(next, fillPrice) + 9_999n) / 10_000n) / 100).toFixed(2)
+  const switchUnit = () => {
+    // Keep the same order across the switch.
+    if (lots && fillPrice) setSizeText(unit === 'base' ? (Number((notional(lots, fillPrice) + 9_999n) / 10_000n) / 100).toFixed(2) : units(lots).replace(/,/g, ''))
+    else setSizeText('')
+    setUnit(unit === 'base' ? 'usd' : 'base')
+  }
   const send = (order: { kind: number; lots: bigint; stop: bigint; take: bigint; isLong?: boolean }, label: string) => {
     const action = dark.execute(slot.index, { market: index, isLong: order.isLong ?? buy, ...order }, label)
     if (action) void action.then((done) => { if (done !== null) reset() })
@@ -216,37 +248,50 @@ function AccountOrder({ app, dark, slot, index, onPick }: { app: Shroud; dark: D
           </Callout.Text></Callout.Root>}
           {here && <HiddenPosition dark={dark} slot={slot} view={here} canClear={canClear} />}
 
-          <SegmentedControl.Root className="trade-side" data-side={buy ? 'Long' : 'Short'} aria-label="Order side" value={String(side)} onValueChange={(next) => setHiddenSide(next === '0' ? 0 : 1)} size="2" radius="small">
+          <SegmentedControl.Root className="trade-side" data-side={buy ? 'Long' : 'Short'} aria-label="Order side" value={String(side)} size="2" radius="small"
+            onValueChange={(next) => {
+              setHiddenSide(next === '0' ? 0 : 1)
+              // Levels for a new position are side-specific: a long's take-profit is a short's stop.
+              if (!here) { setStopText(''); setTakeText('') }
+            }}>
             <SegmentedControl.Item value="0"><ArrowUpRight size={14} aria-hidden="true" />Long <small title="Ask">{mark ? fmtPrice(quote(mark, spread, true), m) : '—'}</small></SegmentedControl.Item>
             <SegmentedControl.Item value="1"><ArrowDownRight size={14} aria-hidden="true" />Short <small title="Bid">{mark ? fmtPrice(quote(mark, spread, false), m) : '—'}</small></SegmentedControl.Item>
           </SegmentedControl.Root>
           {price && !open && <Callout.Root color="amber" size="1"><Callout.Text>{m.label} is closed (its mark is stale), so hidden orders on it are rejected. Try again when it reopens.</Callout.Text></Callout.Root>}
 
           <div className="size-field">
-            <Text as="label" className="label" htmlFor="dark-size">Order size</Text>
-            <DecimalField id="dark-size" value={size} unit={m.ticker} onChange={setSize} describedBy="hidden-reason"
-              invalid={(!!size && !lots) || (margin !== null && margin > available)} />
+            <Flex align="center" gap="1">
+              <Text as="label" className="label" htmlFor="dark-size">Order size</Text>
+              <Help label="Order size and collateral" text={`The size is your ${m.ticker} exposure (or its USD value). You do not pay for it in full: margin, at least 10% of the notional, is set aside from this hidden account’s ${isDevnet ? 'dUSDC' : 'USDC'} collateral, and profit or loss settles in it.${isDevnet ? ' dUSDC is the devnet stand-in for USDC: free test dollars.' : ''}`} />
+            </Flex>
+            <DecimalField id="dark-size" value={size} unit={unit === 'usd' ? 'USD' : m.ticker} onChange={setSize} describedBy="hidden-reason dark-size-hint"
+              invalid={(!!size && !lots) || (margin !== null && margin > available)}
+              unitControl={<Button type="button" size="1" variant="ghost" color="gray" className="unit-toggle" onClick={switchUnit}
+                aria-label={`Size in ${unit === 'usd' ? 'USD' : m.ticker}; switch to ${unit === 'usd' ? m.ticker : 'USD'}`}>{unit === 'usd' ? 'USD' : m.ticker} ⇄</Button>} />
+            {lots && fillPrice && <Text id="dark-size-hint" size="1" className="muted size-hint">
+              {unit === 'usd' ? `≈ ${units(lots)} ${m.ticker}` : `≈ ${usd(notional(lots, fillPrice))}`}
+            </Text>}
             <div className="presets" role="group" aria-label={reducing ? 'Percent of the position' : 'Percent of free collateral'}>
               {PRESETS.map((pct) => {
                 const next = (reducing ? here.lots : buyingPower) * BigInt(pct) / 100n
-                return <Button key={pct} size="1" type="button" disabled={!next} onClick={() => setSize(units(next).replace(/,/g, ''))}>{pct}%</Button>
+                return <Button key={pct} size="1" type="button" disabled={!next} onClick={() => setSize(sizeText(next))}>{pct}%</Button>
               })}
             </div>
           </div>
-          <div className="dark-triggers">
-            <DecimalField id="dark-stop" label="Stop-loss" value={stop} unit="$" onChange={setStop} invalid={stopIn === null || (!!problem && !!stop)} describedBy="dark-trigger-hint" />
-            <DecimalField id="dark-take" label="Take-profit" value={take} unit="$" onChange={setTake} invalid={takeIn === null || (!!problem && !!take)} describedBy="dark-trigger-hint" />
-          </div>
-          <Text id="dark-trigger-hint" size="1" className={problem ? 'dark-warn' : 'muted'}>
-            {problem || (closing ? 'Closing to flat clears the stop and take-profit.'
-              : flipping ? 'Flipping drops the old stop and take-profit; set new ones for the new side.'
-              : here ? 'Blank keeps the current level. Both fire at the mark inside MPC; nobody sees them.'
-              : 'Optional. Long: stop below, take-profit above. Both fire at the mark inside MPC; nobody sees them.')}
-          </Text>
+          <Triggers m={m} isLong={resultLong} mark={mark} spread={spread}
+            entry={projected?.entry ?? here?.entry ?? fill} lots={projected?.lots ?? here?.lots ?? lots}
+            collateral={projected?.collateral ?? (view?.collateral ?? 0n) + uncredited}
+            current={here && !closing && !flipping ? { stop: here.stop, take: here.take } : null}
+            liquidation={liqAfter ?? (here ? liquidationPrice(here) : null)}
+            text={{ stop, take }} setText={(kind, value) => (kind === 'stop' ? setStop : setTake)(value)}
+            parsed={{ stop: stopIn, take: takeIn }} problems={problems}
+            cleared={cleared} setCleared={(kind, value) => { onPick(slot.index); setClearedState((now) => ({ ...now, [kind]: value })) }}
+            disabled={closing ? 'Closing to flat removes the take-profit and stop-loss.' : undefined} />
+          {flipping && (here.stop > 0n || here.take > 0n) && <Text size="1" className="muted">Flipping drops the old take-profit and stop-loss; set new ones for the new side.</Text>}
           <dl className="ticket-metrics">
             <div><dt>Fill ≈</dt><dd>{fill === null ? '—' : fmtPrice(fill, m)}</dd></div>
             <div><dt>Order notional</dt><dd>{lots && fill ? usd(notional(lots, fill)) : '—'}</dd></div>
-            <div><dt>Margin needed / free</dt><dd>{margin !== null ? `${usd(margin)} / ${usd(available)}` : reducing && lots ? `None / ${usd(available)}` : `— / ${usd(available)}`}</dd></div>
+            <div><dt>Margin / free</dt><dd>{margin !== null ? `${usd(margin)} / ${usd(available)}` : reducing && lots ? `None / ${usd(available)}` : `— / ${usd(available)}`}</dd></div>
             <div><dt>Leverage after</dt><dd>{closing ? 'Flat' : levAfter === null ? '—' : `${levAfter.toFixed(2)}×`}</dd></div>
             <div><dt>Liquidation ≈</dt><dd className={liqAfter ? 'liquidation' : 'muted'}>{closing ? '—' : liqAfter === null ? '—' : liqAfter === 0n ? 'None' : fmtPrice(liqAfter, m)}</dd></div>
           </dl>
