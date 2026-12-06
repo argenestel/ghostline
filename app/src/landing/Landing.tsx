@@ -209,7 +209,7 @@ export default function Landing() {
           <div className="sl-wrap sl-final-inner">
             <div>
               <h2 id="final-title">Open your first hidden position</h2>
-              <p>Connect a devnet wallet to receive about 0.04 SOL of starter SOL for fees (one grant per wallet, while the daily allowance lasts; otherwise use the devnet faucet), then claim test dUSDC in the terminal. Test funds only.</p>
+              <p>Connect a devnet wallet to receive about 0.02 SOL of starter SOL for fees (one grant per wallet, while the daily allowance lasts; otherwise use the devnet faucet), then claim test dUSDC in the terminal. Test funds only.</p>
             </div>
             <HiddenLink>Get test funds and trade hidden</HiddenLink>
           </div>
