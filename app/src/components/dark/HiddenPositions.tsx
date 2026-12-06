@@ -48,7 +48,7 @@ export function HiddenPositions({ dark }: { dark: Dark }) {
     </Text>
   )
   const tradeHidden = <Button type="button" size="1" mt="2" variant="soft" onClick={() => setTradeMode('hidden')}><EyeOff size={13} aria-hidden="true" />Trade hidden</Button>
-  if (!dark.configured) return empty('Hidden mode is not available here', 'The dark venue is not deployed on this network.')
+  if (!dark.configured) return empty('Hidden mode is not available here', 'The hidden venue is not deployed on this network.')
   if (!dark.owner) return empty('No hidden positions', 'Connect a wallet to see your hidden positions.')
   if (!dark.secret) {
     return empty('Hidden positions are locked', 'Sign a message to derive your viewing key and decrypt them in this browser.',

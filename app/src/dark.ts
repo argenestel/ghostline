@@ -90,7 +90,7 @@ async function mxeKey(provider: AnchorProvider) {
   if (mxeKeyCache) return mxeKeyCache
   const { getMXEPublicKey } = await loadArcium()
   const key = await getMXEPublicKey(provider, DARK_ID)
-  if (!key) throw new Error('The dark venue’s encryption key is not available yet. Try again in a minute.')
+  if (!key) throw new Error('The hidden venue’s encryption key is not available yet. Try again in a minute.')
   return (mxeKeyCache = key)
 }
 

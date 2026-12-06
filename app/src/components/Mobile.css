@@ -257,3 +257,16 @@
 /* The tape's hidden-orders chip is small; give it a finger-sized hit area without growing the header row. */
 .m-layout .tape-toggle { position: relative; }
 .m-layout .tape-toggle::after { content: ''; position: absolute; inset: -12px -8px; }
+/* Hidden mode tag on the Trade tab (the ticket opens in hidden mode). */
+.m-mode {
+  position: absolute;
+  top: 4px;
+  left: calc(50% + 10px);
+  display: grid;
+  place-items: center;
+  width: 16px;
+  height: 16px;
+  border-radius: 8px;
+  background: var(--cyan-a4);
+  color: var(--private);
+}

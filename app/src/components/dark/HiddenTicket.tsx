@@ -16,6 +16,7 @@ import { DecimalField, Help } from '../Controls'
 import { Funding, useConnectWallet } from '../Header'
 import { scrollEdges } from '../scrollEdges'
 import { FundsDialog, Gate, ModeSwitch, Stat } from './parts'
+import { HiddenSetup } from './Setup'
 import { Triggers, type TriggerKind } from './Triggers'
 import {
   DARK_SOL_MIN, darkIndex, FAUCET, freeCollateral, hasPosition, priceOf, signedUsd, slotLabel, tokens, triggerProblem, units, usd,
@@ -100,7 +101,7 @@ export function HiddenTicket({ app, dark }: { app: Shroud; dark: Dark }) {
           Market order <Badge color="cyan" variant="soft"><EyeOff size={11} aria-hidden="true" />Encrypted</Badge>
           <Help label="About hidden mode" text={ABOUT} />
         </Heading>
-        {body !== null ? <div className="ticket-content" ref={scrollEdges}><ModeSwitch />{body}</div>
+        {body !== null ? <div className="ticket-content" ref={scrollEdges}><ModeSwitch />{index >= 0 && <HiddenSetup app={app} dark={dark} />}{body}</div>
           // Remounted per account so a draft never carries over to another account.
           : slot && <AccountOrder key={`${m.symbol}:${slot.index}`} app={app} dark={dark} slot={slot} index={index} onPick={setPicked} />}
       </div>
@@ -252,6 +253,7 @@ function AccountOrder({ app, dark, slot, index, onPick }: { app: Shroud; dark: D
     <form className="hidden-form" onSubmit={(event) => { event.preventDefault(); submit() }}>
       <div className="ticket-content" ref={scrollEdges}>
         <ModeSwitch />
+        <HiddenSetup app={app} dark={dark} />
         <div className="dark-field">
           <Flex align="center" gap="1">
             <Text size="1" className="label" id="hidden-account-label">Hidden account</Text>

@@ -1,5 +1,5 @@
-// End-to-end on devnet: landing → terminal → connect → onboarding (starter SOL, account, test collateral) → open a
-// small SOL position → close it. The test wallet is a real devnet keypair kept outside the repo; it signs in Node, so
+// End-to-end on devnet, standard mode: landing → terminal → connect → #standard (the ticket opens in hidden mode by
+// default) → onboarding (starter SOL, account, test collateral) → open a small SOL position → close it. The test wallet is a real devnet keypair kept outside the repo; it signs in Node, so
 // its secret never enters the page. It is reused across runs, so starter SOL is claimed once. List its address in the
 // operator's data/test-wallets.json ({"wallets": ["…"]}) to keep it off seasons and points.
 //
@@ -22,8 +22,11 @@ try {
   })
 
   await connectWallet()
-  await step('wallet connects', async () => {
-    await page.goto(`${BASE}/?market=SOL#trade`, { waitUntil: 'domcontentloaded' })
+  await step('wallet connects in standard mode', async () => {
+    // #standard switches the ticket to standard mode (stored for later loads), then lands on #trade.
+    await page.goto(`${BASE}/?market=SOL#standard`, { waitUntil: 'domcontentloaded' })
+    await page.waitForFunction(() => window.location.hash === '#trade', null, { timeout: 30_000 })
+    await page.locator('aside.ticket:not(.hidden-ticket)').first().waitFor({ timeout: 30_000 })
     await page.locator('.submit-wrap').getByRole('button', { name: 'Connect wallet' }).waitFor({ state: 'detached', timeout: 30_000 })
   })
 

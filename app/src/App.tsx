@@ -1,4 +1,4 @@
-import { useEffect, useMemo, useRef, useState, useSyncExternalStore } from 'react'
+import { useEffect, useLayoutEffect, useMemo, useRef, useState, useSyncExternalStore } from 'react'
 import { Callout, Link } from '@radix-ui/themes'
 import { useShroud } from './hooks/useShroud'
 import { ProofsView } from './pages/Board'
@@ -37,14 +37,19 @@ import { setHiddenSide, setTradeMode, useTradeMode, type TradeMode } from './tra
 
 const views = ['Trade', 'Leaderboard', 'Proofs', 'Analytics'] as const
 
-/** `#dark` (the old Dark page) opens the trade terminal with the ticket in hidden mode. */
-function redirectDark() {
-  if (window.location.hash !== '#dark' || !darkConfigured) return
-  setTradeMode('hidden')
+/**
+ * `#hidden` (and `#dark`, the old Dark page) opens the trade terminal with the ticket in hidden mode; `#standard` opens
+ * it in standard mode. On a phone they open the ticket itself.
+ */
+const MODE_LINKS: Record<string, TradeMode> = { '#hidden': 'hidden', '#dark': 'hidden', '#standard': 'standard' }
+function redirectMode() {
+  const next = MODE_LINKS[window.location.hash]
+  if (!next) return
+  if (darkConfigured) setTradeMode(next)
   const phone = window.matchMedia('(width < 820px)').matches
   window.history.replaceState(window.history.state, '', phone ? '#trade/ticket' : '#trade')
 }
-redirectDark()
+redirectMode()
 
 function getRoute() {
   const hash = window.location.hash
@@ -79,16 +84,18 @@ function Terminal({ dark, mode }: { dark: Dark; mode: TradeMode }) {
   const hiddenLines = useMemo(() => mode === 'hidden' ? hiddenLevels(dark, market()) : undefined,
     // eslint-disable-next-line react-hooks/exhaustive-deps -- only the slots and market list feed the levels
     [darkSlots, darkMarkets, mode])
-  // Switching to hidden mode with no standard position shows the Hidden tab (on a switch, not on every mount).
+  // Hidden mode opens on the Hidden tab (the terminal mounts per market, with the Positions tab selected). Switching to
+  // hidden mode with no standard position shows it too; switching to standard leaves it.
   const { setTab, tab: openTab } = app
   const standardPositions = app.positions.length
-  const shownMode = useRef(mode)
-  useEffect(() => {
+  const shownMode = useRef<TradeMode | null>(null)
+  useLayoutEffect(() => {
+    const first = shownMode.current === null
     if (shownMode.current === mode) return
     shownMode.current = mode
-    if (mode === 'hidden' && openTab === 'positions' && !standardPositions) setTab('hidden')
+    if (mode === 'hidden' && openTab === 'positions' && (first || !standardPositions) && dark.configured) setTab('hidden')
     if (mode === 'standard' && openTab === 'hidden') setTab('positions')
-    // eslint-disable-next-line react-hooks/exhaustive-deps -- on a mode switch only
+    // eslint-disable-next-line react-hooks/exhaustive-deps -- on mount and on a mode switch only
   }, [mode])
   const compact = useSyncExternalStore(subscribeToMarketColumn, isCompact)
   const { data, error } = useMarketStats()
@@ -112,7 +119,7 @@ function Terminal({ dark, mode }: { dark: Dark; mode: TradeMode }) {
   useEffect(() => {
     const onHash = () => {
       if (window.location.hash === '#main') return
-      redirectDark()
+      redirectMode()
       setRoute(getRoute())
       setSheet(false)
       window.scrollTo(0, 0)
@@ -143,7 +150,12 @@ function Terminal({ dark, mode }: { dark: Dark; mode: TradeMode }) {
             : view === 'Proofs' ? <>{proof?.kind === 'list' && <MoreBack title="Proofs" />}<div className="m-page"><ProofsView app={app} route={proof} /></div></>
             : tab === 'chart' ? <><ChartPane app={app} feedDegraded={feedDegraded} hidden={mode === 'hidden'} extra={hiddenLines} /><MarketBar app={app} stats={stats} indexerOnline={indexerOnline} heading={false} /></>
             : tab === 'trade' ? <Ticket app={app} dark={dark} />
-            : tab === 'positions' ? <div className="m-positions"><Positions app={app} />{(app.live || app.stop) && <PrivateStopDetails app={app} />}{dark.configured && <HiddenPositions dark={dark} />}</div>
+            : tab === 'positions' ? <div className="m-positions" data-mode={mode}>
+              {/* Hidden positions lead in hidden mode; standard ones (with their stop) lead in standard mode. */}
+              {mode === 'hidden' && dark.configured && <HiddenPositions dark={dark} />}
+              <Positions app={app} />{(app.live || app.stop) && <PrivateStopDetails app={app} />}
+              {mode === 'standard' && dark.configured && <HiddenPositions dark={dark} />}
+            </div>
             : panel ? <><MoreBack title="" panel={panel} /><div className={`m-panel m-panel-${panel}`}>{panels[panel]}</div></>
             : <MoreMenu />}
         </main>
@@ -158,7 +170,7 @@ function Terminal({ dark, mode }: { dark: Dark; mode: TradeMode }) {
           if (app.onboarding.needed || app.onboarding.openMarket) window.location.hash = '#trade/ticket'
           else setSheet(true)
         }} />}
-        <MobileTabBar tab={tab} positions={app.positions.length + hiddenCount(dark)} />
+        <MobileTabBar tab={tab} positions={app.positions.length + hiddenCount(dark)} hidden={mode === 'hidden'} />
         {trading && <TicketSheet app={app} dark={dark} open={sheet} onOpenChange={setSheet} />}
         <ShareHost />
       </div>

@@ -14,10 +14,10 @@ import './Dark.css'
 /** What each trading mode means, in one line under the switch. */
 const MODE_NOTE = {
   standard: 'Public position, with an optional encrypted stop.',
-  hidden: 'Market, side, size and exits stay encrypted.',
+  hidden: 'Market, side, size, stops and PnL stay encrypted.',
 } as const
 
-/** Standard or hidden trading, at the top of the order ticket. Absent where the dark venue is not deployed. */
+/** Hidden (the default) or standard trading, at the top of the order ticket. Absent where the hidden venue is not deployed. */
 export function ModeSwitch() {
   const mode = useTradeMode()
   if (!darkConfigured) return null
@@ -25,8 +25,8 @@ export function ModeSwitch() {
     <div className="mode-switch-wrap">
       <SegmentedControl.Root className="mode-switch" size="1" radius="small" aria-label="Trading mode" aria-describedby="mode-note" data-mode={mode} value={mode}
         onValueChange={(next) => setTradeMode(next === 'hidden' ? 'hidden' : 'standard')}>
-        <SegmentedControl.Item value="standard">Standard</SegmentedControl.Item>
         <SegmentedControl.Item value="hidden"><EyeOff size={13} aria-hidden="true" />Hidden</SegmentedControl.Item>
+        <SegmentedControl.Item value="standard">Standard</SegmentedControl.Item>
       </SegmentedControl.Root>
       <Text as="p" size="1" className="mode-note" id="mode-note">{MODE_NOTE[mode]}</Text>
     </div>

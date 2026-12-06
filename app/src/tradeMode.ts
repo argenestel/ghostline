@@ -2,8 +2,9 @@ import { useSyncExternalStore } from 'react'
 import { darkConfigured } from './dark'
 
 /**
- * How the terminal trades: `standard` (the public venue, with optional private stops) or `hidden` (Shroud Dark: the
- * whole position is encrypted). Kept in localStorage so the choice survives reloads and market switches.
+ * How the terminal trades: `hidden` (Shroud Dark: the whole position is encrypted), the default, or `standard` (the
+ * public venue, with optional private stops). An explicit choice is kept in localStorage so it survives reloads and
+ * market switches; with none stored, a visitor starts in hidden mode.
  */
 export type TradeMode = 'standard' | 'hidden'
 
@@ -12,7 +13,7 @@ const listeners = new Set<() => void>()
 
 function read(): TradeMode {
   if (!darkConfigured) return 'standard'
-  try { return localStorage.getItem(KEY) === 'hidden' ? 'hidden' : 'standard' } catch { return 'standard' }
+  try { return localStorage.getItem(KEY) === 'standard' ? 'standard' : 'hidden' } catch { return 'hidden' }
 }
 
 let current: TradeMode | undefined

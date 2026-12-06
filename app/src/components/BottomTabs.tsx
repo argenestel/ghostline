@@ -1,6 +1,7 @@
 import type { ReactNode } from 'react'
 import './Panels.css'
 import { Badge, ScrollArea, Tabs, Text } from '@radix-ui/themes'
+import { EyeOff } from 'lucide-react'
 import { TradeHistory } from './TradeHistory'
 import type { Shroud } from '../hooks/useShroud'
 import type { Dark } from '../hooks/useDark'
@@ -18,8 +19,8 @@ export function BottomTabs({ app, dark, compact }: { app: Shroud; dark: Dark; co
   const selected = !compact && (app.tab === 'book' || app.tab === 'trades') ? 'positions' : app.tab
   const wallet = app.owner?.toBase58()
   const panels: Partial<Record<Tab, ReactNode>> = {
-    positions: <Positions app={app} />,
     ...(dark.configured && { hidden: <HiddenPositions dark={dark} /> }),
+    positions: <Positions app={app} />,
     stop: <PrivateStopDetails app={app} />,
     public: <PublicRecords app={app} />,
     history: <TradeHistory key={wallet} wallet={wallet} />,
@@ -30,8 +31,8 @@ export function BottomTabs({ app, dark, compact }: { app: Shroud; dark: Dark; co
       <Tabs.Root value={selected} onValueChange={(value) => app.setTab(value as Tab)} className="bottom-tabs">
         <ScrollArea className="tab-strip" scrollbars="horizontal" type="scroll">
           <Tabs.List size="1" color="gray" aria-label="Account and market views">
+            {dark.configured && <Tabs.Trigger value="hidden" className="tab-hidden"><EyeOff size={12} aria-hidden="true" />Hidden {hidden > 0 && <Text className="tab-count">{hidden}</Text>}</Tabs.Trigger>}
             <Tabs.Trigger value="positions">Positions <Text className="tab-count">{app.positions.length}</Text></Tabs.Trigger>
-            {dark.configured && <Tabs.Trigger value="hidden">Hidden {hidden > 0 && <Text className="tab-count">{hidden}</Text>}</Tabs.Trigger>}
             {compact && <Tabs.Trigger value="trades">Trades</Tabs.Trigger>}
             <Tabs.Trigger value="stop">Private stop {app.live && <span role="img" aria-label="Live" className="live-dot" />}</Tabs.Trigger>
             <Tabs.Trigger value="public">Public record</Tabs.Trigger>

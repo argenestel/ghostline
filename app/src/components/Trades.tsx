@@ -10,7 +10,7 @@ import { fmtPrice as px, market } from '../markets'
 
 const TAPE = 80
 const HIDDEN_ROWS_KEY = 'shroud.tape.hidden'
-const HIDDEN_TIP = 'Encrypted Shroud Dark request from any market, not necessarily this one. Market, side, size and price are private; it may be an order, a close or a TP/SL change, and MPC may reject it.'
+const HIDDEN_TIP = 'Encrypted hidden-mode request from any market, not necessarily this one. Market, side, size and price are private; it may be an order, a close or a TP/SL change, and MPC may reject it.'
 
 function readShowHidden() {
   try { return localStorage.getItem(HIDDEN_ROWS_KEY) !== '0' } catch { return true }
@@ -79,7 +79,7 @@ export function Trades() {
         <span className="trades-head-price">
           {activity && (
             // A plain hover/focus tooltip: on touch a tap must toggle, not open a hint (the state is in aria-pressed).
-            <Tooltip content={showHidden ? 'Hide encrypted Shroud Dark requests (all markets) from the tape' : 'Show encrypted Shroud Dark requests (all markets) on the tape'}>
+            <Tooltip content={showHidden ? 'Hide encrypted hidden-mode requests (all markets) from the tape' : 'Show encrypted hidden-mode requests (all markets) on the tape'}>
               <button type="button" className="tape-toggle" aria-pressed={showHidden} aria-label="Hidden requests on the tape" onClick={() => setShowHidden(!showHidden)}>
                 <LockKeyhole size={11} aria-hidden="true" /><span className="tape-toggle-label" aria-hidden="true">Hidden</span>
               </button>

@@ -2,13 +2,14 @@ import { useEffect, useRef, useState, type ReactNode } from 'react'
 import { useWallet } from '@solana/wallet-adapter-react'
 import { useWalletModal } from '@solana/wallet-adapter-react-ui'
 import { Badge, Button, Callout, Dialog, DropdownMenu, Flex, Link, Skeleton, TabNav, Text, Tooltip } from '@radix-ui/themes'
-import { ChartColumn, ChartNoAxesCombined, CircleAlert, Copy, Droplets, ExternalLink, ListOrdered, LogOut, ShieldCheck, Wallet } from 'lucide-react'
+import { ChartColumn, ChartNoAxesCombined, CircleAlert, Copy, Droplets, ExternalLink, EyeOff, ListOrdered, LogOut, ShieldCheck, Wallet } from 'lucide-react'
 import { explorerAddr, isDevnet, PRIVATE_STOPS_UNAVAILABLE } from '../config'
 import { compactUsd, short } from '../format'
 import type { Shroud } from '../hooks/useShroud'
 import type { MarketStats } from '../marketApi'
 import { feedSource, fmtPrice as px, fmtSizeUnit, LOTS_PER_UNIT, market } from '../markets'
 import { marketSession } from '../marketHours'
+import { useTradeMode } from '../tradeMode'
 import { MarketPicker } from './MarketPicker'
 import { Tip } from './Controls'
 import { Logo } from './Logo'
@@ -18,6 +19,8 @@ import { PriceAlerts } from './PriceAlerts'
 const navIcons = { Trade: ChartNoAxesCombined, Leaderboard: ListOrdered, Proofs: ShieldCheck, Analytics: ChartColumn } as const
 
 export function Header({ app, view, views }: { app: Shroud; view: string; views: readonly (keyof typeof navIcons)[] }) {
+  // The Trade link carries the ticket's mode while it is hidden (useTradeMode is 'standard' where hidden mode is absent).
+  const hidden = useTradeMode() === 'hidden'
   return (
     <header className="topbar">
       <Link className="wordmark" color="gray" href="/" aria-label="Shroud home">
@@ -29,6 +32,7 @@ export function Header({ app, view, views }: { app: Shroud; view: string; views:
           return (
             <TabNav.Link key={name} href={`#${name.toLowerCase()}`} active={view === name}>
               <Icon size={15} strokeWidth={1.7} aria-hidden="true" />{name}
+              {name === 'Trade' && hidden && <span className="nav-hidden" title="Hidden mode: your orders and positions are encrypted"><EyeOff size={11} aria-hidden="true" />Hidden</span>}
             </TabNav.Link>
           )
         })}

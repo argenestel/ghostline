@@ -29,7 +29,7 @@ export function MobileHeader({ app, stats, indexerOnline, pageHeading }: { app: 
   </header>
 }
 
-export function MobileTabBar({ tab, positions }: { tab: MobileTab; positions: number }) {
+export function MobileTabBar({ tab, positions, hidden = false }: { tab: MobileTab; positions: number; hidden?: boolean }) {
   const items: [MobileTab, string, ReactNode][] = [
     ['chart', 'Chart', <ChartCandlestick key="i" size={19} strokeWidth={1.7} />],
     ['trade', 'Trade', <SquarePen key="i" size={19} strokeWidth={1.7} />],
@@ -42,6 +42,7 @@ export function MobileTabBar({ tab, positions }: { tab: MobileTab; positions: nu
         {icon}
         <span>{label}</span>
         {id === 'positions' && positions > 0 && <span className="m-count" aria-label={`${positions} open`}>{positions}</span>}
+        {id === 'trade' && hidden && <span className="m-mode" title="Hidden mode"><EyeOff size={10} aria-hidden="true" /><span className="visually-hidden">Hidden mode</span></span>}
       </a>
     ))}
   </nav>
@@ -103,7 +104,8 @@ export function TicketSheet({ app, dark, open, onOpenChange }: { app: Shroud; da
 }
 
 const MORE_LINKS: [string, string, string, ReactNode][] = [
-  ['#dark', 'Hidden mode', 'Trade with every position encrypted', <EyeOff key="i" size={18} />],
+  ['#hidden', 'Hidden mode', 'Trade with every position encrypted', <EyeOff key="i" size={18} />],
+  ['#standard', 'Standard mode', 'Public positions, with an optional private stop', <SquarePen key="i" size={18} />],
   ['#leaderboard', 'Leaderboard', 'Top traders by volume and PnL', <ListOrdered key="i" size={18} />],
   ['#proofs', 'Proofs', 'Zero-leak proofs of filled private stops', <ShieldCheck key="i" size={18} />],
   ['#analytics', 'Analytics', 'Protocol volume, fees and hidden-venue activity', <ChartColumn key="i" size={18} />],
