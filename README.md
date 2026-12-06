@@ -84,3 +84,7 @@ Programs build with Arcium and the Agave SBPF v3 toolchain; see [onchain/DEVNET.
 
 Solana · Anchor · Arcium (Arcis circuits, MPC) · React + Vite + Radix · TypeScript operator (relayer, keepers, API, bots) ·
 Phoenix Rise SDK on the mainnet branch.
+
+## License
+
+[Apache-2.0](LICENSE)
