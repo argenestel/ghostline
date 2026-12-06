@@ -64,6 +64,23 @@ export function useTrades(limit = 80) {
   return { trades: poll.data?.trades ?? null, error: poll.error }
 }
 
+export type HiddenKind = 'order' | 'open' | 'deposit' | 'withdraw' | 'claim'
+/** One Shroud Dark transaction: only that it happened, when, and what kind. Market, side and size are ciphertext. */
+export type HiddenEvent = { t: number; sig: string; kind: HiddenKind; bot: boolean }
+export type HiddenActivity = {
+  note?: string; activity: HiddenEvent[]; tvl: number | null; accounts: number | null
+  orders24h: number; orders7d: number; opens7d: number; deposits7d: number; withdrawals7d: number
+  daily: { day: number; orders: number }[]
+}
+/** The API's page cap; the tape and the book ask for the same page so the browser can share the cached response. */
+export const HIDDEN_PAGE = 200
+/** Venue-wide Shroud Dark activity (the same for every market). Null until it answers, or when the operator lacks it. */
+export function useHiddenActivity(limit = HIDDEN_PAGE) {
+  const poll = usePoll<HiddenActivity>(`/hidden?limit=${limit}`, 5_000)
+  const activity = Array.isArray(poll.data?.activity) ? poll.data.activity : null
+  return { activity, summary: activity ? poll.data : null, error: poll.error, at: poll.at }
+}
+
 export type WalletFill = Omit<Trade, 'pnl'> & { id: string; market: string | null; fee: number | null; pnl: number | null; closedSize?: number }
 export function useWalletFills(wallet: string | undefined, symbol: string) {
   const poll = usePoll<{ trades: WalletFill[] }>(wallet ? `/trades?trader=${encodeURIComponent(wallet)}&market=${encodeURIComponent(symbol)}&limit=150` : null, 5_000)

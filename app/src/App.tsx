@@ -8,6 +8,7 @@ import { traderRoute } from './growth'
 import { useAlerts } from './hooks/useAlerts'
 import { ShareHost } from './components/ShareDialog'
 import { FunnelView } from './pages/Funnel'
+import { AnalyticsView } from './pages/Analytics'
 import { Header, MarketBar, Notices } from './components/Header'
 import { ChartPane } from './components/ChartPane'
 import { MarketColumn } from './components/MarketColumn'
@@ -34,7 +35,7 @@ import { useDark, type Dark } from './hooks/useDark'
 import { darkConfigured } from './dark'
 import { setHiddenSide, setTradeMode, useTradeMode, type TradeMode } from './tradeMode'
 
-const views = ['Trade', 'Leaderboard', 'Proofs'] as const
+const views = ['Trade', 'Leaderboard', 'Proofs', 'Analytics'] as const
 
 /** `#dark` (the old Dark page) opens the trade terminal with the ticket in hidden mode. */
 function redirectDark() {
@@ -49,7 +50,7 @@ function getRoute() {
   const hash = window.location.hash
   const proof = proofRoute(hash)
   const trader = traderRoute(hash)
-  const view = hash === '#funnel' ? 'Funnel' : proof ? 'Proofs' : hash === '#leaderboard' ? 'Leaderboard' : trader ? 'Trader' : 'Trade'
+  const view = hash === '#funnel' ? 'Funnel' : proof ? 'Proofs' : hash === '#leaderboard' ? 'Leaderboard' : hash === '#analytics' ? 'Analytics' : trader ? 'Trader' : 'Trade'
   return { view, proof, hash, trader } as const
 }
 
@@ -137,6 +138,7 @@ function Terminal({ dark, mode }: { dark: Dark; mode: TradeMode }) {
         <Notices app={app} />
         <main id="main" tabIndex={-1} className="m-view" data-tab={tab}>
           {view === 'Leaderboard' ? <><MoreBack title="Leaderboard" /><div className="m-page"><LeaderboardView app={app} /></div></>
+            : view === 'Analytics' ? <><MoreBack title="Analytics" /><div className="m-page"><AnalyticsView /></div></>
             : view === 'Trader' && trader ? <><MoreBack title="Trader" /><div className="m-page"><TraderProfile key={trader} app={app} wallet={trader} /></div></>
             : view === 'Proofs' ? <>{proof?.kind === 'list' && <MoreBack title="Proofs" />}<div className="m-page"><ProofsView app={app} route={proof} /></div></>
             : tab === 'chart' ? <><ChartPane app={app} feedDegraded={feedDegraded} hidden={mode === 'hidden'} extra={hiddenLines} /><MarketBar app={app} stats={stats} indexerOnline={indexerOnline} heading={false} /></>
@@ -185,7 +187,7 @@ function Terminal({ dark, mode }: { dark: Dark; mode: TradeMode }) {
         </>
       ) : (
         <main id="main" tabIndex={-1} className="secondary-view">
-          {view === 'Leaderboard' ? <LeaderboardView app={app} /> : view === 'Trader' && trader ? <TraderProfile key={trader} app={app} wallet={trader} /> : <ProofsView app={app} route={proof} />}
+          {view === 'Leaderboard' ? <LeaderboardView app={app} /> : view === 'Analytics' ? <AnalyticsView /> : view === 'Trader' && trader ? <TraderProfile key={trader} app={app} wallet={trader} /> : <ProofsView app={app} route={proof} />}
         </main>
       )}
       <ShareHost />

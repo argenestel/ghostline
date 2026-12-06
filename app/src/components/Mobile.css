@@ -244,3 +244,7 @@
 .m-layout .chart-ohlcv { right: 74px; }
 .m-view .market-picker-trigger { min-height: 44px; }
 .m-layout .rt-IconButton:not(.help-button) { min-width: 44px; min-height: 44px; }
+
+/* The tape's hidden-orders chip is small; give it a finger-sized hit area without growing the header row. */
+.m-layout .tape-toggle { position: relative; }
+.m-layout .tape-toggle::after { content: ''; position: absolute; inset: -12px -8px; }

@@ -1,10 +1,28 @@
 import type { CSSProperties, ReactNode } from 'react'
-import { Badge, Box, Flex, Heading, Skeleton, Table, Text } from '@radix-ui/themes'
+import { Badge, Box, Flex, Heading, Skeleton, Table, Text, Tooltip } from '@radix-ui/themes'
 import { Eye, LockKeyhole } from 'lucide-react'
 import { short } from '../format'
 import type { Shroud } from '../hooks/useShroud'
 import { LIVE } from '../hooks/useShroudEngine'
 import { fmtPrice as px, fmtSize, market } from '../markets'
+import { HIDDEN_PAGE, useHiddenActivity } from '../marketApi'
+import { hiddenOrdersLastHour } from '../hiddenTape'
+
+/** Encrypted orders never rest as levels, so the book says how many filled lately instead (venue-wide; the market is private). */
+function HiddenFlow() {
+  // Counted at the poll that brought the page, so a re-render never shifts the hour.
+  const { activity, at } = useHiddenActivity(HIDDEN_PAGE)
+  if (!activity) return null
+  const { count, more } = hiddenOrdersLastHour(activity, at, HIDDEN_PAGE)
+  return (
+    <Tooltip side="left" content="Hidden (Shroud Dark) orders don’t rest on the book: each fills against the oracle mark ± spread inside Arcium MPC, so they never appear as levels. The count is venue-wide, since an order’s market is private too.">
+      <div className="book-hidden" tabIndex={0}>
+        <span className="book-hidden-label"><LockKeyhole size={12} aria-hidden="true" />Hidden flow</span>
+        <span><strong>{count}{more ? '+' : ''}</strong> {count === 1 && !more ? 'order' : 'orders'} · last 1h</span>
+      </div>
+    </Tooltip>
+  )
+}
 
 function StopRows({ label, encrypted, count, scanned, children }: {
   label: string; encrypted?: boolean; count: number; scanned: boolean; children: ReactNode
@@ -63,6 +81,7 @@ export function StopBook({ app }: { app: Shroud }) {
           </div>
         ))}
       </dl>
+      <HiddenFlow />
       <StopRows label="Public stops" count={publicStops.length} scanned={scanned.natives}>
         {publicStops.map((stop) => {
           const size = sizes.get(stop.trader.toBase58())

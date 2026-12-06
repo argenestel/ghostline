@@ -1,6 +1,6 @@
 import { useEffect, useRef, useState, type PointerEvent as ReactPointerEvent, type ReactNode } from 'react'
 import { Dialog, IconButton, Text } from '@radix-ui/themes'
-import { ArrowDownRight, ArrowUpRight, ChartCandlestick, ChevronLeft, ChevronRight, Ellipsis, EyeOff, Layers2, ListOrdered, ReceiptText, ShieldCheck, SquarePen, X } from 'lucide-react'
+import { ArrowDownRight, ArrowUpRight, ChartCandlestick, ChartColumn, ChevronLeft, ChevronRight, Ellipsis, EyeOff, Layers2, ListOrdered, ReceiptText, ShieldCheck, SquarePen, X } from 'lucide-react'
 import type { Shroud } from '../hooks/useShroud'
 import type { Dark } from '../hooks/useDark'
 import type { MarketStats } from '../marketApi'
@@ -106,6 +106,7 @@ const MORE_LINKS: [string, string, string, ReactNode][] = [
   ['#dark', 'Hidden mode', 'Trade with every position encrypted', <EyeOff key="i" size={18} />],
   ['#leaderboard', 'Leaderboard', 'Top traders by volume and PnL', <ListOrdered key="i" size={18} />],
   ['#proofs', 'Proofs', 'Zero-leak proofs of filled private stops', <ShieldCheck key="i" size={18} />],
+  ['#analytics', 'Analytics', 'Protocol volume, fees and hidden-venue activity', <ChartColumn key="i" size={18} />],
   ['#trade/history', 'Trade history', 'Your fills across markets', <ReceiptText key="i" size={18} />],
   ['#trade/trades', 'Market trades', 'Latest fills in this market', <ChartCandlestick key="i" size={18} />],
   ['#trade/book', 'Stop book', 'Public and private stops in this market', <Layers2 key="i" size={18} />],

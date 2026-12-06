@@ -82,12 +82,58 @@
   @keyframes trade-in { from { background-color: var(--raised); } to { background-color: transparent; } }
 }
 
+/* Encrypted Shroud Dark orders on the tape: only the time is public. */
+.trades { container: tape / inline-size; }
+.trades-head-price { display: flex; align-items: center; justify-content: flex-end; gap: 4px; min-width: 0; }
+.tape-toggle {
+  display: inline-flex;
+  align-items: center;
+  gap: 3px;
+  height: 18px;
+  margin: 0 auto 0 -4px;
+  padding: 0 4px;
+  border: 1px solid var(--rule);
+  border-radius: 3px;
+  background: transparent;
+  color: var(--muted);
+  font: inherit;
+  font-size: 11px;
+  line-height: 1;
+  cursor: pointer;
+}
+.tape-toggle:hover { color: var(--text); border-color: var(--rule-strong); }
+.tape-toggle[aria-pressed='true'] { color: var(--private); border-color: color-mix(in srgb, var(--private) 40%, transparent); background: color-mix(in srgb, var(--private) 9%, transparent); }
+.tape-toggle:focus-visible { outline-offset: 1px; }
+@container tape (width < 340px) { .tape-toggle-label { display: none; } }
+.trade-row[data-side='hidden'] a { background: color-mix(in srgb, var(--private) 4%, transparent); }
+.trade-row[data-side='hidden'] a:hover { background: color-mix(in srgb, var(--private) 10%, var(--raised)); }
+.trade-row[data-side='hidden'] .trade-price { color: var(--private); font-weight: 550; }
+.trade-row[data-side='hidden'] .trade-size { color: var(--muted); font-weight: 400; }
+.trade-row[data-side='hidden'] .trade-size svg { color: var(--private); }
+
 .stop-book { background: var(--ground); }
 .book-quotes { padding-block: 5px; }
 .book-quote { display: flex; justify-content: space-between; align-items: center; min-height: 26px; padding-inline: 12px; }
 .book-quote dt { color: var(--muted); font-size: 12px; }
 .book-quote dd { font-size: 14px; font-weight: 550; }
 .book-quote[data-mark] dd { font-size: 16px; font-weight: 650; }
+.book-hidden {
+  display: flex;
+  align-items: center;
+  justify-content: space-between;
+  gap: 8px;
+  min-height: 26px;
+  padding-inline: 12px;
+  border-top: 1px dashed var(--rule);
+  font-size: 12px;
+  white-space: nowrap;
+  color: var(--muted);
+  cursor: help;
+}
+.book-hidden:focus-visible { outline-offset: -2px; }
+.book-hidden-label { display: inline-flex; align-items: center; gap: 5px; }
+.book-hidden-label svg { color: var(--private); }
+.book-hidden strong { color: var(--private); font-weight: 600; }
 .book-group { border-top: 1px solid var(--rule); }
 .book-group-heading { min-height: 36px; padding-inline: 12px; }
 .book-group-heading h3 { font-size: 13px; font-weight: 600; }

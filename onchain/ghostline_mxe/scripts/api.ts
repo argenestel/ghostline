@@ -395,7 +395,7 @@ export async function startApi(connection: Connection, opts: { port: number; dat
     const daily = Array.from({ length: 7 }, (_, i) => {
       const start = today - (6 - i) * DAY;
       const list = week.filter((f) => f.t >= start && f.t < start + DAY);
-      return { day: start, volume: sum(list, notional), fees: sum(list, fee), trades: list.length, liquidations: list.filter((f) => f.via === "liquidation").length };
+      return { day: start, volume: sum(list, notional), fees: sum(list, fee), trades: list.length, liquidations: liqs.filter((l) => l.t >= start && l.t < start + DAY).length };
     });
     const markets = MARKETS.map(({ symbol }) => {
       const list = day.filter((f) => fillMarket(f) === symbol);
@@ -415,7 +415,8 @@ export async function startApi(connection: Connection, opts: { port: number; dat
         volume24h: sum(day, notional), volume7d: sum(week, notional),
         fees24h: sum(day, fee), fees7d: sum(week, fee),
         liquidationPenalties7d: sum(week, (f) => (f.fee ?? 0) / 1e6),
-        liquidations7d: week.filter((f) => f.via === "liquidation").length,
+        liquidations7d: liqs.filter((l) => l.t >= now - 7 * DAY).length,
+        badDebt7d: liqs.filter((l) => l.t >= now - 7 * DAY).reduce((total, l) => total + l.badDebt / 1e6, 0),
         trades24h: day.length, privateStopFills24h: day.filter((f) => f.via === "private-stop").length,
         traders24h: new Set(day.map((f) => f.trader)).size,
         humanTraders24h: new Set(day.filter((f) => !bots.has(f.trader)).map((f) => f.trader)).size,
