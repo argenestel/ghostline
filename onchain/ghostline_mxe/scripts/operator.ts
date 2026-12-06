@@ -15,7 +15,9 @@
 // Usage (from onchain/ghostline_mxe):
 //   RPC_URL=<dedicated devnet RPC> yarn ts-node scripts/operator.ts
 // Env: ADMIN_KEYPAIR (funds starter grants, service wallets and bots), ORACLE_KEYPAIR, KEEPER_KEYPAIR, BOTS (default 16), CLUSTER_OFFSET (456),
-//      ROLES (comma list of relayer,keeper,bots,api; default all), PORT (8787), DATA_DIR (../data),
+//      ROLES (comma list of relayer,keeper,bots,api,dark,darkbots; default relayer,keeper,bots,api)
+//      DARK_BOTS (3), DARK_BOT_ORDERS_PER_HOUR (8, across all hidden bots: each order is an Arcium fee, ~0.003 SOL)
+//      PORT (8787), DATA_DIR (../data),
 //      KEYS_DIR (../../../.keys), BOT_CHECKS_PER_HOUR (90; MPC checks spent on bot stops, ~0.0018 SOL each),
 //      DARK_CHECKS_PER_HOUR (12; MPC checks spent on dark accounts, ~0.0025 SOL each),
 //      DARK_MIN_INTERVAL_SLOTS (750; ~5 min between keeper checks of one account).
@@ -51,6 +53,7 @@ import {
 } from "./client";
 import { connectionWithFallback } from "./rpc";
 import { darkKeeper } from "./dark-keeper";
+import { darkBots } from "./dark-bots";
 import { Funding, fundingConfig, SPL_TOKEN_ACCOUNT_SIZE } from "./funding";
 
 const RPC_URL = process.env.RPC_URL || "https://api.devnet.solana.com";
@@ -630,6 +633,24 @@ async function main() {
       }
     })());
     if (runBots) tasks.push(bots(admin, Number(process.env.BOTS ?? "16"), funding));
+    if (ROLES.has("darkbots")) {
+      // Keys live in KEYS/dark-bots (read-only in Docker: create them on the host first).
+      const venue = getPaperPerpsProgram(provider(admin));
+      tasks.push(darkBots({
+        count: Number(process.env.DARK_BOTS ?? 3),
+        ordersPerHour: Number(process.env.DARK_BOT_ORDERS_PER_HOUR ?? 8),
+        clusterOffset: CLUSTER_OFFSET,
+        keyFor: (i) => loadKeypair(join(KEYS, "dark-bots", `dark-${i}.json`)),
+        provider,
+        marks: async (markets) => {
+          const [states, slot] = await Promise.all([venue.account.market.fetchMultiple(markets), connection.getSlot("confirmed")]);
+          return states.map((m) => m && !m.markPrice.isZero() && slot - m.markUpdatedSlot.toNumber() <= m.maxStalenessSlots.toNumber()
+            ? BigInt(m.markPrice.toString()) : null);
+        },
+        topUp: (wallet) => funding.topUpBot(wallet),
+        dataDir: DATA_DIR, log, errText, onOrder: () => { health.darkBotOrders++; },
+      }).catch((e) => log("darkbot", "stopped", errText(e))));
+    }
   }
   if (oracle) tasks.push(relayer(oracle));
   if (keeperKey && ROLES.has("keeper")) tasks.push(keeper(keeperKey));
