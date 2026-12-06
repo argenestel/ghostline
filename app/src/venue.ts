@@ -124,13 +124,16 @@ export class Venue {
     }
   }
   async fetchAllTraders(acrossMarkets = false): Promise<TraderState[]> {
-    const all = await this.program.account.trader.all(acrossMarkets ? [] : [{ memcmp: { offset: 8 + 64, bytes: this.market.toBase58() } }])
+    // The size filter skips trader accounts from before the multi-market layout: they no longer decode, and one failed
+    // decode would fail the whole list.
+    const size = { dataSize: this.program.account.trader.size }
+    const all = await this.program.account.trader.all(acrossMarkets ? [size] : [size, { memcmp: { offset: 8 + 64, bytes: this.market.toBase58() } }])
     return all.map(({ publicKey, account }) => toTrader(publicKey, account))
   }
 
   /** Every market's trader account owned by `wallet` (authority is the first field after the discriminator). */
   async fetchTradersOf(wallet: PublicKey): Promise<TraderState[]> {
-    const all = await this.program.account.trader.all([{ memcmp: { offset: 8, bytes: wallet.toBase58() } }])
+    const all = await this.program.account.trader.all([{ dataSize: this.program.account.trader.size }, { memcmp: { offset: 8, bytes: wallet.toBase58() } }])
     return all.map(({ publicKey, account }) => toTrader(publicKey, account))
   }
 
