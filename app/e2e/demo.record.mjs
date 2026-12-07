@@ -161,7 +161,7 @@ try {
   await cap('Everything is live on devnet: <b>8 markets</b>, hidden trading, private stops and open analytics.', 6000)
   await cap('')
   await card(`<div class="k">Shroud</div><h1>Trade on-chain.<br>Keep your position to yourself.</h1>
-    <p>Try it now: <b>shroud-pi.vercel.app</b><br>Code: <b>github.com/argenestel/ghostline</b></p>`, 7000)
+    <p>Try it now: <b>shroud.quest</b><br>Code: <b>github.com/argenestel/ghostline</b></p>`, 7000)
 } catch (error) {
   console.error(error)
   failed = true

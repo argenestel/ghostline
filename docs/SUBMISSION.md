@@ -39,7 +39,7 @@ We're upfront about this:
 - **Standard:** your position is public; only your stop-loss and take-profit levels are hidden until they fire.
 
 ### Try it (2 minutes)
-1. Open **https://shroud-pi.vercel.app** and connect a Solana wallet set to **devnet**.
+1. Open **https://shroud.quest** and connect a Solana wallet set to **devnet**.
 2. The app gives you free starter SOL and test dollars (dUSDC).
 3. Stay on **Hidden**, sign once to unlock your private view, deposit, and buy or sell.
 4. Open **"What the chain sees"** to compare your real position with the scrambled data on-chain.
@@ -70,5 +70,5 @@ Security audit → mainnet on Phoenix with live prices → private limit orders 
 
 ## Links
 - GitHub: https://github.com/argenestel/ghostline
-- Demo: https://shroud-pi.vercel.app
+- Demo: https://shroud.quest
 - Pitch video: (upload `shroud-demo.mp4`, paste URL)

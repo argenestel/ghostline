@@ -2,7 +2,7 @@
 
 **Perps on Solana where nobody can see your position: not to hunt your liquidation, not to copy your trade.**
 
-Live on devnet: **https://shroud-pi.vercel.app** (connect a devnet wallet; starter SOL and test dUSDC are
+Live on devnet: **https://shroud.quest** (connect a devnet wallet; starter SOL and test dUSDC are
 handed out in the app).
 
 On-chain perps publish everything: your side, size, entry, liquidation price and the exact levels of your stops. Shroud
