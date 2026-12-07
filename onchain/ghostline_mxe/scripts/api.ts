@@ -605,10 +605,17 @@ export async function startApi(connection: Connection, opts: { port: number; dat
     const url = new URL(req.url ?? "/", "http://x");
     const path = url.pathname.replace(/\/+$/, "");
     const starterRoute = path.startsWith("/api/starter");
+    // Public, wallet-independent reads may also be cached by Vercel's CDN (only Vercel reads this header), so most
+    // visitors skip the trip through the Tailscale tunnel; staleness stays bounded by max-age + stale-while-revalidate.
+    const edgeCacheable = req.method === "GET" && !starterRoute && !url.searchParams.has("trader") && !url.searchParams.has("wallet");
     const send = (status: number, body: unknown, maxAge = 2) => {
       res.writeHead(status, {
         "content-type": "application/json", ...(!starterRoute && { "access-control-allow-origin": "*" }),
         "cache-control": maxAge ? `public, max-age=${maxAge}` : "no-store",
+        // Not before the first account scan: early responses are empty and must not be pinned at the edge.
+        ...(maxAge && status === 200 && edgeCacheable && rpcAt > 0 && {
+          "vercel-cdn-cache-control": `max-age=${maxAge}, stale-while-revalidate=${Math.min(4 * maxAge, 60)}`,
+        }),
       });
       res.end(JSON.stringify(body));
     };
