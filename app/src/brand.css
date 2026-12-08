@@ -51,11 +51,3 @@
 body { margin: 0; }
 .shroud-logo { display: inline-flex; align-items: center; gap: 8px; line-height: 1; font-weight: 600; letter-spacing: -.025em; }
 .shroud-logo svg { flex: none; }
-.shroud-loading {
-  display: grid;
-  min-height: 100svh;
-  place-items: center;
-  background: var(--shroud-ground);
-  color: var(--shroud-muted);
-  font: 14px var(--shroud-font);
-}

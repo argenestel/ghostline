@@ -1,3 +1,4 @@
+import { Loader } from './components/Loader'
 import { lazy, Suspense, useLayoutEffect, useSyncExternalStore } from 'react'
 
 const Landing = lazy(() => import('./landing/airy/Landing'))
@@ -23,7 +24,7 @@ export default function Root() {
     if (terminal) window.scrollTo({ top: 0, behavior: 'instant' })
   }, [terminal])
   return (
-    <Suspense fallback={<div className="shroud-loading" role="status">Loading Shroud…</div>}>
+    <Suspense fallback={<Loader />}>
       {terminal ? <Terminal /> : <Landing />}
     </Suspense>
   )
