@@ -54,11 +54,11 @@
 .ticket .ticket-heading, .ticket .submit-wrap { position: relative; z-index: 1; transition: box-shadow 120ms ease-out, border-color 120ms ease-out; }
 .ticket :is(.ticket-content, .onboarding-content)[data-more-below] + .submit-wrap {
   border-top-color: var(--rule-strong);
-  box-shadow: 0 -14px 16px -10px rgb(0 0 0 / .75);
+  box-shadow: 0 -14px 16px -10px var(--shroud-scroll-shade);
 }
 .ticket:is(:has(> .onboarding-content[data-more-above]), :has(> .ticket-form > .ticket-content[data-more-above]), :has(> .ticket-form > .hidden-form > .ticket-content[data-more-above])) .ticket-heading {
   border-bottom-color: var(--rule-strong);
-  box-shadow: 0 14px 16px -10px rgb(0 0 0 / .75);
+  box-shadow: 0 14px 16px -10px var(--shroud-scroll-shade);
 }
 @media (prefers-reduced-motion: reduce) { .ticket .ticket-heading, .ticket .submit-wrap { transition: none; } }
 /* Setup panels (no order form yet) scroll as one column under the heading. */

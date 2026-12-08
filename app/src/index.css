@@ -196,11 +196,12 @@ svg { flex-shrink: 0; }
   }
   .app .terminal { gap: 8px; padding: 0 8px 8px; }
   .app .terminal > * {
-    --ground: var(--panel);
     border: 1px solid var(--rule); border-radius: var(--shroud-card-radius); background: var(--panel);
     box-shadow: var(--shroud-shadow); overflow: hidden;
   }
   .status-bar { border-top: 0; background: transparent; }
+  .app .terminal .chart-frame { --ground: var(--panel); }
+  .app .terminal > .bottom-panel { background: var(--panel); }
 }
 @media (width < 820px) {
   .app:has(.terminal) .market-bar { border-bottom: 0; }
@@ -213,7 +214,6 @@ svg { flex-shrink: 0; }
     content: ''; display: block; width: 96px; height: 96px; margin: 0 auto 10px;
     background: var(--shroud-empty-art) center / cover no-repeat;
     mask: radial-gradient(closest-side, #000 62%, transparent);
-    animation: shroud-float 6s ease-in-out infinite;
   }
   .bottom-panel .panel-empty > svg { display: none; }
 }
@@ -224,5 +224,7 @@ svg { flex-shrink: 0; }
   .app .terminal > :nth-child(3) { animation-delay: .1s; }
   .app .terminal > :nth-child(4) { animation-delay: .15s; }
 }
+.m-wallet .theme-toggle { width: 40px; height: 40px; }
+@media (prefers-reduced-motion: no-preference) and (width >= 820px) { .bottom-panel .panel-empty::before { animation: shroud-float 6s ease-in-out infinite; } }
 @keyframes shroud-rise { from { opacity: 0; translate: 0 10px; } }
 @keyframes shroud-float { 50% { translate: 0 -4px; } }

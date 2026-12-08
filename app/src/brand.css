@@ -19,6 +19,7 @@
   --shroud-chart-grid-v: #1a1b1f;
   --shroud-chart-ref: #77808a;
   --shroud-shadow: 0 1px 0 rgb(255 255 255 / .03) inset, 0 8px 24px rgb(0 0 0 / .25);
+  --shroud-scroll-shade: rgb(0 0 0 / .75);
   --shroud-radius: 6px;
   --shroud-card-radius: 14px;
   --shroud-font: 'Instrument Sans Variable', system-ui, sans-serif;
@@ -41,8 +42,9 @@
   --shroud-short: #cc3d4f;
   --shroud-liquidation: #6b6f75;
   --shroud-focus: #1d1d1b;
-  --shroud-chart-grid: #efeee9;
-  --shroud-chart-grid-v: #f5f4f0;
+  --shroud-chart-grid: #ecebe6;
+  --shroud-chart-grid-v: #f2f1ed;
+  --shroud-scroll-shade: rgb(30 30 20 / .12);
   --shroud-chart-ref: #9a9a93;
   --shroud-shadow: 0 1px 2px rgb(30 30 20 / .05), 0 6px 20px rgb(30 30 20 / .04);
 }

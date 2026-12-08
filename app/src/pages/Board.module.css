@@ -28,9 +28,9 @@
 .lede { margin: 6px 0 0; color: var(--muted); }
 .filter {
   border: 1px solid var(--rule);
-  background: var(--panel);
+  background: var(--ground);
   padding: 2px;
-  --segmented-control-indicator-background-color: var(--raised);
+  --segmented-control-indicator-background-color: var(--panel);
 }
 .filter :global(.rt-SegmentedControlItem) { height: 26px; padding-inline: 12px; color: var(--muted); }
 .filter :global(.rt-SegmentedControlItem[data-state='on']) { color: var(--text); }
@@ -274,3 +274,7 @@
 }
 
 .seasonRank { margin-bottom: 10px; }
+
+:global(:root[data-theme='light']) .medal0 { color: #a67c00; }
+:global(:root[data-theme='light']) .medal1 { color: #5f6773; }
+:global(:root[data-theme='light']) .medal2 { color: #9c5621; }

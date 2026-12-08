@@ -4,7 +4,7 @@
   --ay-card: #ffffff;
   --ay-ink: #1d1d1b;
   --ay-soft: #5f5f5a;
-  --ay-faint: #9a9a93;
+  --ay-faint: #73736d;
   --ay-line: #e4e3de;
   --ay-seal: #2c5fa8;
   --ay-up: #1f9d63;
@@ -25,7 +25,7 @@
 .airy-landing :focus-visible { outline: 2px solid var(--ay-seal); outline-offset: 3px; }
 .airy-landing main:focus { outline: none; }
 .airy-landing section[id] { scroll-margin-top: 72px; }
-.ay-skip { position: fixed; z-index: 50; top: 8px; left: 8px; padding: 8px 12px; background: #fff; border-radius: 10px; }
+.ay-skip { position: fixed; z-index: 50; top: 8px; left: 8px; padding: 8px 12px; background: #fff; color: #1d1d1b; border-radius: 10px; }
 .ay-skip:not(:focus) { clip-path: inset(50%); }
 
 /* Header: transparent over the art, paper once scrolled. */
@@ -132,12 +132,15 @@
 .ay-step-card { position: absolute; z-index: 1; left: 18px; right: 18px; bottom: 18px; display: grid; gap: 6px; max-width: 460px; padding: 16px 18px; border-radius: 14px; background: rgb(255 255 255 / .86); backdrop-filter: blur(14px); color: var(--ay-ink); font-size: 14px; opacity: 0; translate: 0 10px; transition: opacity .3s, translate .4s; pointer-events: none; }
 .ay-step-card b { font-size: 18px; font-weight: 550; letter-spacing: -.02em; }
 .ay-step-card span { color: var(--ay-soft); }
-.ay-step[data-active='true'] .ay-step-card { opacity: 1; translate: 0 0; transition-delay: .2s; }
+.ay-step-card { visibility: hidden; }
+.ay-step[data-active='true'] .ay-step-card { opacity: 1; translate: 0 0; visibility: visible; transition-delay: .2s; }
 @media (max-width: 760px) {
   .ay-steps { flex-direction: column; height: auto; }
   .ay-step { flex: none; height: 360px; }
   .ay-step[data-active] .ay-step-card { opacity: 1; translate: 0 0; }
-  .ay-step[data-active] .ay-step-tag { background: #fff; color: var(--ay-ink); }
+  .ay-step .ay-step-tag { background: #fff; color: #1d1d1b; }
+  .ay-step-progress { display: none; }
+  .ay-step .ay-step-card { visibility: visible; }
   .ay-step::after { opacity: 1; }
 }
 
@@ -161,14 +164,15 @@
 .ay-chart > svg { width: 100%; height: 100%; }
 .ay-chart path { fill: none; stroke: var(--ay-up); stroke-width: 2; vector-effect: non-scaling-stroke; }
 .ay-chart line { stroke: var(--ay-seal); stroke-width: 1.5; stroke-dasharray: 5 4; vector-effect: non-scaling-stroke; }
-.ay-stop-label { position: absolute; white-space: nowrap; right: 10px; bottom: 26px; display: inline-flex; align-items: center; gap: 4px; padding: 3px 8px; border-radius: 6px; background: #fff; color: var(--ay-seal); font-size: 11px; font-weight: 600; box-shadow: 0 1px 3px rgb(0 0 0 / .08); }
-.ay-chips { grid-template-columns: repeat(4, 1fr); align-content: center; }
+.ay-stop-label { position: absolute; white-space: nowrap; right: 10px; bottom: 36px; display: inline-flex; align-items: center; gap: 4px; padding: 3px 8px; border-radius: 6px; background: #fff; color: var(--ay-seal); font-size: 11px; font-weight: 600; box-shadow: 0 1px 3px rgb(0 0 0 / .08); }
+.ay-chips { grid-template-columns: repeat(4, minmax(0, 1fr)); align-content: center; }
 .ay-chips span { display: grid; place-items: center; height: 28px; border-radius: 7px; background: #fff; color: var(--ay-faint); font-size: 11.5px; font-weight: 600; filter: blur(.6px); }
 .ay-chips .ay-chip-index { grid-column: 1 / -1; display: inline-flex; justify-content: center; gap: 5px; filter: none; color: var(--ay-seal); font-family: var(--shroud-mono); font-weight: 500; }
 
 /* Markets */
 .ay-markets { display: grid; grid-template-columns: repeat(4, 1fr); gap: 10px; }
 @media (max-width: 1000px) { .ay-markets { grid-template-columns: repeat(2, 1fr); } }
+@media (max-width: 560px) { .ay-markets { grid-template-columns: 1fr; } }
 .ay-market { display: grid; grid-template-columns: 1fr auto; gap: 14px 8px; padding: 18px; border-radius: 16px; background: var(--ay-card); border: 1px solid var(--ay-line); transition: transform .15s, box-shadow .15s; }
 .ay-market:hover { transform: translateY(-2px); box-shadow: 0 10px 28px rgb(0 0 0 / .07); }
 .ay-market-name { display: grid; grid-column: 1 / -1; }
@@ -204,7 +208,7 @@
   .airy-landing *, .airy-landing *::before, .airy-landing *::after { animation-duration: 0s !important; animation-delay: 0s !important; transition-duration: 0s !important; }
 }
 @media (max-aspect-ratio: 4/5) {
-  .ay-hero::after { background: linear-gradient(to bottom, rgb(20 30 40 / .5), rgb(20 30 40 / .18) 50%, transparent 70%); }
+  .ay-hero::after { background: linear-gradient(to bottom, rgb(14 24 36 / .6), rgb(14 24 36 / .45) 45%, rgb(14 24 36 / .1) 62%, transparent 72%); }
 }
 .ay-toasts time { white-space: nowrap; }
 
@@ -234,7 +238,8 @@
 .ay-reveal[data-in='true'] { opacity: 1; translate: 0 0; }
 
 /* Feature demos move a little */
-.ay-feature[data-in='true'] .ay-chart path { stroke-dasharray: 1; stroke-dashoffset: 1; animation: ay-draw 1.6s .3s ease-out forwards; }
+.ay-chart path { stroke-dasharray: 1; stroke-dashoffset: 1; }
+.ay-feature[data-in='true'] .ay-chart path { animation: ay-draw 1.6s .3s ease-out forwards; }
 .ay-chips > span:not(.ay-chip-index) { animation: ay-blink 2.8s ease-in-out infinite; }
 .ay-market-mark { animation: ay-tick .9s ease-out; }
 .ay-toasts li { transition: translate .5s; }
@@ -243,7 +248,7 @@
 @keyframes ay-progress { from { transform: scaleX(0); } to { transform: scaleX(1); } }
 @keyframes ay-cipher { from { opacity: .2; filter: blur(3px); } to { opacity: 1; filter: none; } }
 @keyframes ay-draw { to { stroke-dashoffset: 0; } }
-@keyframes ay-blink { 50% { filter: blur(1.4px); opacity: .55; } }
+@keyframes ay-blink { 50% { filter: blur(1.2px); opacity: .75; } }
 @keyframes ay-tick { from { color: var(--ay-seal); } }
 
 /* Dark theme: the same page at night. */
@@ -252,7 +257,7 @@
   --ay-card: #16171a;
   --ay-ink: #ecebe7;
   --ay-soft: #a3a39d;
-  --ay-faint: #6f706c;
+  --ay-faint: #8e8f8a;
   --ay-line: #26282c;
   --ay-seal: #93b4ff;
   --ay-up: #4fcf93;
@@ -276,4 +281,14 @@
 @media (prefers-reduced-motion: reduce) {
   .ay-reveal { opacity: 1; translate: none; }
   .ay-mist span { animation: none; }
+}
+
+/* Short screens: keep the hero copy and the activity feed apart. */
+@media (max-height: 760px) { .ay-toasts li:nth-child(n+2) { display: none; } }
+@media (max-height: 620px) { .ay-toasts { display: none; } }
+:root[data-theme='light'] .ay-final::after { content: ''; position: absolute; inset: 0; background: radial-gradient(ellipse 60% 45% at 50% 22%, rgb(255 255 255 / .55), transparent 70%); }
+@media (prefers-reduced-motion: reduce) { .ay-chart path { stroke-dashoffset: 0; } }
+@media (max-width: 760px) {
+  .ay-trader { align-items: end; }
+  .ay-trader::after { background: linear-gradient(to top, rgb(12 20 30 / .82), rgb(12 20 30 / .55) 55%, rgb(12 20 30 / .15)); }
 }

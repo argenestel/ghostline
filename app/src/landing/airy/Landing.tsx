@@ -87,7 +87,7 @@ function useReveal() {
     if (reduced() || !('IntersectionObserver' in window)) { nodes.forEach((n) => { n.dataset.in = 'true' }); return }
     const io = new IntersectionObserver((entries) => {
       for (const e of entries) if (e.isIntersecting) { (e.target as HTMLElement).dataset.in = 'true'; io.unobserve(e.target) }
-    }, { rootMargin: '0px 0px -12% 0px' })
+    }, { rootMargin: '0px 0px -4% 0px' })
     nodes.forEach((n) => io.observe(n))
     return () => io.disconnect()
   }, [])
@@ -134,14 +134,14 @@ function Toasts() {
     return () => window.clearInterval(t)
   }, [])
   const shown = [0, 1, 2].map((k) => ({ ...events[(head + k) % events.length], key: head + k }))
-  const now = new Date()
+  const [start] = useState(() => Date.now() - 3 * 47_000)
   return (
     <ol className="ay-toasts" aria-label="Example activity">
       {shown.map(({ icon: Icon, title, text, key }, i) => (
         <li key={key} style={head === 0 ? { animationDelay: `${0.6 + i * 0.9}s` } : undefined}>
           <span className="ay-toast-icon"><Icon size={15} aria-hidden="true" /></span>
           <span className="ay-toast-body"><b>{title}</b><span>{text}</span></span>
-          <time>{new Date(now.getTime() - (2 - i) * 47_000).toLocaleTimeString([], { hour: 'numeric', minute: '2-digit' })}</time>
+          <time>{new Date(start + key * 47_000).toLocaleTimeString([], { hour: 'numeric', minute: '2-digit' })}</time>
         </li>
       ))}
     </ol>
@@ -214,10 +214,11 @@ function Steps({ art }: { art: (n: string) => string }) {
         <h2 id="how-title">From order to fill,<br />without ever decrypting.</h2>
         <p>An order lands in about two and a half seconds. MPC computes for a few more, and a verified callback writes the new encrypted state.</p>
       </div>
-      <div className="ay-steps ay-reveal" role="tablist" aria-label="How a hidden trade works"
-        onMouseEnter={() => { paused.current = true }} onMouseLeave={() => { paused.current = false }}>
+      <div className="ay-steps ay-reveal" role="group" aria-label="How a hidden trade works"
+        onMouseEnter={() => { paused.current = true }} onMouseLeave={() => { paused.current = false }}
+        onFocus={() => { paused.current = true }} onBlur={() => { paused.current = false }}>
         {steps.map((s, i) => (
-          <button key={s.tag} type="button" role="tab" aria-selected={active === i} className="ay-step" data-active={active === i}
+          <button key={s.tag} type="button" aria-expanded={active === i} className="ay-step" data-active={active === i}
             onClick={() => setActive(i)} onMouseEnter={() => setActive(i)} onFocus={() => setActive(i)}>
             <img src={art(s.img)} alt="" loading="lazy" />
             <span className="ay-step-tag"><span>{s.n}</span>{s.tag}</span>

@@ -24,7 +24,7 @@ function apply() {
   const root = document.documentElement
   root.dataset.theme = current
   root.style.colorScheme = current
-  document.querySelector('meta[name="theme-color"]')?.setAttribute('content', current === 'light' ? '#f5f5f2' : '#0e0f11')
+  document.querySelector('meta[name="theme-color"]')?.setAttribute('content', current === 'light' ? '#f1f0eb' : '#0e0f11')
 }
 
 export function initTheme() {

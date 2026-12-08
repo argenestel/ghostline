@@ -40,7 +40,7 @@
 .hidden-ticket .rt-SwitchThumb[data-state='checked'] { background: var(--ground); }
 .dark-gate { display: grid; justify-items: start; gap: 8px; padding: 14px; border: 1px solid var(--rule); border-radius: var(--radius); background: var(--ground); }
 .dark-gate p, .dark-gate h3 { margin: 0; }
-.dark-gate svg { color: var(--private); }
+.dark-gate > :not(.rt-Button) svg { color: var(--private); }
 .dark-gate > .rt-Button { width: 100%; }
 .dark-pending { min-height: 24px; }
 .hidden-position { display: grid; gap: 6px; padding: 8px 10px; border: 1px solid var(--cyan-a6); border-radius: var(--radius); background: var(--cyan-a2); }

@@ -204,6 +204,7 @@
 .position-market:hover { text-decoration: underline; }
 .position-actions { white-space: nowrap; }
 .panel-empty {
+  box-sizing: border-box;
   display: flex;
   flex-direction: column;
   align-items: center;
