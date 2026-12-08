@@ -11,8 +11,8 @@ const wait = (ms) => page.waitForTimeout(ms)
 
 // Captions, title cards and a visible cursor, drawn over the app.
 await page.addInitScript(() => {
-  // Start on the dark theme; the tour switches to light (only the first visit sets it).
-  if (!localStorage.getItem('shroud:theme')) localStorage.setItem('shroud:theme', 'dark')
+  // Dark from start to finish: no bright frames between scenes.
+  localStorage.setItem('shroud:theme', 'dark')
   const css = `
     #demo-cap { position: fixed; left: 50%; bottom: 34px; transform: translateX(-50%); z-index: 2147483646; max-width: 1140px;
       padding: 15px 26px; border-radius: 16px; background: rgba(18,20,26,.84); backdrop-filter: blur(16px) saturate(1.3);
@@ -26,7 +26,7 @@ await page.addInitScript(() => {
     #demo-card > * { position: relative; }
     #demo-card h1 { font-size: 74px; line-height: 1.05; margin: 0; letter-spacing: -.035em; font-weight: 550; text-shadow: 0 4px 30px rgba(0,0,0,.45); }
     #demo-card p { font-size: 33px; line-height: 1.4; margin: 0; color: rgba(255,255,255,.9); max-width: 1180px; text-shadow: 0 2px 18px rgba(0,0,0,.5); }
-    #demo-card .k { display: inline-block; padding: 8px 18px; border-radius: 999px; background: rgba(255,255,255,.9); color: #1d1d1b;
+    #demo-card .k { display: inline-block; padding: 8px 18px; border-radius: 999px; background: rgba(14,15,17,.55); color: #ecebe7; border: 1px solid rgba(255,255,255,.22); backdrop-filter: blur(10px);
       font-size: 20px; letter-spacing: .02em; font-weight: 600; }
     #demo-card b { color: #BFD3FF; }
     #demo-cursor { position: fixed; z-index: 2147483645; width: 22px; height: 22px; margin: -11px 0 0 -11px; border-radius: 50%;
@@ -84,19 +84,19 @@ try {
   await card(`<div class="k">Shroud</div><h1>Trade perps on Solana<br>without showing your hand.</h1>`, 4500, 'night/hero-wide')
   mark('problem')
   await card(`<div class="k">The problem</div><h1>On-chain, everyone can see your trade.</h1>
-    <p>Your size. Your direction. Your stop-loss. <b>The exact price that liquidates you.</b></p>`, 6000, 'exposed-day')
+    <p>Your size. Your direction. Your stop-loss. <b>The exact price that liquidates you.</b></p>`, 6000, 'exposed-night')
   mark('hunted')
   await card(`<div class="k">Why it hurts</div><h1>So traders get hunted.</h1>
-    <p>Others push the price to your liquidation, trigger your stop-loss on purpose, or copy your trade.</p>`, 6000, 'exposed-night')
+    <p>Others push the price to your liquidation, trigger your stop-loss on purpose, or copy your trade.</p>`, 6000, 'trader-night')
   mark('fix')
   await card(`<div class="k">The fix</div><h1>Shroud keeps your position secret.</h1>
-    <p>Encrypted on your device. Checked by <b>Arcium</b> computers that never decrypt it. Only your wallet can read it.</p>`, 6500, 'shrouded-day')
+    <p>Encrypted on your device. Checked by <b>Arcium</b> computers that never decrypt it. Only your wallet can read it.</p>`, 6500, 'shrouded-night')
   await card('')
-  // A short tour of the new landing page: night, then day, then what the chain can see.
+  // A short tour of the landing page: the hero, the markets, then what the chain can see.
   mark('landing')
   await wait(2500)
-  mark('toggle')
-  await press(page.locator('.ay-theme'))
+  mark('markets')
+  await page.evaluate(() => document.getElementById('markets')?.scrollIntoView({ behavior: 'smooth', block: 'start' }))
   await wait(2800)
   mark('exposure')
   await page.evaluate(() => document.getElementById('transparency')?.scrollIntoView({ behavior: 'smooth', block: 'start' }))
