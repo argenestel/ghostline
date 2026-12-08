@@ -125,11 +125,11 @@ try {
   const before = await collateral()
   await press(ticket.getByRole('button', { name: 'Deposit / withdraw' }))
   const dialog = page.getByRole('dialog')
-  await dialog.locator('#dark-amount').fill('500')
+  await dialog.locator('#dark-amount').fill('400')
   await wait(800)
   await press(dialog.getByRole('button', { name: 'Deposit', exact: true }))
   await page.keyboard.press('Escape')
-  await page.waitForFunction((floor) => Number((document.querySelector('.hidden-footer .ticket-number')?.textContent ?? '0').replace(/[^\d.]/g, '')) >= floor, before + 499, { timeout: 60_000 })
+  await page.waitForFunction((floor) => Number((document.querySelector('.hidden-footer .ticket-number')?.textContent ?? '0').replace(/[^\d.]/g, '')) >= floor, before + 399, { timeout: 60_000 })
   await wait(1500)
 
   await idle()
@@ -202,6 +202,15 @@ try {
   mark('outro')
   await card(`<div class="k">Shroud</div><h1>Trade on-chain.<br>Keep your position to yourself.</h1>
     <p>Try it now: <b>shroud.quest</b><br>Code: <b>github.com/argenestel/ghostline</b></p>`, 7000, 'night/final-wide')
+  mark('end')
+  // After the outro (cut from the video): turn one-click off so the key's unspent SOL returns to the test wallet.
+  await page.goto(`${BASE}/?market=SOL#hidden`, { waitUntil: 'domcontentloaded' })
+  const off = ticket.getByRole('button', { name: 'Turn off' })
+  if (await off.waitFor({ timeout: 30_000 }).then(() => true, () => false)) {
+    await off.click()
+    await ticket.getByRole('switch', { name: 'One-click hidden orders' }).waitFor({ timeout: 60_000 }).catch(() => {})
+    await wait(3000)
+  }
 } catch (error) {
   console.error(error)
   failed = true
