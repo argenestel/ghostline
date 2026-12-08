@@ -30,68 +30,21 @@
     <meta name="twitter:image" content="/og-image.png" />
     <title>Shroud | Perpetuals</title>
     <style>
-      /* The loader: shown by this file before the app's code arrives, and by Root while a screen's code loads. */
-      .shroud-loader { position: fixed; inset: 0; z-index: 9999; display: grid; place-items: center; overflow: hidden;
-        background: #0e0f11; color: #ecebe7; font-family: 'Instrument Sans Variable', system-ui, sans-serif;
-        --l-glow: rgb(147 180 255 / .34); --l-glow2: rgb(190 160 255 / .16); --l-mute: #8f9196; --l-track: rgb(255 255 255 / .08); --l-ink: #ecebe7; --l-seal: #93b4ff; }
-      :root[data-theme='light'] .shroud-loader { background: #f1f0eb; color: #1d1d1b;
-        --l-glow: rgb(44 95 168 / .2); --l-glow2: rgb(210 150 90 / .16); --l-mute: #6e6d67; --l-track: rgb(0 0 0 / .07); --l-ink: #1d1d1b; --l-seal: #2c5fa8; }
-      .shroud-loader .ld { display: grid; justify-items: center; gap: 18px; animation: ld-in .5s ease-out both; }
-      .shroud-loader .ld-orb { position: relative; display: grid; place-items: center; width: 140px; height: 140px; }
-      .shroud-loader .ld-orb::before, .shroud-loader .ld-orb::after { content: ''; position: absolute; inset: -26px; border-radius: 50%;
-        background: radial-gradient(circle at 34% 38%, var(--l-glow), transparent 58%), radial-gradient(circle at 68% 66%, var(--l-glow2), transparent 54%);
-        filter: blur(16px); animation: ld-spin 10s linear infinite; }
-      .shroud-loader .ld-orb::after { inset: -8px; animation-duration: 15s; animation-direction: reverse; opacity: .8; }
-      .shroud-loader svg { position: relative; width: 64px; height: 64px; overflow: visible; color: var(--l-ink); }
-      .shroud-loader .ld-rule { opacity: .61; transform-box: fill-box; transform-origin: 0 50%; animation: ld-rule 2.6s cubic-bezier(.65, 0, .25, 1) infinite; }
-      .shroud-loader .ld-veil { transform-box: fill-box; transform-origin: 50% 0; animation: ld-veil 2.6s cubic-bezier(.65, 0, .25, 1) infinite; }
-      .shroud-loader .ld-shine { animation: ld-shine 2.6s ease-in-out infinite; }
-      .shroud-loader .ld-word { min-width: 9ch; font: 600 15px/1 ui-monospace, 'SFMono-Regular', Consolas, monospace; letter-spacing: .32em; text-align: center; text-indent: .32em; color: var(--l-seal); }
-      .shroud-loader .ld-word[data-done] { color: var(--l-ink); }
-      .shroud-loader .ld-bar { position: relative; width: 132px; height: 2px; border-radius: 2px; overflow: hidden; background: var(--l-track); }
-      .shroud-loader .ld-bar::after { content: ''; position: absolute; inset: 0; width: 40%; border-radius: 2px; background: linear-gradient(90deg, transparent, var(--l-seal), transparent); animation: ld-bar 1.4s ease-in-out infinite; }
-      .shroud-loader .ld-note { color: var(--l-mute); font-size: 13px; letter-spacing: .01em; }
-      @keyframes ld-in { from { opacity: 0; transform: translateY(6px); } }
-      @keyframes ld-spin { to { transform: rotate(1turn); } }
-      @keyframes ld-rule { 0% { transform: scaleX(0); } 28%, 88% { transform: scaleX(1); } 100% { transform: scaleX(1); opacity: 0; } }
-      @keyframes ld-veil { 0%, 22% { opacity: 0; transform: translateY(-5px) scaleY(.7); } 52%, 88% { opacity: 1; transform: none; } 100% { opacity: 0; transform: translateY(2px); } }
-      @keyframes ld-shine { 0%, 50% { transform: translateX(-12px); } 80%, 100% { transform: translateX(30px); } }
-      @keyframes ld-bar { from { transform: translateX(-100%); } to { transform: translateX(250%); } }
-      @media (prefers-reduced-motion: reduce) {
-        .shroud-loader *, .shroud-loader *::before, .shroud-loader *::after { animation: none !important; }
-      }
+      /* The loader: shown by this file before the app's code arrives, and by Root while a screen's code loads.
+         Just the mark: the veil draws down over the stop line, holds, and clears. Hidden for the first 250 ms so fast loads show nothing. */
+      .shroud-loader { position: fixed; inset: 0; z-index: 9999; display: grid; place-items: center; background: #0e0f11; color: #ecebe7; }
+      :root[data-theme='light'] .shroud-loader { background: #f1f0eb; color: #1d1d1b; }
+      .shroud-loader svg { width: 36px; height: 36px; animation: ld-in .4s .25s ease-out both; }
+      .shroud-loader .ld-rule { opacity: .61; }
+      .shroud-loader .ld-veil { animation: ld-veil 1.9s cubic-bezier(.7, 0, .3, 1) infinite; }
+      @keyframes ld-in { from { opacity: 0; } }
+      @keyframes ld-veil { 0% { clip-path: inset(0 0 100% 0); } 45%, 70% { clip-path: inset(0); } 100% { clip-path: inset(100% 0 0 0); } }
+      @media (prefers-reduced-motion: reduce) { .shroud-loader .ld-veil { animation: none; } }
     </style>
   </head>
   <body>
-    <div id="root"><div class="shroud-loader" role="status" aria-label="Loading Shroud"><div class="ld">
-      <div class="ld-orb"><svg viewBox="0 0 24 24" aria-hidden="true"><defs><clipPath id="ld-clip"><path d="M8 3H20L16 20 5 21Z"/></clipPath></defs>
-        <path class="ld-rule" fill="currentColor" d="M0 10.75H24v2.5H0Z"/>
-        <g class="ld-veil"><path fill="currentColor" d="M8 3H20L16 20 5 21Z"/><g clip-path="url(#ld-clip)"><rect class="ld-shine" x="0" y="-2" width="5" height="28" fill="var(--l-seal)" opacity=".55" transform="skewX(-18)"/></g></g></svg></div>
-      <div class="ld-word" aria-hidden="true">0x7c1ea9</div>
-      <div class="ld-bar" aria-hidden="true"></div>
-      <div class="ld-note">Unsealing your view</div>
-    </div></div></div>
-    <script>
-      // Ciphertext that decodes into the name, re-encrypts, and decodes again. Root reuses this for its own loader.
-      window.__shroudScramble = function (el) {
-        if (!el || el.__scrambling) return function () {}
-        el.__scrambling = true
-        var word = 'SHROUD', hex = '0123456789abcdef', tick = 0, timer
-        var still = matchMedia('(prefers-reduced-motion: reduce)').matches
-        if (still) { el.textContent = word; el.setAttribute('data-done', ''); return function () {} }
-        timer = setInterval(function () {
-          // 40 ticks of 65 ms = 2.6 s, the same loop as the logo: decode while the veil drops, hold, re-encrypt as it lifts.
-          var cycle = tick++ % 40, shown = Math.max(0, Math.min(word.length, Math.floor((cycle - 6) / 3)))
-          if (cycle > 32) shown = Math.max(0, word.length - (cycle - 32))
-          var out = word.slice(0, shown)
-          for (var i = shown; i < word.length; i++) out += hex[(Math.random() * 16) | 0]
-          el.textContent = out
-          if (shown === word.length) el.setAttribute('data-done', ''); else el.removeAttribute('data-done')
-        }, 65)
-        return function () { clearInterval(timer); el.__scrambling = false }
-      }
-      window.__shroudScramble(document.querySelector('.shroud-loader .ld-word'))
-    </script>
+    <div id="root"><div class="shroud-loader" role="status" aria-label="Loading Shroud"><svg viewBox="0 0 24 24" aria-hidden="true">
+      <path class="ld-rule" fill="currentColor" d="M0 10.75H24v2.5H0Z"/><path class="ld-veil" fill="currentColor" d="M8 3H20L16 20 5 21Z"/></svg></div></div>
     <script type="module" src="/src/main.tsx"></script>
   </body>
 </html>
