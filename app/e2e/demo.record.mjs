@@ -120,6 +120,13 @@ try {
     await position.waitFor({ state: 'detached', timeout: MPC })
   }
 
+  // Top up test dUSDC off-camera when earlier runs left the wallet short of the deposit.
+  const walletUsd = async () => Number(((await ticket.getByText(/^Wallet [\d,.]+ dUSDC$/).first().textContent().catch(() => '')) ?? '').replace(/[^\d.]/g, '')) || 0
+  if (await walletUsd() < 400) {
+    await ticket.getByRole('button', { name: 'Get 1,000 test dUSDC' }).click()
+    await page.waitForFunction(() => [...document.querySelectorAll('*')].some((el) => el.children.length === 0 && /^Wallet ([\d,]+(\.\d+)?) dUSDC$/.test(el.textContent ?? '') && Number(el.textContent.replace(/[^\d.]/g, '')) >= 400), null, { timeout: 60_000 })
+    await wait(800)
+  }
   mark('deposit')
   await cap('Add test dollars to your hidden account. Deposits are public, like sending money to an exchange.', 1200)
   const before = await collateral()
