@@ -37,25 +37,10 @@
 }
 .market-picker-trigger:hover,
 .market-picker-trigger[data-state='open'] { background: var(--raised); }
-.market-picker-trigger > svg { width: 15px; color: var(--muted); }
-.market-picker-trigger[data-state='open'] > svg { transform: rotate(180deg); }
+.market-picker-trigger > svg:not(.asset-icon) { width: 15px; color: var(--muted); }
+.market-picker-trigger[data-state='open'] > svg:not(.asset-icon) { transform: rotate(180deg); }
 
-.market-icon {
-  flex: none;
-  display: grid;
-  place-items: center;
-  width: 34px;
-  height: 34px;
-  border: 1px solid var(--rule);
-  border-radius: var(--radius-2);
-  background: var(--raised);
-  color: var(--text);
-  font-size: 10px;
-  font-weight: 740;
-  letter-spacing: .02em;
-}
-.market-icon[data-len='4'] { font-size: 9px; }
-.market-icon[data-len='6'] { align-content: center; line-height: 1.05; }
+.market-icon { flex: none; --asset-icon-gap: var(--panel); }
 .instrument-title { min-width: 0; }
 .instrument-title :is(h1, .instrument-name) {
   margin: 0;
@@ -220,7 +205,8 @@
 .market-picker-row:hover,
 .market-picker-row:focus-visible { background: var(--gray-a4); }
 .market-picker .market-picker-row:focus-visible { outline: 2px solid var(--text); outline-offset: -2px; }
-.market-picker-name { display: flex; align-items: baseline; gap: 8px; min-width: 0; }
+.market-picker-name { display: flex; align-items: baseline; gap: 8px; min-width: 0; --asset-icon-gap: var(--panel); }
+.market-picker-name > .asset-icon { flex: none; align-self: center; }
 .market-picker-name strong { font-size: 13px; font-weight: 650; }
 .market-picker-name > span {
   min-width: 0;
@@ -272,7 +258,8 @@
   .market-picker.rt-PopoverContent { --picker-cols: minmax(0, 1fr) 68px 54px 54px 48px; }
   .market-picker-head,
   .market-picker-row { column-gap: 6px; padding-inline: 10px; }
-  .market-picker-name { flex-direction: column; gap: 0; align-items: start; }
+  .market-picker-name { display: grid; grid-template-columns: auto minmax(0, 1fr); column-gap: 8px; align-items: center; }
+  .market-picker-name > .asset-icon { grid-row: span 2; }
   .market-picker-name > span { max-width: 100%; line-height: 13px; }
   .market-picker-row { min-height: 34px; }
 }

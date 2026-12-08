@@ -1,4 +1,5 @@
 import { useEffect, useMemo, useState, type KeyboardEvent } from 'react'
+import { AssetIcon } from './AssetIcon'
 import { Dialog, IconButton, Popover, Text, TextField, VisuallyHidden } from '@radix-ui/themes'
 import { ChevronDown, Search, X } from 'lucide-react'
 import { useMobileLayout } from '../hooks/useMobileLayout'
@@ -66,9 +67,7 @@ export function MarketPicker({ accounts, heading = true }: { accounts: MarketAcc
   const kinds = ORDER.filter((kind) => markets.some((m) => m.kind === kind))
   const title = (
     <>
-      <span className="market-icon" aria-hidden="true" data-len={current.ticker.length}>
-        {current.ticker.length === 6 ? <><span>{current.ticker.slice(0, 3)}</span><span>{current.ticker.slice(3)}</span></> : current.ticker}
-      </span>
+      <AssetIcon ticker={current.ticker} size={32} className="market-icon" />
       <div className="instrument-title">
         <strong className="instrument-name">{current.label}</strong>
         <Text className="label">{current.name} · 10x {dot(current.symbol)}</Text>
@@ -106,7 +105,7 @@ export function MarketPicker({ accounts, heading = true }: { accounts: MarketAcc
                       className="market-picker-row" data-active={m === current || undefined}
                       onClick={() => { setOpen(false); selectMarket(m.symbol) }}
                     >
-                      <span className="market-picker-name"><strong>{m.ticker} {dot(m.symbol)}</strong><span>{m.name}{!!held.get(m.symbol)?.baseLots && ` · ${fmtSizeUnit(Math.abs(held.get(m.symbol)!.baseLots), m)}`}</span></span>
+                      <span className="market-picker-name"><AssetIcon ticker={m.ticker} size={18} /><strong>{m.ticker} {dot(m.symbol)}</strong><span>{m.name}{!!held.get(m.symbol)?.baseLots && ` · ${fmtSizeUnit(Math.abs(held.get(m.symbol)!.baseLots), m)}`}</span></span>
                       <span>{row?.mark ? fmtPrice(row.mark, m) : row && !row.listed ? 'Not listed' : '—'}</span>
                       <span className={change === null ? 'muted' : change > 0 ? 'long' : change < 0 ? 'short' : ''}>
                         {change === null ? '—' : `${change < 0 ? '−' : '+'}${Math.abs(change).toFixed(2)}%`}

@@ -239,7 +239,8 @@
 .market-sheet .market-picker-row > :nth-child(2) { grid-area: mark; justify-self: end; font-weight: 600; }
 .market-sheet .market-picker-row > :nth-child(3) { grid-area: change; justify-self: end; font-size: 12px; }
 .market-sheet .market-picker-row > :nth-child(n+4) { display: none; }
-.market-sheet .market-picker-name { flex-direction: column; align-items: start; gap: 1px; }
+.market-sheet .market-picker-name { display: grid; grid-template-columns: auto minmax(0, 1fr); column-gap: 12px; row-gap: 1px; align-items: center; }
+.market-sheet .market-picker-name > .asset-icon { grid-row: span 2; width: 28px; height: 28px; }
 .market-sheet .market-picker-group { padding-inline: 16px; }
 
 /* Touch targets: at least 44 px for every control in the phone terminal. */

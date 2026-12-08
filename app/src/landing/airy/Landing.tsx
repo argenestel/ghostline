@@ -1,4 +1,5 @@
 import { useEffect, useLayoutEffect, useRef, useState } from 'react'
+import { AssetIcon } from '../../components/AssetIcon'
 import { ArrowDown, ArrowRight, ArrowUpRight, EyeOff, KeyRound, Lock, ShieldCheck, Zap, Eye, Repeat } from 'lucide-react'
 import { Logo } from '../../components/Logo'
 import { ThemeToggle } from '../../components/ThemeToggle'
@@ -297,7 +298,7 @@ function Markets({ quotes }: { quotes: Map<string, Quote> }) {
           const ch = q?.change
           return (
             <a key={m.symbol} className="ay-market ay-reveal" style={{ transitionDelay: `${i * 50}ms` }} href={`/?market=${encodeURIComponent(m.ticker)}#trade`} aria-label={`Trade ${m.label}`}>
-              <span className="ay-market-name"><b>{m.ticker}</b><span>{m.name}</span></span>
+              <span className="ay-market-name"><AssetIcon ticker={m.ticker} size={34} /><b>{m.ticker}</b><span>{m.name}</span></span>
               <span className="ay-market-mark" key={q?.mark}>{q ? fmtPrice(q.mark, m) : '—'}</span>
               <span className="ay-market-change" data-tone={ch == null ? 'flat' : ch > 0 ? 'up' : ch < 0 ? 'down' : 'flat'}>
                 {ch == null ? '—' : `${ch < 0 ? '−' : ch > 0 ? '+' : ''}${(Math.abs(ch) * 100).toFixed(2)}%`}
