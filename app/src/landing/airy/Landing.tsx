@@ -114,6 +114,7 @@ function Header() {
         <a href="#how-it-works">How it works</a>
         <a href="#transparency">What's hidden</a>
         <a href="#markets">Markets</a>
+        <a href="#phoenix">Roadmap</a>
       </nav>
       <ThemeToggle className="ay-theme" />
       <a className="ay-pill ay-pill-solid" href="#hidden">Open terminal <ArrowRight size={15} aria-hidden="true" /></a>
@@ -311,6 +312,36 @@ function Markets({ quotes }: { quotes: Map<string, Quote> }) {
   )
 }
 
+const ROADMAP = [
+  { status: 'Live', tone: 'live', title: 'Phoenix marks', text: 'Every devnet market is priced from Phoenix perps marks, posted on-chain by Shroud\u2019s relayer.' },
+  { status: 'Program built', tone: 'built', title: 'Private stops on Phoenix positions', text: 'Your position stays on Phoenix. Shroud keeps the stop encrypted and closes with a reduce-only order. Close path tested against Phoenix\u2019s mainnet programs.' },
+  { status: 'Next', tone: 'next', title: 'Mainnet launch', text: 'Client arming flow, keeper, Arcium mainnet run, a Squads multisig with a timelock, and an audit.' },
+  { status: 'Design', tone: 'design', title: 'Hidden mode, hedged on Phoenix', text: 'Positions stay encrypted against the vault. Each batch, MPC reveals only the vault\u2019s net exposure, and the vault hedges it on Phoenix.' },
+] as const
+
+function Roadmap() {
+  return (
+    <section id="phoenix" className="ay-section" aria-labelledby="phoenix-title">
+      <div className="ay-intro ay-reveal">
+        <h2 id="phoenix-title">Next: settle on Phoenix</h2>
+        <p>Private stops for Phoenix positions first. Then hidden mode, hedged on Phoenix.</p>
+      </div>
+      <ol className="ay-roadmap">
+        {ROADMAP.map((r, i) => (
+          <li key={r.title} className="ay-stage ay-reveal" style={{ transitionDelay: `${i * 60}ms` }}>
+            <span className="ay-stage-status" data-tone={r.tone}>{r.status}</span>
+            <h3>{r.title}</h3>
+            <p>{r.text}</p>
+          </li>
+        ))}
+      </ol>
+      <p className="ay-roadmap-more ay-reveal">
+        <a href="https://github.com/argenestel/ghostline/blob/main/docs/PHOENIX.md">Read the plan and its open problems <ArrowUpRight size={14} aria-hidden="true" /></a>
+      </p>
+    </section>
+  )
+}
+
 export default function Landing() {
   const art = useArt()
   const { rows, error } = useMarketList(true)
@@ -339,6 +370,7 @@ export default function Landing() {
         <Features />
         <Trader />
         <Markets quotes={quotes} />
+        <Roadmap />
         <section className="ay-final ay-reveal" aria-labelledby="final-title">
           <img src={art('final-wide')} alt="" loading="lazy" />
           <Mist className="ay-mist-soft" />

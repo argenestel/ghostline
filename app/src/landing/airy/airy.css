@@ -293,3 +293,19 @@
   .ay-trader { align-items: end; }
   .ay-trader::after { background: linear-gradient(to top, rgb(12 20 30 / .82), rgb(12 20 30 / .55) 55%, rgb(12 20 30 / .15)); }
 }
+
+/* Roadmap: settling on Phoenix */
+.ay-roadmap { display: grid; grid-template-columns: repeat(4, 1fr); gap: 12px; margin: 0; padding: 0; list-style: none; counter-reset: stage; }
+@media (max-width: 1000px) { .ay-roadmap { grid-template-columns: repeat(2, 1fr); } }
+@media (max-width: 560px) { .ay-roadmap { grid-template-columns: 1fr; } }
+.ay-stage { position: relative; display: flex; flex-direction: column; padding: 20px 20px 24px; border-radius: 16px; background: var(--ay-card); border: 1px solid var(--ay-line); counter-increment: stage; }
+.ay-stage::before { content: '0' counter(stage); position: absolute; top: 20px; right: 20px; color: var(--ay-faint); font-size: 12px; font-variant-numeric: tabular-nums; }
+.ay-stage h3 { margin: 18px 0 0; font-size: 19px; line-height: 1.2; font-weight: 500; letter-spacing: -.02em; }
+.ay-stage p { margin: 10px 0 0; color: var(--ay-soft); font-size: 14px; line-height: 1.5; }
+.ay-stage-status { align-self: start; padding: 3px 9px; border-radius: 999px; border: 1px solid color-mix(in srgb, currentColor 35%, transparent); color: var(--ay-soft); font-size: 12px; font-weight: 600; }
+.ay-stage-status[data-tone='live'] { color: #137a4b; background: color-mix(in srgb, #137a4b 9%, transparent); border-color: transparent; }
+:root[data-theme='dark'] .airy-landing .ay-stage-status[data-tone='live'] { color: #4fcf93; background: rgb(79 207 147 / .12); }
+.ay-stage-status[data-tone='design'] { border-style: dashed; border-color: color-mix(in srgb, currentColor 55%, transparent); }
+.ay-roadmap-more { margin: 28px 0 0; padding-bottom: 8px; text-align: center; }
+.ay-roadmap-more a { display: inline-flex; align-items: center; gap: 4px; color: var(--ay-soft); font-size: 14px; text-decoration: underline; text-underline-offset: 3px; }
+.ay-roadmap-more a:hover { color: inherit; }
