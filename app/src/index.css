@@ -172,3 +172,57 @@ svg { flex-shrink: 0; }
 @media (pointer: coarse) {
   .chart-stop-grip { top: -16px; height: 32px; }
 }
+
+/* ── Airy terminal: panels are soft cards on the ground, in both themes. ── */
+.theme-toggle {
+  display: inline-grid; place-items: center; width: 32px; height: 32px; padding: 0;
+  border: 1px solid var(--rule); border-radius: 10px; background: var(--panel); color: var(--muted); cursor: pointer;
+  transition: color .15s, border-color .15s, transform .15s;
+}
+.theme-toggle:hover { color: var(--text); border-color: var(--rule-strong); }
+.theme-toggle:active { transform: scale(.94); }
+.app { background: var(--ground); }
+.topbar { border-bottom: 0; background: color-mix(in srgb, var(--ground) 86%, transparent); backdrop-filter: blur(14px); }
+.top-nav :is(.rt-TabNavLinkInner, .rt-TabNavLinkInnerHidden) { border-radius: 9px; }
+.top-nav .rt-TabNavLink[data-active]::before { display: none; }
+.top-nav .rt-TabNavLink[data-active] .rt-TabNavLinkInner { background: var(--panel); box-shadow: var(--shroud-shadow); }
+.wallet-actions .rt-Button { height: 32px; border-radius: 10px; }
+.radix-themes :is(.rt-Button, .rt-SelectTrigger, .rt-TextFieldRoot, .rt-SegmentedControlRoot) { border-radius: 9px; }
+.radix-themes .rt-SegmentedControlIndicator::before { border-radius: 7px; }
+.radix-themes :is(.rt-PopoverContent, .rt-DropdownMenuContent, .rt-SelectContent, .rt-DialogContent) { border-radius: 14px; box-shadow: var(--shroud-shadow); }
+@media (width >= 820px) {
+  .app:has(.terminal) .market-bar {
+    margin: 0 8px 8px; border: 1px solid var(--rule); border-radius: var(--shroud-card-radius); box-shadow: var(--shroud-shadow);
+  }
+  .app .terminal { gap: 8px; padding: 0 8px 8px; }
+  .app .terminal > * {
+    --ground: var(--panel);
+    border: 1px solid var(--rule); border-radius: var(--shroud-card-radius); background: var(--panel);
+    box-shadow: var(--shroud-shadow); overflow: hidden;
+  }
+  .status-bar { border-top: 0; background: transparent; }
+}
+@media (width < 820px) {
+  .app:has(.terminal) .market-bar { border-bottom: 0; }
+}
+/* Empty panels show a small painted scene (day or night) instead of a bare icon. */
+:root { --shroud-empty-art: url('/airy/empty-night.webp'); }
+:root[data-theme='light'] { --shroud-empty-art: url('/airy/empty-day.webp'); }
+@media (width >= 820px) {
+  .bottom-panel .panel-empty::before {
+    content: ''; display: block; width: 96px; height: 96px; margin: 0 auto 10px;
+    background: var(--shroud-empty-art) center / cover no-repeat;
+    mask: radial-gradient(closest-side, #000 62%, transparent);
+    animation: shroud-float 6s ease-in-out infinite;
+  }
+  .bottom-panel .panel-empty > svg { display: none; }
+}
+/* Panels settle in on load; reduced motion skips it. */
+@media (prefers-reduced-motion: no-preference) {
+  .app .terminal > *, .app:has(.terminal) .market-bar { animation: shroud-rise .55s cubic-bezier(.2, .8, .2, 1) both; }
+  .app .terminal > :nth-child(2) { animation-delay: .05s; }
+  .app .terminal > :nth-child(3) { animation-delay: .1s; }
+  .app .terminal > :nth-child(4) { animation-delay: .15s; }
+}
+@keyframes shroud-rise { from { opacity: 0; translate: 0 10px; } }
+@keyframes shroud-float { 50% { translate: 0 -4px; } }

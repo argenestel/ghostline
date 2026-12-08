@@ -11,10 +11,10 @@
   --rule: var(--shroud-rule);
   --rule-strong: var(--shroud-rule-strong);
   --text: var(--shroud-text);
-  --muted: #a1a7ad;
-  --long: #62cba0;
-  --short: #ec8a92;
-  --liquidation: #d1d4d7;
+  --muted: var(--shroud-muted-strong);
+  --long: var(--shroud-long);
+  --short: var(--shroud-short);
+  --liquidation: var(--shroud-liquidation);
   --private: var(--shroud-private);
   --radius: var(--shroud-radius);
   --bar-height: 38px;
@@ -22,7 +22,7 @@
   --color-panel-solid: var(--panel);
   --color-panel-translucent: var(--panel);
   --color-surface: var(--raised);
-  --focus-8: #ced2d6;
+  --focus-8: var(--shroud-focus);
   color: var(--text);
   font-size: var(--font-size-2);
   font-variant-numeric: tabular-nums lining-nums;
@@ -37,7 +37,7 @@
 .radix-themes :where(button, a, summary, [role='slider']) { -webkit-tap-highlight-color: transparent; }
 .radix-themes :is(button, a, input, summary, [role='slider'], [tabindex]:not([tabindex='-1'])):focus-visible,
 .wallet-adapter-modal :is(button, a):focus-visible {
-  outline: 2px solid #ced2d6;
+  outline: 2px solid var(--shroud-focus);
   outline-offset: 2px;
 }
 .radix-themes :is(.rt-Button, .rt-IconButton):not(:disabled),

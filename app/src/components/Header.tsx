@@ -1,3 +1,4 @@
+import { ThemeToggle } from './ThemeToggle'
 import { useEffect, useRef, useState, type ReactNode } from 'react'
 import { useWallet } from '@solana/wallet-adapter-react'
 import { useWalletModal } from '@solana/wallet-adapter-react-ui'
@@ -39,6 +40,7 @@ export function Header({ app, view, views }: { app: Shroud; view: string; views:
       </TabNav.Root>
       <Flex align="center" gap="3" className="wallet-actions">
         {isDevnet && <Badge className="network-label" variant="soft" color="gray">Devnet</Badge>}
+        <ThemeToggle />
         <PointsChip app={app} />
         <WalletControl app={app} />
       </Flex>

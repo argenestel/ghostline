@@ -1,7 +1,7 @@
 .root {
-  --chart-grid: #24282d;
-  --chart-grid-vertical: #1c2024;
-  --chart-reference: #77808a;
+  --chart-grid: var(--shroud-chart-grid);
+  --chart-grid-vertical: var(--shroud-chart-grid-v);
+  --chart-reference: var(--shroud-chart-ref);
   grid-area: chart;
   display: flex;
   flex-direction: column;

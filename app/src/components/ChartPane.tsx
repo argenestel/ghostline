@@ -1,3 +1,4 @@
+import { useTheme } from '../themeMode'
 import { Component, lazy, Suspense, useEffect, useMemo, useState, type ReactNode } from 'react'
 import { IconButton, Link, Popover, SegmentedControl, Tooltip } from '@radix-ui/themes'
 import { ChartCandlestick, ChartLine, ChartNoAxesColumnIncreasing, Eye, EyeOff, GripHorizontal } from 'lucide-react'
@@ -37,6 +38,7 @@ const stored = <T,>(key: string, allowed: readonly T[], fallback: T): T => {
 
 /** `hidden`: the terminal trades in hidden mode; `extra`: the wallet's own decrypted hidden position levels for this market. */
 export function ChartPane({ app, feedDegraded, hidden = false, extra }: { app: Shroud; feedDegraded?: boolean; hidden?: boolean; extra?: readonly Level[] }) {
+  const theme = useTheme() // the chart reads its colours once, so a theme change remounts it
   const [tf, setTfState] = useState<Timeframe>(() => stored('shroud.chart.tf', TIMEFRAMES.map(([timeframe]) => timeframe), 60))
   const [chartStyle, setStyleState] = useState<ChartStyle>(() => stored('shroud.chart.style', ['candles', 'line'] as const, 'candles'))
   const [showPublicStops, setShowPublicStops] = useState(false)
@@ -150,7 +152,7 @@ export function ChartPane({ app, feedDegraded, hidden = false, extra }: { app: S
       </div>
       <Popover.Root open={activeEdit !== null} onOpenChange={changeEditorOpen}>
         <ChartBoundary><Suspense fallback={<div className="chart-frame" aria-busy="true" />}>
-          <Chart bars={bars} tf={tf} style={chartStyle} levels={levels} mark={mark} loading={app.market === undefined && !app.rpcErr} onStopDrop={dropStop} />
+          <Chart key={theme} bars={bars} tf={tf} style={chartStyle} levels={levels} mark={mark} loading={app.market === undefined && !app.rpcErr} onStopDrop={dropStop} />
         </Suspense></ChartBoundary>
         {activeEdit && here && <Popover.Content className="trade-popover" aria-label={`Edit private stop for ${market().label}`} align="end" collisionPadding={10} onOpenAutoFocus={(event) => event.preventDefault()}>
           <InlineStopEditor app={app} row={here} draft={positionStop} onDone={closeEditor} />

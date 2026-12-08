@@ -7,6 +7,7 @@ import type { MarketStats } from '../marketApi'
 import { fmtPrice as px } from '../markets'
 import { Logo } from './Logo'
 import { WalletControl } from './Header'
+import { ThemeToggle } from './ThemeToggle'
 import { PointsChip } from './PointsChip'
 import { MarketPicker } from './MarketPicker'
 import { Ticket } from './Ticket'
@@ -25,7 +26,7 @@ export function MobileHeader({ app, stats, indexerOnline, pageHeading }: { app: 
       <strong>{app.mark ? px(app.mark) : '—'}</strong>
       {change !== null && <span className={change > 0 ? 'long' : change < 0 ? 'short' : 'muted'}>{change < 0 ? '−' : '+'}{Math.abs(change).toFixed(2)}%</span>}
     </div>
-    <div className="m-wallet">{app.owner && <PointsChip app={app} compact />}<WalletControl app={app} compact /></div>
+    <div className="m-wallet">{app.owner && <PointsChip app={app} compact />}<ThemeToggle /><WalletControl app={app} compact /></div>
   </header>
 }
 

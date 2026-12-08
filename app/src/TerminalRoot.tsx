@@ -22,12 +22,14 @@ import App from './App'
 import { RPC_URL } from './config'
 import { CONNECTION_CONFIG } from './rpc'
 import { useMobileLayout } from './hooks/useMobileLayout'
+import { useTheme } from './themeMode'
 
 // Wallets are discovered through the Wallet Standard.
 export default function TerminalRoot() {
   const mobile = useMobileLayout()
+  const theme = useTheme()
   return (
-    <Theme appearance="dark" grayColor="sand" accentColor="gray" radius="small" scaling="100%">
+    <Theme appearance={theme} grayColor="sand" accentColor="gray" radius="small" scaling="100%">
       <ConnectionProvider endpoint={RPC_URL} config={CONNECTION_CONFIG}>
         <WalletProvider wallets={[]} autoConnect onError={(error) => notifications.show({ title: 'Wallet', message: errText(error), color: 'short', autoClose: 6000 })}>
           <WalletModalProvider>
@@ -38,7 +40,7 @@ export default function TerminalRoot() {
       {createPortal(
         <Theme asChild hasBackground={false}>
           <div className="toast-portal">{/* Desktop toasts sit top right, below the header, so they never cover the order ticket's submit button. */}
-          <Toaster theme="dark" position={mobile ? 'top-center' : 'top-right'} offset={mobile ? undefined : { top: 112, right: 16 }} /></div>
+          <Toaster theme={theme} position={mobile ? 'top-center' : 'top-right'} offset={mobile ? undefined : { top: 112, right: 16 }} /></div>
         </Theme>, document.body,
       )}
     </Theme>
