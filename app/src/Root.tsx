@@ -1,6 +1,6 @@
 import { lazy, Suspense, useLayoutEffect, useSyncExternalStore } from 'react'
 
-const Landing = lazy(() => import('./landing/Landing'))
+const Landing = lazy(() => import('./landing/airy/Landing'))
 const Terminal = lazy(() => import('./TerminalRoot'))
 const landingAnchors = new Set(['', '#how-it-works', '#private-stops', '#markets', '#transparency', '#landing-main'])
 
