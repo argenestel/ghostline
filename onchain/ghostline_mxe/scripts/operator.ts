@@ -53,7 +53,7 @@ import {
   phoenixMark,
   USDC,
 } from "./client";
-import { connectionWithFallback } from "./rpc";
+import { connectionWithFallback, rpcHosts } from "./rpc";
 import { darkKeeper, getDarkProgram } from "./dark-keeper";
 import { DARK_BOT_ORDERS_PER_HOUR_MAX, DARK_BOTS_MAX, darkBots, positiveInt } from "./dark-bots";
 import { Funding, fundingConfig, SPL_TOKEN_ACCOUNT_SIZE } from "./funding";
@@ -697,7 +697,7 @@ async function main() {
       log, errText, onCheck: () => { health.darkChecks++; }, onPoll: () => { health.dark = Date.now(); },
     }));
   }
-  log("operator", `rpc ${new URL(RPC_URL).host}${process.env.RPC_FALLBACK_URL ? ` (fallback ${new URL(process.env.RPC_FALLBACK_URL).host})` : ""}; roles ${[...ROLES].join(",")}`);
+  log("operator", `rpc ${rpcHosts(RPC_URL)}${process.env.RPC_FALLBACK_URL ? ` (fallback ${new URL(process.env.RPC_FALLBACK_URL).host})` : ""}; roles ${[...ROLES].join(",")}`);
   await Promise.all(tasks);
 }
 
